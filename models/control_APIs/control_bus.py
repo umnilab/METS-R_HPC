@@ -9,7 +9,12 @@ class ControlBusMixin:
 
     # assign bus
     def add_bus_route(self, routeName, zone, road, paths = None):
-        """Create named bus routes with stop zones, stop roads, and optional paths."""
+        """Create named bus routes with stop zones, stop roads, and optional paths.
+
+        For N stops, ``paths`` contains N-1 lists of directed road IDs. Each
+        segment includes both its origin and destination stop roads. Supplying
+        paths selects the native ``addBusRouteWithPath`` endpoint.
+        """
         has_paths = paths is not None
         if not has_paths:
             msg = {
@@ -46,7 +51,15 @@ class ControlBusMixin:
         return res
 
     def add_bus_run(self, routeName, departTime):
-        """Schedule runs on named bus routes at the given departure ticks."""
+        """Schedule bus runs with per-stop departure ticks.
+
+        A scalar ``routeName`` and a tick list create ONE run: the list gives
+        that run's earliest departure at each stop, not successive runs.
+        For several runs, pass repeated route names and a nested tick list,
+        e.g. ``add_bus_run(["A", "A"], [[100, 100, 100], [400, 400, 400]])``.
+        Repeating a run's starting tick at every stop lets actual travel time
+        determine intermediate departures without adding timetable holds.
+        """
         msg = {
                 "messageType": "addBusRun",
                 "data": []
@@ -126,16 +139,13 @@ class ControlBusMixin:
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
-    def add_bus_requests(self, zoneID, dest, routeName, num, max_waiting_time = None, maxWaitingTime = None):
+    def add_bus_requests(self, zoneID, dest, num, max_waiting_time = None):
         """Add one or more pending bus requests.
 
         ``max_waiting_time`` is optional and uses simulation ticks. It maps to
         the API field ``maxWaitTicks``. When it is positive, the simulator
         overrides the request's default waiting tolerance.
         """
-        if max_waiting_time is None and maxWaitingTime is not None:
-            max_waiting_time = maxWaitingTime
-
         msg = {
                 "messageType": "addBusRequests",
                 "data": []
@@ -146,16 +156,14 @@ class ControlBusMixin:
             dest = [dest] * len(zoneID)
         if not isinstance(num, list):
             num = [num] * len(zoneID)
-        if not isinstance(routeName, list):
-            routeName = [routeName] * len(zoneID)
         if max_waiting_time is None:
             max_waiting_time = [None] * len(zoneID)
         elif not isinstance(max_waiting_time, list):
             max_waiting_time = [max_waiting_time] * len(zoneID)
-        assert len(zoneID) == len(dest) == len(num) == len(routeName) == len(max_waiting_time), \
-            "zoneID, dest, num, routeName, and max_waiting_time must have the same length"
+        assert len(zoneID) == len(dest) == len(num) == len(max_waiting_time), \
+            "zoneID, dest, num, and max_waiting_time must have the same length"
 
-        for zoneID, dest, num, routeName, max_wait in zip(zoneID, dest, num, routeName, max_waiting_time):
+        for zoneID, dest, num, max_wait in zip(zoneID, dest, num, max_waiting_time):
             record = {"originZoneId": zoneID, "destinationZoneId": dest, "passengerCount": num}
             if max_wait is not None:
                 record["maxWaitTicks"] = max_wait
@@ -173,7 +181,7 @@ class ControlBusMixin:
 
         ``length`` may be a scalar or one value per route. When omitted, the
         simulator uses ``DEFAULT_VEHICLE_LENGTH``. Each successful record
-        returns the applied ``length`` together with the spawned ``IDs``.
+        returns the applied ``vehicleLength`` together with the spawned ``vehicleIds``.
         """
         msg = {"messageType": "addBus", "data": []}
         route_names = _as_list(routeName)

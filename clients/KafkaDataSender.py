@@ -25,7 +25,7 @@ class KafkaDataSender:
             or config_value(
                 config,
                 "kafka_bootstrap_servers",
-                config_value(config, "kafka_bootstrap_server", DEFAULT_BOOTSTRAP_SERVERS),
+                DEFAULT_BOOTSTRAP_SERVERS,
             )
         )
         

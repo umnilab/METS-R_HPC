@@ -5,6 +5,7 @@ Origin lookup reads optional Data.properties values; no client or server starts
 when this module is imported.
 """
 
+import math
 import os
 import struct
 
@@ -142,7 +143,10 @@ def _viz_resolve_origin(sim_folder, initial_x=0.0, initial_y=0.0):
 
 def _viz_manifest(road_id_dictionary, coord_scale, initial_x, initial_y, tick_interval,
                   link_snapshot_interval, zone_dictionary=None,
-                  charging_station_dictionary=None):
+                  charging_station_dictionary=None, step_size=0.1):
+    step_size = float(step_size)
+    if not math.isfinite(step_size) or step_size <= 0:
+        raise ValueError("step_size must be finite and positive (seconds per simulation tick)")
     return {
         "format": "metsr-trajectory-binary",
         "version": _VIZ_STREAM_VERSION,
@@ -151,6 +155,7 @@ def _viz_manifest(road_id_dictionary, coord_scale, initial_x, initial_y, tick_in
         "coordScale": int(coord_scale),
         "initialX": float(initial_x),
         "initialY": float(initial_y),
+        "stepSize": step_size,
         "tickInterval": int(tick_interval),
         "linkSnapshotInterval": int(link_snapshot_interval),
         "chunkTickLimit": 1,

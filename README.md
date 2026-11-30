@@ -34,7 +34,7 @@ Query and control methods are grouped by topic in
 `METSRClient` instances, for example `client.query_taxi()` or
 `client.reposition_taxi(4, zoneID=3)`.
 
-List every public client API, including compatibility aliases, without starting
+List every public client API without starting
 or connecting to a simulator:
 
 ```python
@@ -53,6 +53,12 @@ methods such as `start_viz()` and `render()` remain available. Their live stream
 startup, frame queries, browser delivery, and shutdown are implemented in
 [`utils/visualization/client.py`](utils/visualization/client.py), inherited by
 `METSRClient` without forwarding wrappers.
+
+The live manifest includes `stepSize`, the simulation seconds per tick (for
+example, `"stepSize": 0.1`). `start_viz()` reads it from the client configuration
+or `Data.properties`, with a 0.1-second fallback when neither is available.
+Use `start_viz(step_size=0.05)` to override it. `tickInterval` separately specifies
+the number of simulation ticks between frames. Callers should pass their configured simulation timestep explicitly.
 
 [`clients/METSRClient.py`](clients/METSRClient.py) implements client state and
 workflows directly: configuration tracking and reset/restart decisions, connection
@@ -99,18 +105,114 @@ modules. Private helpers formerly imported from `utils.util` also belong here, s
 `utils.simulation_setup._property_override_value` and
 `utils.visualization.protocol._viz_chunk`.
 
-The Scenic experiment runtime has its own [module guide](scenic_exp/scenarios/README.md#records-and-implementation-notes).
-Run the focused client and runtime checks without simulator servers:
+The shared Scenic experiment runtime lives in [`scenic_integration/`](scenic_integration/),
+with its own [module guide](configs/scenic_config/scenarios/README.md#records-and-implementation-notes).
+
+## Unit tests
+
+The Python test suites use the standard-library `unittest` runner; no separate
+test framework is required. Run the commands below **from the repository root**,
+using the Python environment where you installed `requirements.txt`. These tests
+use mocks, fake simulator objects, and offline fixtures. You do not need running
+METS-R, CARLA, or OMNeT++ servers, or Docker containers.
+
+### Run a suite
+
+Choose the suite for the area you changed, or run each command for broader
+coverage. Use these explicit discovery paths instead of relying on discovery
+from the repository root to find every suite. `-v` prints each test name and result.
 
 ```bash
-python -m unittest discover -s clients/tests
-python -m unittest discover -s utils/tests
-python -m unittest discover -s scenic_exp/tests
+# Client connections, lifecycle, and communication contracts
+python -m unittest discover -s clients/tests -v
+
+# Query/control API payloads and responses
+python -m unittest discover -s models/tests -v
+
+# Configuration, launch helpers, visualization, and camera utilities
+python -m unittest discover -s utils/tests -v
+
+# Shared dashboard components and import boundaries
+python -m unittest discover -s utils/dashboard/tests -v
+
+# Scenic runtime, controller adapters, and scenario behavior
+python -m unittest discover -s configs/scenic_config/tests -v
+
+# Transit planning, demand generation, and dashboard HTTP behavior
+python -m unittest discover -s demo/transit_dashboard/tests -v
+
+# Transit co-simulation, route handling, and CARLA visualization contracts
+python -m unittest discover -s demo/transit_cosim/tests -v
+
+# Radio bridge file generation and launch arguments; requires Bash
+python -m unittest discover -s omnetpp_bridge/tests -v
 ```
 
-## Tutorials
+The transit dashboard also has JavaScript tests. With Node.js 18 or newer,
+run these without installing npm packages or opening a browser:
 
-The tutorial notebooks and runnable examples are in [`tutorials/`](tutorials/). Run commands from the repository root so relative paths such as `configs/...`, `data/...`, and `docker/...` resolve correctly. The Python tutorial scripts also switch to the repository root automatically when launched from another folder.
+```bash
+node --test demo/transit_dashboard/tests/test_app.js
+```
+
+### Run selected tests
+
+Use `-p` to select a test file, a dotted Python name to select one test, or
+`-k` to filter test names. Add `-f` to stop at the first failure:
+
+```bash
+# One file
+python -m unittest discover -s clients/tests -p "test_client_lifecycle.py" -v
+
+# One test method
+python -m unittest -v clients.tests.test_client_lifecycle.ClientLifecycleTests.test_constructor_waits_for_ready_before_registration
+
+# Tests whose names contain "restart", stopping at the first failure
+python -m unittest discover -s clients/tests -k restart -v -f
+```
+
+### Optional dependencies and results
+
+Some tests require optional Python packages, local agent sources, or map assets
+and are skipped when those prerequisites are unavailable. To exercise the Scenic
+co-simulation checks, use an environment with the CARLA Python API and the
+METSRSim Scenic fork described in the [Scenic guide](configs/scenic_config/scenarios/README.md).
+Checks against installed PCLA agents may also require PyTorch and a PCLA checkout;
+set `PCLA_HOME` to that checkout when needed. The bridge script tests use Bash
+(Git Bash on Windows) and skip if it is unavailable. None of these offline checks
+requires starting the corresponding simulator.
+
+`OK` means the selected tests passed. `OK (skipped=N)` means the executed tests
+passed, but the skipped cases were not checked; `-v` shows their reasons.
+`FAILED` includes the failing test names and tracebacks and returns a nonzero
+exit status. If the result says `Ran 0 tests`, check your working directory,
+discovery path, and filename filter before treating the run as a successful check.
+
+## Repository layout
+
+```text
+configs/
+  metsr_config/     # METS-R run configurations
+  scenic_config/    # Scenic scenarios, configuration, and tests
+scenic_integration/ # Shared Scenic runtime and simulator adapters
+tutorials/          # basic_tutorial.ipynb and advanced_commands.ipynb
+demo/               # Versioned application demos and examples
+  transit_dashboard/ # Birmingham stop/line/demand planning dashboard
+  transit_cosim/    # Town12 Scenic + CARLA visualization extension
+utils/dashboard/    # Reusable dashboard components and profiling requirements
+```
+
+For another experiment or application, import the reusable components from
+`utils.dashboard`; see the [component guide](utils/dashboard/README.md) for an
+independent example and configuration contracts. The shared package does not
+import demo launchers. The TRACR dashboard suite and its assets, orchestration,
+and tests are retained locally in `demo/tracr_demos/`; that directory
+is excluded from Git. Core clients, shared utilities, and the Scenic runtime
+remain available to all demos.
+
+## Tutorials and demos
+
+The introductory notebooks are in [`tutorials/`](tutorials/); other runnable examples are in [`demo/`](demo/). Run commands from the repository root so relative paths such as `configs/...`, `data/...`, and `docker/...` resolve correctly. The Python demo entry points resolve repository imports and default paths when launched from another folder.
 
 Recommended starting point:
 
@@ -125,95 +227,21 @@ pip install jupyterlab
 jupyter lab tutorials/basic_tutorial.ipynb
 ```
 
-Additional notebooks:
+Continue with:
 
 - [`tutorials/advanced_commands.ipynb`](tutorials/advanced_commands.ipynb): command patterns and longer workflows.
-- [`tutorials/security_examples.ipynb`](tutorials/security_examples.ipynb): security and attack-scenario examples.
+- [`demo/security_examples.ipynb`](demo/security_examples.ipynb): security and attack-scenario examples.
+- [`demo/security_sim5g_v2x_examples.ipynb`](demo/security_sim5g_v2x_examples.ipynb): Simu5G V2X security examples.
 
-### Security research replication demos
-
-The dependency-free, simulator-safe five-demo suite is documented in [`tutorials/security_demos/`](tutorials/security_demos/). For example:
-
-```bash
-python tutorials/security_demos/demo_01_location_spoofing.py
-```
-
-Runnable tutorial scripts:
+Runnable demo scripts:
 
 ```bash
 # CARLA/METS-R co-simulation example
-python tutorials/cosim_example.py -r configs/run_cosim_CARLAT5.json -v
+python demo/cosim_example.py -r configs/metsr_config/run_cosim_CARLAT5.json -v
 
 # Town05 BSM example; start one OMNeT++ radio backend first
-python tutorials/v2x_veins_example.py -r configs/run_v2x_veins_Template.json
+python demo/v2x_veins_example.py -r configs/metsr_config/run_v2x_veins_Template.json
 ```
-
-### PCLA dashboard debugging
-
-Run the PCLA dashboard demos from the PCLA Conda environment and point
-`PCLA_HOME` at the PCLA checkout (the directory containing `PCLA.py`):
-
-```bash
-conda activate PCLA
-export PCLA_HOME=/path/to/PCLA
-python -c 'import sys, PCLA; print(sys.executable); print(PCLA.__file__)'
-```
-
-If Scenic reports `ModuleNotFoundError: No module named 'PCLA'`, the active
-Python process cannot see the PCLA checkout. Check `which python`, verify that
-`$PCLA_HOME/PCLA.py` exists, and set `PCLA_HOME` in the same shell used to
-launch the demo.
-
-The default PCLA scenario generates an ego route under
-`scenic_exp/helpers/routes`. Create that output directory if route generation
-fails with `No such file or directory: .../ego_route.xml`:
-
-```bash
-mkdir -p scenic_exp/helpers/routes
-```
-
-SimLingo weights are not stored in the PCLA Git checkout. Current PCLA
-versions download just that agent with:
-
-```bash
-cd /path/to/PCLA
-python pcla_functions/download_weights.py --agents simlingo
-```
-
-If the downloader instead requests `pretrained.zip` and receives HTTP 404, it
-is the retired single-archive downloader. Check for local PCLA changes before
-updating it, then use the current resumable per-agent downloader:
-
-```bash
-cd /path/to/PCLA
-git status --short
-git pull --ff-only origin main
-python -c 'import huggingface_hub; print(huggingface_hub.__version__)'
-python pcla_functions/download_weights.py --agents simlingo
-```
-
-Install `huggingface_hub` into the active PCLA environment if the import check
-fails. After downloading, verify
-`pcla_agents/simlingo_pretrained/.hydra/config.yaml` and
-`pcla_agents/simlingo_pretrained/checkpoints/epoch=013.ckpt/pytorch_model.pt`.
-
-PCLA pins `antlr4-python3-runtime==4.9.3` for its OmegaConf configuration
-parser. The error `Could not deserialize ATN with version 3 (expected 4)` means
-that the active environment contains an incompatible ANTLR runtime. Inspect
-and repair the package using the same Python executable that launches the
-demo:
-
-```bash
-python -m pip show antlr4-python3-runtime omegaconf
-python -m pip install --no-cache-dir --force-reinstall antlr4-python3-runtime==4.9.3
-python -m pip show antlr4-python3-runtime omegaconf
-```
-
-The final command should report ANTLR `4.9.3` and OmegaConf `2.3.0`. A CARLA
-warning that a sensor object went out of scope after one of these failures is
-secondary cleanup noise: the exception interrupted the simulation after its
-sensors were spawned. Fix the preceding exception and reload or restart the
-CARLA world to remove any leftover sensor actor.
 
 ## New: CARLA Visualization Integration
 
@@ -228,13 +256,13 @@ This repository now includes enhanced CARLA visualization functionality that all
 
 ```bash
 # Start simulation with CARLA visualization
-python tutorials/cosim_example.py -r configs/run_cosim_CARLAT5.json -v
+python demo/cosim_example.py -r configs/metsr_config/run_cosim_CARLAT5.json -v
 
 # Use a different CARLA co-simulation config
-python tutorials/cosim_example.py -r configs/run_cosim_CARLAT1.json -v
+python demo/cosim_example.py -r configs/metsr_config/run_cosim_CARLAT1.json -v
 ```
 
-CARLA settings such as `carla_dir`, `carla_host`, `carla_port`, and `carla_map` are defined in the selected run config under [`configs/`](configs/). `onConnector` becomes false when a vehicle leaves the connector.
+CARLA settings such as `carla_dir`, `carla_host`, `carla_port`, and `carla_map` are defined in the selected run config under [`configs/metsr_config/`](configs/metsr_config/). `onConnector` becomes false when a vehicle leaves the connector.
 Native vehicles near downstream road entries are exposed by
 `query_boundary_vehicle(boundary_dist=6.0)` (wire message
 `boundaryVehicle`, simulator handler `queryBoundaryVeh`). The updated handler
@@ -289,15 +317,15 @@ bash ./run_sim5g_pc5.sh
 Then run the broadcast BSM example:
 
 ```bash
-python tutorials/v2x_veins_example.py \
-  -r configs/run_v2x_veins_Template.json \
+python demo/v2x_veins_example.py \
+  -r configs/metsr_config/run_v2x_veins_Template.json \
   --vehicle_source town05_seed --ticks 5
 ```
 
 The default data format remains a json explicitly labelled `SAE J2735-aligned`.
 For real ASN.1/UPER bytes, install `requirements-j2735.txt`, supply your
 revision-matched SAE ASN.1 modules, and select strict
-`veins_j2735_codec=uper`. See [J2735 UPER setup](docs/j2735_uper.md) and the
+`veins_j2735_codec=uper`. See [J2735 UPER setup](omnetpp_bridge/j2735_uper.md) and the
 [radio backend guide](omnetpp_bridge/README.md) for requirements, commands, and
 the exact fidelity boundaries.
 
@@ -305,4 +333,4 @@ the exact fidelity boundaries.
 
 Copyright (c) 2026 UMNILAB.
 
-This repository is licensed by UMNILAB under the Creative Commons Attribution 4.0 International License. See [LICENSE](LICENSE).
+This repository is licensed by UMNILAB under the Creative Commons Attribution 4.0 (CC BY 4.0) International License. See [LICENSE](LICENSE).

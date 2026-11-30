@@ -2,6 +2,7 @@
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import time
 from os import path
@@ -428,6 +429,26 @@ def run_simulation_in_appcontainer(options):
         handles.cleanup()
         raise
     return _attach_launch_group(options, handles)
+
+
+def ensure_launch_port_available(host, port, wait_seconds=0, *, port_option="--sim-port"):
+    """Wait for an old simulator to release its port before launching a new one."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            # Windows may take about two seconds to refuse an unused local port.
+            connection = socket.create_connection((host, port), timeout=3)
+        except ConnectionRefusedError:
+            return
+        except OSError as exc:
+            raise RuntimeError(f"Cannot verify that METS-R port {host}:{port} is free: {exc}") from exc
+        connection.close()
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"--launch refused: {host}:{port} is still accepting connections. "
+                f"Stop the process holding that port or choose a different {port_option}."
+            )
+        time.sleep(0.2)
 
 
 def clear_all(patterns=None, docker_executable="docker", verbose=True, stop_servers=True):

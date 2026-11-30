@@ -10,6 +10,24 @@ GENERATED_INI="${GENERATED_INI:-$GENERATED_NED_ROOT/omnetpp-sim5g-pc5.ini}"
 BRIDGE_PORT="${METSR_BRIDGE_PORT:-9099}"
 NUM_VEHICLES="${METSR_SIMU5G_NUM_VEHICLES:-64}"
 
+# Accept bare decimal metres only; values are passed as single arguments, not
+# evaluated as shell or OMNeT++ expressions. Unset values preserve the INI;
+# empty explicit overrides are errors.
+ENB_POSITION_ARGS=()
+for axis in X Y Z; do
+    coordinate_name="METSR_SIMU5G_ENB_${axis}_M"
+    if [[ ! -v $coordinate_name ]]; then
+        continue
+    fi
+    coordinate_value="${!coordinate_name}"
+    # Bounding a plain decimal also prevents overflow when parsed as a double.
+    if [[ ${#coordinate_value} -gt 64 || ! $coordinate_value =~ ^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]]; then
+        echo "METSR_SIMU5G_ENB_${axis}_M must be a finite decimal number in metres (at most 64 characters), without units or an exponent." >&2
+        exit 2
+    fi
+    ENB_POSITION_ARGS+=("--*.enb.mobility.initial${axis}=${coordinate_value}m")
+done
+
 case "$BRIDGE_PORT" in
     ''|*[!0-9]*)
         echo "METSR_BRIDGE_PORT must be an integer from 1 through 65535." >&2
@@ -52,4 +70,5 @@ opp_run \
     -c General \
     "--*.bridge.bridgePort=$BRIDGE_PORT" \
     "--*.numVehicles=$NUM_VEHICLES" \
+    "${ENB_POSITION_ARGS[@]}" \
     "$GENERATED_INI"

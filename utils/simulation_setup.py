@@ -21,8 +21,6 @@ _PROPERTY_OPTION_ALIASES = {
     "ENABLE_JSON_WRITE": ("json_output",),
     "NUM_OF_EV": ("num_etaxi",),
     "NUM_OF_BUS": ("num_ebus",),
-    "N_THREADS": ("sim_threads", "simulation_threads", "threads"),
-    "N_PARTITION": ("sim_partitions", "simulation_partitions", "partitions"),
     "RH_SHARE_PERCENTAGE": ("rh_share_file",),
     "RH_WAITING_TIME": ("rh_wait_file",),
     "BT_STD_FILE": ("bt_event_std_file",),
@@ -30,12 +28,7 @@ _PROPERTY_OPTION_ALIASES = {
     "EV_DEMAND_FILE": ("private_ev_demand_file",),
     "GV_DEMAND_FILE": ("private_gv_demand_file",),
     "EV_CHARGING_PREFERENCE": ("private_ev_charging_preference",),
-    "ENABLE_INTERSECTION_SWEPT_COLLISION_CHECK": (
-        "intersection_swept_collision_check",
-        "intersection_collision_avoidance",
-    ),
     "NO_LANECHANGING_LENGTH": ("no_lane_changing_length",),
-    "MAX_ROAD_TRAVERSAL_PATIENCE": ("max_stuck_time",),
 }
 
 
@@ -43,8 +36,6 @@ _REQUIRED_SIM_PROPERTY_DEFAULTS = {
     "ENABLE_INTERSECTION_SWEPT_COLLISION_CHECK": False,
     "LANE_CHANGE_LATERAL_SPEED": 1.0,
     "LANE_CHANGE_MIN_DURATION": 1.0,
-    # Both names are harmless when unused and let custom/older templates run
-    # against either side of the METS-R property rename.
     "MAX_ROAD_TRAVERSAL_PATIENCE": 600,
 }
 
@@ -52,9 +43,8 @@ _REQUIRED_SIM_PROPERTY_DEFAULTS = {
 def _property_override_value(key, options, port, instance):
     """Find the value that should be written for a Data.properties key.
 
-    Most properties are now mapped automatically from the lowercase key name
-    used in JSON configs, for example CAR_FOLLOWING_MODEL -> car_following_model.
-    Existing HPC config names are kept as aliases so old configs still work.
+    Properties map from their lowercase JSON key, with explicit mappings for
+    the launcher's fleet counts, input files, and simulation step size.
     """
     if key == "NETWORK_LISTEN_PORT":
         return True, port

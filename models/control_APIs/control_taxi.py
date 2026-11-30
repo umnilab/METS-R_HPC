@@ -32,8 +32,7 @@ class ControlTaxiMixin:
         ``parkingReservationReleased`` in each response record.
 
         ``origin_zone_id`` activates the indexed request lookup. ``include_state``
-        requests only the taxi ``state`` field; when it is absent, the client
-        queries the taxi once after dispatch to fill it in. A
+        requests the taxi ``state`` field in the dispatch response. A
         ``command_id`` is sent as stable retry metadata, but SIM f1818b2 does
         not deduplicate dispatch commands; exactly-once behavior is guaranteed
         only by :meth:`advance_and_snapshot`.
@@ -65,30 +64,6 @@ class ControlTaxiMixin:
         assert res["messageType"] == "dispatchTaxi", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
 
-        if include_state:
-            response_records = [
-                record for record in res.get("data", []) if isinstance(record, dict)
-            ]
-            for index, record in enumerate(response_records):
-                if record.get("vehicleId") is None and index < len(vehID):
-                    record["vehicleId"] = vehID[index]
-            missing_ids = [
-                record.get("vehicleId")
-                for record in response_records
-                if record.get("vehicleId") is not None and "state" not in record
-            ]
-            if missing_ids:
-                taxi_response = self.query_taxi(missing_ids)
-                state_by_id = {
-                    record.get("taxiId"): record.get("state")
-                    for record in taxi_response.get("data", [])
-                    if isinstance(record, dict) and "state" in record
-                }
-                for record in response_records:
-                    taxi_id = record.get("vehicleId")
-                    if "state" not in record and taxi_id in state_by_id:
-                        record["state"] = state_by_id[taxi_id]
-                res["legacyFallback"] = True
         return res
 
     def cancel_requests(self, reqID, zoneID=None, rematch=False):
@@ -172,10 +147,6 @@ class ControlTaxiMixin:
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
-    cancel_request = cancel_requests
-
-    cancelRequests = cancel_requests
-
     def reposition_taxi(self, vehID, zoneID=None, roadID=None):
         """Reposition idle/cruising taxi(s) to destination zone(s) or road(s).
         If the taxi was already traveling to reserved parking, the simulator can
@@ -252,7 +223,7 @@ class ControlTaxiMixin:
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
-    def add_taxi_requests(self, zoneID, dest, num, max_waiting_time = None, maxWaitingTime = None):
+    def add_taxi_requests(self, zoneID, dest, num, max_waiting_time = None):
         """Add one or more pending taxi requests.
 
         ``max_waiting_time`` is optional and uses simulation ticks. It maps to
@@ -260,9 +231,6 @@ class ControlTaxiMixin:
         overrides the request's default waiting tolerance; omitted, ``None``,
         or non-positive values keep the simulator default.
         """
-        if max_waiting_time is None and maxWaitingTime is not None:
-            max_waiting_time = maxWaitingTime
-
         msg = {
                 "messageType": "addTaxiRequests",
                 "data": []
@@ -318,7 +286,7 @@ class ControlTaxiMixin:
 
         ``length`` may be a scalar or one value per zone. When omitted, the
         simulator uses ``DEFAULT_VEHICLE_LENGTH``. Each successful record
-        returns the applied ``length`` together with the spawned ``IDs``.
+        returns the applied ``vehicleLength`` together with the spawned ``vehicleIds``.
         """
         msg = {"messageType": "addTaxi", "data": []}
         zone_ids = _as_list(zoneID)

@@ -50,6 +50,15 @@ class VisualizationProtocolTests(unittest.TestCase):
         self.assertEqual(manifest["sparseFrameGroups"], ["zone", "chargingStation"])
         self.assertEqual(manifest["roadIdDictionary"], ["road-1"])
         self.assertEqual(manifest["zoneDictionary"], [7])
+        self.assertEqual(manifest["stepSize"], 0.1)
+
+    def test_manifest_step_size_is_seconds_per_tick_independent_of_frame_interval(self):
+        manifest = protocol._viz_manifest([], 100, 0, 0, 4, 10, step_size=0.05)
+        self.assertEqual(manifest["stepSize"], 0.05)
+        self.assertEqual(manifest["tickInterval"], 4)
+        for invalid in (0, -0.1, float("nan"), float("inf")):
+            with self.subTest(step_size=invalid), self.assertRaises(ValueError):
+                protocol._viz_manifest([], 100, 0, 0, 1, 1, step_size=invalid)
 
     def test_origin_uses_properties_only_when_both_coordinates_are_unspecified(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -80,6 +89,78 @@ from utils.visualization import protocol, servers, trajectories, registry
 
 
 class StreamTests(unittest.TestCase):
+    def test_link_speed_dictionary_and_binary_samples_reach_the_viewer(self):
+        cls = client_class(self)
+        client = cls.__new__(cls)
+        client.sim_folder = None
+        client._initialize_visualization()
+        client._wait_for_viz_stream_server = Mock()
+        client.query_road = Mock(side_effect=lambda id=None: (
+            {"roadIds": ["road-b", "road-a"]} if id is None else
+            {"data": [{"segmentId": "road-a", "vehicleCount": 2, "speed": 7.5, "flow": 3}]}))
+        server_module = ModuleType("websockets.sync.server")
+        server_module.serve = Mock()
+        with patch.dict(sys.modules, {"websockets.sync.server": server_module}), \
+                patch.object(visualization_client.threading, "Thread"):
+            info = client.start_viz(host="127.0.0.1", include_links=True, step_size=.05)
+        self.assertEqual(info["manifest"]["roadIdDictionary"], ["road-a", "road-b"])
+        self.assertEqual(info["manifest"]["stepSize"], .05)
+        client.viz_stream_server = object()
+        websocket = Mock()
+        client.viz_stream_clients = [websocket]
+        client.query_tick = Mock(return_value=2)
+        client.query_active_roads = Mock(return_value={"roadIds": ["road-a"]})
+        client.query_on_road_vehicles = Mock(return_value={"privateVehicleIds": [], "publicVehicleIds": []})
+        client.query_cosim_vehicle = Mock(return_value={"data": []})
+        result = client.render(client_wait_timeout=0)
+        packet = websocket.send.call_args.args[0]
+        # v8 header, fifteen scalar frame values, seven empty vehicle groups.
+        link_offset = struct.calcsize(">4siiddii") + 15 * 4 + 7 * 4
+        self.assertEqual(struct.unpack_from(">i", packet, link_offset), (1,))
+        road_index, count, speed, flow, *_ = struct.unpack_from(">iififii", packet, link_offset + 4)
+        self.assertEqual(info["manifest"]["roadIdDictionary"][road_index], "road-a")
+        self.assertEqual((count, speed, flow), (2, 7.5, 3))
+        self.assertEqual(result["link_count"], 1)
+        client.query_road.assert_any_call(id=["road-a"])
+
+    def test_start_viz_sends_resolved_step_size_in_initial_manifest(self):
+        cls = client_class(self)
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary) / "data"
+            data.mkdir()
+            (data / "Data.properties").write_text("SIMULATION_STEP_SIZE=0.2\n")
+            for configured, sim_folder, explicit, expected in (
+                (None, None, None, 0.1),
+                (0.05, None, None, 0.05),
+                (None, temporary, None, 0.2),
+                (0.05, temporary, 0.1, 0.1),
+            ):
+                with self.subTest(configured=configured, explicit=explicit, expected=expected):
+                    client = cls.__new__(cls)
+                    client.config = SimpleNamespace(sim_step_size=configured)
+                    client._client_config_values = {}
+                    client.sim_folder = sim_folder
+                    client._initialize_visualization()
+                    client._wait_for_viz_stream_server = Mock()
+                    server_module = ModuleType("websockets.sync.server")
+                    server_module.serve = Mock()
+                    with patch.dict(sys.modules, {"websockets.sync.server": server_module}), \
+                            patch.object(visualization_client.threading, "Thread"):
+                        info = client.start_viz(
+                            host="192.0.2.1", include_links=False,
+                            tick_interval=4, step_size=explicit,
+                        )
+                    handler = server_module.serve.call_args.args[0]
+                    websocket = Mock()
+                    websocket.recv.side_effect = EOFError
+                    handler(websocket)
+                    sent = json.loads(websocket.send.call_args.args[0])
+                    self.assertEqual(sent["type"], "manifest")
+                    self.assertEqual(sent["manifest"]["stepSize"], expected)
+                    self.assertEqual(info["manifest"]["stepSize"], expected)
+                    self.assertEqual(sent["manifest"]["tickInterval"], 4)
+                    self.assertEqual(client.viz_stream_start_kwargs["step_size"], explicit)
+
     def stream(self):
         cls = client_class(self)
         client = cls.__new__(cls)
@@ -116,6 +197,7 @@ class StreamTests(unittest.TestCase):
         messages = [call.args[0] for call in websocket.send.call_args_list]
         self.assertEqual([json.loads(message)["type"] for message in messages[:3]],
                          ["reset", "manifest", "chunkMeta"])
+        self.assertEqual(json.loads(messages[1])["manifest"]["stepSize"], 0.1)
         self.assertIsInstance(messages[3], bytes)
         self.assertEqual(messages[3][:4], b"MRTB")
         self.assertEqual(result["vehicle_count"], 1)

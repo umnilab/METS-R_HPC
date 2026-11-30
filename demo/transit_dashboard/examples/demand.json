@@ -1,0 +1,9 @@
+{
+  "mode": "events",
+  "max_wait_seconds": 600,
+  "events": [
+    {"time_seconds": 0, "origin": "stop-1", "destination": "stop-3", "passengers": 4, "mode": "bus"},
+    {"time_seconds": 30, "origin": "stop-2", "destination": "stop-4", "passengers": 1, "mode": "taxi"},
+    {"time_seconds": 120, "origin": "stop-1", "destination": "stop-4", "passengers": 8, "mode": "bus"}
+  ]
+}

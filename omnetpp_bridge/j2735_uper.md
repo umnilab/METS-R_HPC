@@ -11,7 +11,7 @@ Install the optional compiler in the same Python environment as the bridge
 client:
 
 ```bash
-python -m pip install -r requirements-j2735.txt
+python -m pip install asn1tools
 ```
 
 Then configure the client with your schema paths and revision:
@@ -24,19 +24,17 @@ Then configure the client with your schema paths and revision:
   ],
   "veins_j2735_asn1_type": "BasicSafetyMessage",
   "veins_j2735_schema_revision": "J2735ASN_202409",
-  "veins_j2735_allow_fallback": false,
   "veins_j2735_require_geodetic": true,
   "veins_j2735_require_vehicle_size": true,
   "veins_j2735_decode_received": true
 }
 ```
 
-`uper` is fail-fast by default. Missing schema files, a missing `asn1tools`
+`uper` is fail-fast. Missing schema files, a missing `asn1tools`
 installation, a missing configured type, or a compile error stops client
-initialization with an actionable error. `auto` permits a labelled
-`SAE J2735-aligned` JSON fallback; `aligned` explicitly selects the legacy
-representation. A strict experiment should use `uper` and leave
-`veins_j2735_allow_fallback` false.
+initialization with an actionable error. `aligned` explicitly selects the
+`SAE J2735-aligned` JSON representation. Choose the format required by the
+experiment; UPER initialization never falls back to JSON.
 
 `asn1tools` supports UPER but not every ASN.1 information-object or
 parameterization feature. The supplied modules must be a compiler-compatible,

@@ -1,0 +1,8 @@
+{
+  "mode": "uniform",
+  "interval_seconds": 60,
+  "bus_passengers_per_od": 0.25,
+  "taxi_passengers_per_od": 0.1,
+  "max_wait_seconds": 600,
+  "seed": 42
+}

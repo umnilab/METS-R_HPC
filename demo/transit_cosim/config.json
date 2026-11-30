@@ -1,0 +1,12 @@
+{
+  "parent_config": "../../configs/metsr_config/run_cosim_CARLAT12.json",
+  "name": "Town12_transit_demo",
+  "sim_step_size": 0.1,
+  "num_etaxi": 0,
+  "num_ebus": 0,
+  "dispatching_controlled_by_control_apis": true,
+  "repositioning_controlled_by_control_apis": true,
+  "charging_controlled_by_control_apis": true,
+  "thin_run": true,
+  "v2x": false
+}

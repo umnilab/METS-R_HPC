@@ -15,5 +15,8 @@ networkx
 # adtk
 # scikit-learn
 # should be align with your carla version
-# carla == 0.9.15
+# carla == 0.9.16
 
+# Optional runtime for veins_j2735_codec "uper" or "auto".
+# Revision-matched SAE J2735 ASN.1 modules must be supplied separately.
+# asn1tools>=0.166.0

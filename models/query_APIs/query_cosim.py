@@ -52,9 +52,6 @@ class QueryCosimMixin:
         assert res["messageType"] == "coSimVehicle", res["messageType"]
         return res
 
-    # Historical camel-case spelling retained for source compatibility.
-    query_coSimVehicle = query_cosim_vehicle
-
     def query_boundary_vehicle(self, boundary_dist=6.0):
         """Query native vehicles near exits of co-simulation connectors.
 
@@ -77,10 +74,8 @@ class QueryCosimMixin:
         ----------
         boundary_dist : float, default 6.0
             Finite, non-negative entry-distance cutoff in meters. Zero returns
-            no vehicles, including those exactly at entry. The 6 m default is
-            supplied by this client to support existing no-argument calls;
-            the server requires an explicit ``boundaryDist``. This replaces
-            the old server rule of 1.2 times each vehicle's length.
+            no vehicles, including those exactly at entry. The client sends
+            this value as the required ``boundaryDist`` field.
 
         Returns
         -------
@@ -107,10 +102,6 @@ class QueryCosimMixin:
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "boundaryVehicle", res["messageType"]
         return res
-
-    query_boundaryVehicle = query_boundary_vehicle
-
-    queryBoundaryVeh = query_boundary_vehicle
 
     def query_cosim_roads(self):
         """Query every physical road and connector controlled by co-simulation.

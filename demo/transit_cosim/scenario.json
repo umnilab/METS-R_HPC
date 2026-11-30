@@ -1,0 +1,65 @@
+{
+  "stops": [
+    {
+      "id": "stop-1",
+      "name": "Downtown west",
+      "road_id": "-524",
+      "x": -69.31,
+      "y": -4518.11
+    },
+    {
+      "id": "stop-2",
+      "name": "Downtown east",
+      "road_id": "-681",
+      "x": 776.77,
+      "y": -4565.29
+    },
+    {
+      "id": "stop-3",
+      "name": "Downtown south",
+      "road_id": "350",
+      "x": 380.93,
+      "y": -4991.14
+    },
+    {
+      "id": "stop-4",
+      "name": "Downtown market",
+      "road_id": "522",
+      "x": -168.77,
+      "y": -4672.19
+    }
+  ],
+  "lines": [
+    {
+      "id": "town12-loop",
+      "name": "Town12 downtown loop",
+      "stops": [
+        "stop-1",
+        "stop-2",
+        "stop-3",
+        "stop-4"
+      ],
+      "buses": 2,
+      "headway_seconds": 120,
+      "runs": 30,
+      "route_links": [
+        "-524",
+        "-525",
+        "-526",
+        "-527",
+        "-681",
+        "-682",
+        "-683",
+        "-338",
+        "327",
+        "350",
+        "921",
+        "920",
+        "658",
+        "657",
+        "522",
+        "521"
+      ]
+    }
+  ]
+}

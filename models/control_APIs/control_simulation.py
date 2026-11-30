@@ -1,6 +1,5 @@
 """Control APIs for simulation."""
 
-import json
 import math
 import time
 import uuid
@@ -219,13 +218,11 @@ class ControlSimulationMixin:
             event_cursor=0,
             command_id=None,
             starting_tick=None,
-            timeout_ms=None,
-            legacy_fallback=True):
+            timeout_ms=None):
         """Atomically advance and return a compact ride-hailing snapshot.
 
         The command ID is stable across retries, making the optimized control
-        idempotent. Older simulators automatically use ``tick`` followed by
-        the established query methods, with a small client-side replay cache.
+        idempotent. Requires the simulator's ``advanceAndSnapshot`` endpoint.
         """
         number_of_ticks = int(number_of_ticks)
         if number_of_ticks < 1:
@@ -247,114 +244,57 @@ class ControlSimulationMixin:
             timeout_ms = max(120000, number_of_ticks * 10000)
         timeout_ms = max(1000, int(timeout_ms))
 
-        if self._supports_feature("advanceAndSnapshot"):
-            data = {
-                "commandId": command_id,
-                "startTick": starting_tick,
-                "tickCount": number_of_ticks,
-                "taxiIds": taxi_ids,
-                "eventCursor": max(0, int(event_cursor)),
-                "timeoutMs": timeout_ms,
-            }
-            if fields:
-                data["fieldMask"] = sorted(fields)
-            if include_details:
-                data["includeDetails"] = True
-            if thresholds:
-                data["futureSupplyThresholds"] = thresholds
-            started_at = time.perf_counter()
-
-            def matching_command(response):
-                if (
-                        not isinstance(response, dict)
-                        or response.get("messageType") != "advanceAndSnapshot"):
-                    return True
-                response_id = response.get("commandId")
-                return response_id is None or str(response_id) == command_id
-
-            response = self.send_receive_msg(
-                {"messageType": "advanceAndSnapshot", "data": data},
-                ignore_heartbeats=True,
-                max_attempts=5,
-                timeout=max(float(self.timeout), timeout_ms / 1000.0 + 5.0),
-                return_errors=True,
-                command_id=command_id,
-                response_matcher=matching_command,
-            )
-            if not self._is_unsupported_response(response):
-                if response.get("messageType") != "advanceAndSnapshot":
-                    raise RuntimeError(
-                        "Expected advanceAndSnapshot, received "
-                        f"{response.get('messageType')}"
-                    )
-                response_command_id = response.get("commandId")
-                if response_command_id is None or str(response_command_id) != command_id:
-                    raise RuntimeError(
-                        "METS-R SIM advanceAndSnapshot response commandId "
-                        f"{response_command_id!r} does not match {command_id!r}"
-                    )
-                if str(response.get("status", "ok")).lower() != "ok":
-                    raise RuntimeError(
-                        f"METS-R SIM rejected advanceAndSnapshot: {response}"
-                    )
-                self._update_current_tick_from_message(response)
-                if not self._routing_truthy(response.get("replayed", False)):
-                    self._record_server_tick_time(started_at, starting_tick)
-                return response
-            self._feature_support["advanceAndSnapshot"] = False
-
-        if not legacy_fallback:
-            raise RuntimeError("Connected METS-R SIM does not support advanceAndSnapshot")
-        fingerprint = json.dumps({
+        data = {
+            "commandId": command_id,
             "startTick": starting_tick,
             "tickCount": number_of_ticks,
             "taxiIds": taxi_ids,
-            "fieldMask": sorted(fields),
-            "thresholds": thresholds,
             "eventCursor": max(0, int(event_cursor)),
-        }, sort_keys=True, separators=(",", ":"))
-        cached = self._legacy_command_results.get(command_id)
-        if cached is not None:
-            if cached["fingerprint"] != fingerprint:
-                raise ValueError("command_id was already used with a different payload")
-            replay = dict(cached["response"])
-            replay["replayed"] = True
-            return replay
-        if int(self.current_tick) != starting_tick:
-            raise RuntimeError(
-                f"starting_tick {starting_tick} does not match current tick "
-                f"{self.current_tick}"
-            )
+            "timeoutMs": timeout_ms,
+        }
+        if fields:
+            data["fieldMask"] = sorted(fields)
+        if include_details:
+            data["includeDetails"] = True
+        if thresholds:
+            data["futureSupplyThresholds"] = thresholds
+        started_at = time.perf_counter()
 
-        self.tick(step_num=number_of_ticks)
-        snapshot = self.query_ride_hailing_snapshot(
-            taxi_ids=taxi_ids,
-            field_mask=fields,
-            include_details=include_details,
-            future_supply_thresholds=thresholds,
-            event_cursor=event_cursor,
+        def matching_command(response):
+            if (
+                    not isinstance(response, dict)
+                    or response.get("messageType") != "advanceAndSnapshot"):
+                return True
+            response_id = response.get("commandId")
+            return response_id is None or str(response_id) == command_id
+
+        response = self.send_receive_msg(
+            {"messageType": "advanceAndSnapshot", "data": data},
+            ignore_heartbeats=True,
+            max_attempts=5,
+            timeout=max(float(self.timeout), timeout_ms / 1000.0 + 5.0),
+            return_errors=True,
+            command_id=command_id,
+            response_matcher=matching_command,
         )
-        response = {
-            "messageType": "advanceAndSnapshot",
-            "status": "ok",
-            "commandId": command_id,
-            "startTick": starting_tick,
-            "finalTick": int(self.current_tick),
-            "advancedTicks": int(self.current_tick) - starting_tick,
-            "replayed": False,
-            "legacyFallback": True,
-            "taxis": snapshot["taxis"],
-            "availableTaxiSummary": snapshot["availableTaxiSummary"],
-            "futureSupply": snapshot["futureSupply"],
-            "events": snapshot["events"],
-            "nextEventCursor": snapshot["nextEventCursor"],
-        }
-        self._legacy_command_results[command_id] = {
-            "fingerprint": fingerprint,
-            "response": dict(response),
-        }
-        while len(self._legacy_command_results) > 128:
-            self._legacy_command_results.pop(next(iter(self._legacy_command_results)))
+        if response.get("messageType") != "advanceAndSnapshot":
+            raise RuntimeError(
+                "Expected advanceAndSnapshot, received "
+                f"{response.get('messageType')}"
+            )
+        if response.get("status") != "ok":
+            raise RuntimeError(
+                f"METS-R SIM rejected advanceAndSnapshot: {response}"
+            )
+        response_command_id = response.get("commandId")
+        if response_command_id is None or str(response_command_id) != command_id:
+            raise RuntimeError(
+                "METS-R SIM advanceAndSnapshot response commandId "
+                f"{response_command_id!r} does not match {command_id!r}"
+            )
+        self._update_current_tick_from_message(response)
+        if not self._routing_truthy(response.get("replayed", False)):
+            self._record_server_tick_time(started_at, starting_tick)
         return response
 
     # save the simulation instance to zip
@@ -387,7 +327,6 @@ class ControlSimulationMixin:
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "load", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
-        self._legacy_command_results.clear()
         self._capabilities_cache = None
         if "tick" in res:
             self.current_tick = int(res["tick"])

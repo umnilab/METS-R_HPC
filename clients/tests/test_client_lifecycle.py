@@ -1,4 +1,4 @@
-"""Connection ownership and public compatibility, without a simulator server."""
+"""Connection ownership and API contracts, without a simulator server."""
 
 import importlib
 import inspect
@@ -80,7 +80,6 @@ class ClientLifecycleTests(unittest.TestCase):
         self.socket.recv.assert_called_once_with(timeout=2.0)
         self.register.assert_called_once_with(client)
         self.assertIs(client.ws, self.socket)
-        self.assertIs(client.profiling, client.rpc_profile)
         self.assertGreaterEqual(client.startup_timings["connection_seconds"], 0)
         self.socket.close.assert_not_called()
 
@@ -92,6 +91,41 @@ class ClientLifecycleTests(unittest.TestCase):
         self.assertEqual(client.current_tick, 42)
         self.assertEqual(client.state, "connected")
         self.register.assert_called_once_with(client)
+
+    def test_ready_and_successful_query_do_not_wait_for_docker_log_diagnostics(self):
+        with mock.patch.object(client_module, "read_fatal_simulator_error") as diagnostics:
+            client = self.create(sim_folder="server-run")
+            self.socket.recv.return_value = json.dumps({
+                "messageType": "vehicle", "status": "ok", "data": [],
+            })
+            response = client.send_receive_msg({"messageType": "vehicle"}, True)
+
+        self.assertEqual(response["messageType"], "vehicle")
+        diagnostics.assert_not_called()
+        self.assertEqual(self.socket.recv.call_count, 2)
+
+    def test_startup_stall_still_reports_fatal_docker_diagnostic(self):
+        self.socket.recv.side_effect = TimeoutError("no ready message")
+        with mock.patch.object(
+                client_module, "read_fatal_simulator_error",
+                return_value="Fatal JVM failure in the scoped Docker console") as diagnostics:
+            with self.assertRaisesRegex(RuntimeError, "Fatal JVM failure"):
+                METSRClient("localhost", 4000, sim_folder="server-run")
+
+        diagnostics.assert_called_once_with("server-run")
+        self.socket.close.assert_called_once_with()
+        self.register.assert_not_called()
+
+    def test_socket_failure_still_reports_fatal_docker_diagnostic(self):
+        client = self.create(sim_folder="server-run")
+        self.socket.recv.side_effect = OSError("socket closed")
+        with mock.patch.object(
+                client_module, "read_fatal_simulator_error",
+                return_value="Fatal JVM failure in the scoped Docker console") as diagnostics:
+            with self.assertRaisesRegex(RuntimeError, "Fatal JVM failure"):
+                client.send_receive_msg({"messageType": "vehicle"}, True)
+
+        diagnostics.assert_called_once_with("server-run")
 
     def test_unexpected_handshake_closes_socket_and_does_not_register(self):
         self.socket.recv.return_value = json.dumps({
@@ -141,8 +175,6 @@ class ClientLifecycleTests(unittest.TestCase):
         client._cached_fatal_log_error = "old failed process"
         client._last_fatal_log_check = float("inf")
         client._capabilities_cache = {"runEpoch": 1}
-        client._optimized_api_available = True
-        client._feature_support.update(advanceAndSnapshot=True)
         self.socket.close()
         client.ws = None
         second_socket = ready_socket({"messageType": "step", "status": "ok", "tick": 17})
@@ -153,8 +185,6 @@ class ClientLifecycleTests(unittest.TestCase):
         self.assertEqual(client.current_tick, 17)
         self.assertIsNone(client._cached_fatal_log_error)
         self.assertIsNone(client._capabilities_cache)
-        self.assertIsNone(client._optimized_api_available)
-        self.assertEqual(client._feature_support, {})
         self.assertIs(client.rpc_profile, first_profile)
         second_socket.recv.assert_called_once()
         self.register.assert_called_once_with(client)
@@ -179,9 +209,7 @@ class ClientLifecycleTests(unittest.TestCase):
         client = self.create(sim_index=1, connection_open_timeout=0.6)
         events = []
         client.current_tick = 50
-        client._legacy_command_results["old-command"] = {"status": "ok"}
         client._capabilities_cache = {"runEpoch": 1}
-        client._feature_support["fieldMasks"] = True
         client._attack_vehicle_keys.add("old-vehicle")
         client._fatal_log_error = mock.Mock(return_value=None)
         client.viz_stream_server = object()
@@ -221,10 +249,8 @@ class ClientLifecycleTests(unittest.TestCase):
             def run(**kwargs):
                 self.assertIs(client.ws, second_socket)
                 self.assertEqual(client.current_tick, 0)
-                self.assertEqual(client._legacy_command_results, {})
                 self.assertEqual(client._attack_vehicle_keys, set())
                 self.assertIsNone(client._capabilities_cache)
-                self.assertEqual(client._feature_support, {})
                 events.append(name)
             return run
 
@@ -292,7 +318,6 @@ class ClientLifecycleTests(unittest.TestCase):
             path.write_text('{"sim_step_size": 0.1}', encoding="utf-8")
             client = self.create(config_json=path)
             client.current_tick = 40
-            client._legacy_command_results["old-command"] = {"status": "ok"}
             client._capabilities_cache = {"runEpoch": 1}
             client._attack_vehicle_keys.add("old-vehicle")
             self.socket.recv.return_value = json.dumps({
@@ -308,7 +333,6 @@ class ClientLifecycleTests(unittest.TestCase):
 
         self.assertEqual(json.loads(self.socket.send.call_args.args[0]), {"messageType": "reset"})
         self.assertEqual(client.current_tick, 0)
-        self.assertEqual(client._legacy_command_results, {})
         self.assertIsNone(client._capabilities_cache)
         self.assertEqual(client._attack_vehicle_keys, set())
         self.assertIs(client.config, config)
@@ -317,6 +341,35 @@ class ClientLifecycleTests(unittest.TestCase):
         prepare.assert_not_called()
         launch.assert_not_called()
         self.connect.assert_called_once()
+
+    def test_reset_restores_offline_visualization_settings_without_extra_sleep(self):
+        client = self.create()
+        self.socket.recv.return_value = json.dumps({
+            "messageType": "reset", "status": "ok", "tick": 0,
+        })
+        client.viz_server = object()
+        client.viz_port = 8088
+        client.offline_viz_start_kwargs = {
+            "trajectory_output_dir": None, "server_port": 8088,
+            "prefer_binary": False, "wait_seconds": 4,
+        }
+        expected = dict(client.offline_viz_start_kwargs)
+        events = []
+
+        def stopped():
+            client.viz_server = None
+            client.viz_port = None
+            client.offline_viz_start_kwargs = None
+            events.append("stopped")
+
+        client.stop_offline_viz = mock.Mock(side_effect=stopped)
+        client.start_offline_viz = mock.Mock(side_effect=lambda **kwargs: events.append("started"))
+        with mock.patch.object(client_module.time, "sleep") as sleep:
+            client.reset()
+
+        self.assertEqual(events, ["stopped", "started"])
+        sleep.assert_not_called()
+        client.start_offline_viz.assert_called_once_with(**expected)
 
     def test_live_visualization_preserves_raw_restart_arguments_before_normalization(self):
         client = self.create()
@@ -405,7 +458,7 @@ class ClientLifecycleTests(unittest.TestCase):
         ])
         self.assertEqual(client.current_tick, 8)
 
-    def test_legacy_clock_patch_still_controls_profile_measurement(self):
+    def test_server_tick_profile_uses_elapsed_time(self):
         client = self.create()
         client.current_tick = 9
         with mock.patch("clients.METSRClient.time.perf_counter", return_value=12.5):
@@ -512,7 +565,7 @@ class ClientLifecycleTests(unittest.TestCase):
         client.lock.release()
 
 
-class ClientCompatibilityTests(unittest.TestCase):
+class ClientAPITests(unittest.TestCase):
     def test_core_client_workflows_are_defined_explicitly_on_the_client_class(self):
         for name in (
             "__init__", "_connect", "send_receive_msg", "reset", "close",
@@ -537,7 +590,7 @@ class ClientCompatibilityTests(unittest.TestCase):
         groups = protocol._viz_group_vehicle_records([record])
         self.assertEqual(groups["ev_private"], [record])
 
-    def test_catalog_is_complete_and_preserves_signatures_topics_and_aliases(self):
+    def test_catalog_is_complete_and_preserves_signatures_and_topics(self):
         with mock.patch.object(client_module, "connect", side_effect=AssertionError("must remain offline")):
             catalog = METSRClient.list_apis()
         public_names = [name for name in dir(METSRClient)
@@ -562,11 +615,6 @@ class ClientCompatibilityTests(unittest.TestCase):
         self.assertEqual(METSRClient.list_apis(topic="missing-topic"), [])
         with self.assertRaises(ValueError):
             METSRClient.list_apis(category="missing-category")
-        for alias, canonical in (("queryBoundaryVeh", "query_boundary_vehicle"),
-                                 ("initialize_coSim_vehicle", "initialize_cosim_vehicle")):
-            self.assertIs(getattr(METSRClient, alias), getattr(METSRClient, canonical))
-            for field in ("signature", "description", "category", "topic"):
-                self.assertEqual(entries[alias][field], entries[canonical][field])
 
     def test_existing_query_and_control_calls_keep_wire_contract(self):
         client = METSRClient.__new__(METSRClient)

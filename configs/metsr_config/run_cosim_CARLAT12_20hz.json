@@ -1,0 +1,6 @@
+{
+  "parent_config": "run_cosim_CARLAT12.json",
+  "name": "CARLAT12_20hz",
+  "sim_step_size": 0.05,
+  "metsr_port": [4001]
+}

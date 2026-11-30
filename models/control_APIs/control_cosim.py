@@ -135,46 +135,19 @@ class ControlCosimMixin:
             private_veh = True,
             transform_coords = False,
             length = None,
-            segment_id = None,
-            road_id = None,
-            destinationRoadID = None,
-            destRoadID = None,
-            segmentID = None,
-            roadID = None):
+            segment_id = None):
         """Create private EVs directly at authoritative co-simulation poses.
 
         The latest METS-R SIM map-matches each front-bumper pose against the
         controlled physical roads and intersection connectors. ``segment_id``
-        is an optional physical-road or connector hint; ``road_id`` is the
-        protocol's equivalent legacy spelling. ``destination_road_id`` must be
-        a physical METS-R road with a destination zone. The server rejects
+        is an optional physical-road or connector hint. ``destination_road_id``
+        must be a physical METS-R road with a destination zone. The server rejects
         overlaps instead of shifting the requested pose.
 
-        All arguments accept scalars or batches matching ``vehID``. The camel-
-        case keyword aliases mirror the wire protocol. Public fleet vehicles
-        are not supported by this command and produce a per-record
+        All arguments accept scalars or batches matching ``vehID``. Public fleet
+        vehicles are not supported by this command and produce a per-record
         ``UNSUPPORTED_VEHICLE_TYPE`` response.
         """
-        if destinationRoadID is not None:
-            if destination_road_id is not None:
-                raise ValueError(
-                    "Use either destination_road_id or destinationRoadID, not both"
-                )
-            destination_road_id = destinationRoadID
-        if destRoadID is not None:
-            if destination_road_id is not None:
-                raise ValueError(
-                    "Use only one of destination_road_id, destinationRoadID, or destRoadID"
-                )
-            destination_road_id = destRoadID
-        if segmentID is not None:
-            if segment_id is not None:
-                raise ValueError("Use either segment_id or segmentID, not both")
-            segment_id = segmentID
-        if roadID is not None:
-            if road_id is not None:
-                raise ValueError("Use either road_id or roadID, not both")
-            road_id = roadID
         if destination_road_id is None:
             raise ValueError("destination_road_id is required")
 
@@ -194,16 +167,15 @@ class ControlCosimMixin:
             length, count, batch_name="vehicleId"
         )
         segment_ids = _batch_field_values(segment_id, count, "segment_id")
-        road_ids = _batch_field_values(road_id, count, "road_id")
         destination_ids = _batch_field_values(
             destination_road_id, count, "destination_road_id"
         )
 
         for (veh_id, x_value, y_value, z_value, bearing_value, speed_value,
              private_flag, transform_flag, vehicle_length, segment_hint,
-             road_hint, destination_id) in zip(
+             destination_id) in zip(
                 veh_ids, xs, ys, zs, bearings, speeds, private_flags,
-                transform_flags, vehicle_lengths, segment_ids, road_ids,
+                transform_flags, vehicle_lengths, segment_ids,
                 destination_ids):
             record = {
                 "vehicleId": veh_id,
@@ -220,16 +192,12 @@ class ControlCosimMixin:
                 record["vehicleLength"] = vehicle_length
             if segment_hint is not None:
                 record["segmentId"] = segment_hint
-            elif road_hint is not None:
-                record["segmentId"] = road_hint
             msg["data"].append(record)
 
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "initializeCoSimVeh", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
-
-    initialize_coSim_vehicle = initialize_cosim_vehicle
 
     # Teleport a vehicle to an authoritative pose on a controlled segment.
     def teleport_cosim_vehicle(
@@ -242,27 +210,17 @@ class ControlCosimMixin:
             z = 0.0,
             private_veh = False,
             transform_coords = False,
-            observed_road_id = None,
-            observedRoadID = None,
-            observed_lane_id = None,
-            observedLaneID = None,
             segment_id = None,
-            segmentID = None,
-            road_id = None,
-            roadID = None,
             lane_index = None,
-            laneIndex = None,
             connector_path_id = None,
-            connectorPathID = None,
             pose_only = False):
         """Apply an authoritative external pose to a co-simulation vehicle.
 
         Set ``pose_only=True`` to mirror a CARLA-authoritative pose without
         imposing METS-R road, lane, or connector membership. This mode requires
         finite coordinates, bearing, and speed, and cannot be combined with
-        segment, lane, or connector-path selectors (including their aliases).
-        ``pose_only`` accepts a boolean or one boolean per vehicle. False is the
-        legacy behavior and does not add a wire field.
+        segment, lane, or connector-path selectors. ``pose_only`` accepts a
+        boolean or one boolean per vehicle. False uses native segment matching.
 
         A successful pose-only response keeps ``controlMode='cosim'`` and
         ``releasedFromCoSim=False``, sets ``externalPoseAuthoritative=True``, and
@@ -279,57 +237,11 @@ class ControlCosimMixin:
         ``releasedFromCoSim=True``; callers should then remove their external
         actor.
 
-        ``road_id``/``observed_road_id`` and ``observed_lane_id`` are deprecated
-        Python aliases. The wire payload always uses ``segmentId``,
+        The wire payload uses ``segmentId``,
         ``laneIndex``, and ``connectorPathId``. Record failures use
         ``status='error'`` with ``errorCode``; the top-level status may be
         ``partial``.
         """
-        if observedRoadID is not None:
-            if observed_road_id is not None:
-                raise ValueError(
-                    "Use either observed_road_id or observedRoadID, not both"
-                )
-            observed_road_id = observedRoadID
-        if observedLaneID is not None:
-            if observed_lane_id is not None:
-                raise ValueError(
-                    "Use either observed_lane_id or observedLaneID, not both"
-                )
-            observed_lane_id = observedLaneID
-        if segmentID is not None:
-            if segment_id is not None:
-                raise ValueError("Use either segment_id or segmentID, not both")
-            segment_id = segmentID
-        if roadID is not None:
-            if road_id is not None:
-                raise ValueError("Use either road_id or roadID, not both")
-            road_id = roadID
-        if laneIndex is not None:
-            if lane_index is not None:
-                raise ValueError("Use either lane_index or laneIndex, not both")
-            lane_index = laneIndex
-        if observed_lane_id is not None:
-            if lane_index is not None:
-                raise ValueError(
-                    "observed_lane_id is a legacy alias for lane_index; use only one"
-                )
-            lane_index = observed_lane_id
-        if connectorPathID is not None:
-            if connector_path_id is not None:
-                raise ValueError(
-                    "Use either connector_path_id or connectorPathID, not both"
-                )
-            connector_path_id = connectorPathID
-        segment_source_count = sum(
-            value is not None
-            for value in (segment_id, road_id, observed_road_id)
-        )
-        if segment_source_count > 1:
-            raise ValueError(
-                "segment_id, road_id, and observed_road_id are aliases; use only one"
-            )
-
         msg = {
                 "messageType": "teleportCoSimVeh",
                 "data": []
@@ -345,11 +257,7 @@ class ControlCosimMixin:
         transform_flags = _batch_field_values(
             transform_coords, count, "transform_coords"
         )
-        observed_road_ids = _batch_field_values(
-            observed_road_id, count, "observed_road_id"
-        )
         segment_ids = _batch_field_values(segment_id, count, "segment_id")
-        road_ids = _batch_field_values(road_id, count, "road_id")
         lane_indices = _batch_field_values(lane_index, count, "lane_index")
         connector_path_ids = _batch_field_values(
             connector_path_id, count, "connector_path_id"
@@ -357,8 +265,8 @@ class ControlCosimMixin:
         pose_only_flags = _batch_field_values(pose_only, count, "pose_only")
 
         for (veh_id, x_value, y_value, z_value, bearing_value, speed_value,
-             private_flag, transform_flag, observed_road, segment_hint,
-             road_hint, selected_lane, selected_connector_path, pose_only_flag) in zip(
+             private_flag, transform_flag, selected_segment,
+             selected_lane, selected_connector_path, pose_only_flag) in zip(
                 veh_ids,
                 xs,
                 ys,
@@ -367,9 +275,7 @@ class ControlCosimMixin:
                 speeds,
                 private_flags,
                 transform_flags,
-                observed_road_ids,
                 segment_ids,
-                road_ids,
                 lane_indices,
                 connector_path_ids,
                 pose_only_flags):
@@ -383,12 +289,6 @@ class ControlCosimMixin:
                 "isPrivate": private_flag,
                 "transformCoordinates": transform_flag,
             }
-            selected_segment = next(
-                (candidate for candidate in
-                 (segment_hint, road_hint, observed_road)
-                 if candidate is not None),
-                None,
-            )
             if not isinstance(pose_only_flag, bool):
                 raise ValueError("pose_only must be a boolean for each vehicle")
             if pose_only_flag:
@@ -441,13 +341,7 @@ class ControlCosimMixin:
             transform_coords = False,
             z = None,
             connector_path_id = None,
-            position_type = None,
-            roadID = None,
-            laneID = None,
-            dist = None,
-            segmentID = None,
-            laneIndex = None,
-            connectorPathID = None):
+            position_type = None):
         """Teleport digital-twin vehicles by segment distance or coordinates.
 
         Each record uses exactly one position mode. Coordinate mode takes
@@ -457,41 +351,10 @@ class ControlCosimMixin:
         ``connector_path_id`` for a connector. Set ``position_type`` explicitly
         or let this client infer it from the supplied fields.
 
-        ``roadID``, ``laneID``, and ``dist`` remain Python-call aliases so old
-        code can migrate, but the removed ``roadId`` field is never sent on the
-        wire. The server rejects co-simulation targets, co-simulation-owned
+        The server rejects co-simulation targets, co-simulation-owned
         vehicles, invalid geometry, and overlapping placements. Record errors
         make the top-level response ``partial``.
         """
-        if segmentID is not None:
-            if segment_id is not None:
-                raise ValueError("Use either segment_id or segmentID, not both")
-            segment_id = segmentID
-        if roadID is not None:
-            if segment_id is not None:
-                raise ValueError("roadID is a legacy alias for segment_id; use only one")
-            segment_id = roadID
-        if laneIndex is not None:
-            if lane_index is not None:
-                raise ValueError("Use either lane_index or laneIndex, not both")
-            lane_index = laneIndex
-        if laneID is not None:
-            if lane_index is not None:
-                raise ValueError("laneID is a legacy alias for lane_index; use only one")
-            lane_index = laneID
-        if dist is not None:
-            if distance_to_segment_end is not None:
-                raise ValueError(
-                    "dist is a legacy alias for distance_to_segment_end; use only one"
-                )
-            distance_to_segment_end = dist
-        if connectorPathID is not None:
-            if connector_path_id is not None:
-                raise ValueError(
-                    "Use either connector_path_id or connectorPathID, not both"
-                )
-            connector_path_id = connectorPathID
-
         msg = {
                 "messageType": "teleportDigitalTwinVeh",
                 "data": []
@@ -606,30 +469,6 @@ class ControlCosimMixin:
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
-    # Historical name uses the same digital-twin command.
-    teleport_trace_replay_vehicle = teleport_digital_twin_vehicle
-
-    # enter the next road
-    def enter_next_road(
-            self,
-            vehID,
-            roadID="",
-            private_veh = False,
-            laneID = None,
-            lane_id = None):
-        """Report removal of the legacy explicit road-transition command.
-
-        METS-R SIM commit ``18aa172`` removed ``enterNextRoad``. Connector
-        entry and completion are now inferred atomically from authoritative
-        poses sent through :meth:`teleport_cosim_vehicle`.
-        """
-        del vehID, roadID, private_veh, laneID, lane_id
-        raise NotImplementedError(
-            "enter_next_road is not supported by current METS-R SIM; "
-            "send the authoritative connector/road pose with "
-            "teleport_cosim_vehicle instead"
-        )
-
     def cancel_cosim_vehicle(self, vehID, private_veh=False):
         """Cancel external vehicle ownership and return the server reply unchanged.
 
@@ -672,10 +511,6 @@ class ControlCosimMixin:
                 private_flag = record["isPrivate"]
                 if isinstance(private_flag, bool) and private_flag in namespaces:
                     cancelled_keys.add((private_flag, vehicle_id))
-            elif len(namespaces) == 1:
-                # Older replies omit the namespace; only an unambiguous ID
-                # can safely identify the annotation to clear.
-                cancelled_keys.add((next(iter(namespaces)), vehicle_id))
         if cancelled_keys:
             with self.viz_stream_lock:
                 self._attack_vehicle_keys.difference_update(cancelled_keys)

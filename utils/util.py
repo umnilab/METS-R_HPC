@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import time
 
-from .configuration import find_free_ports, read_run_config
+from .configuration import config_value, find_free_ports, read_run_config
 from .primitives import (
     check_socket,
     str_list_mapper_gen,
@@ -31,8 +31,6 @@ from .simulation_commands import (
 from .simulation_handles import (
     SimulationLaunchHandle,
     SimulationLaunchGroup,
-    LaunchHandle,
-    LaunchGroup,
 )
 from .simulation_launch import (
     clear_all,
@@ -74,24 +72,11 @@ _DEFAULT_DOCKER_COMPOSE_DIR = path.abspath(
 
 def kafka_bootstrap_servers(config=None):
     """Resolve Kafka bootstrap servers from a dict or config namespace."""
-    if config is None:
-        return DEFAULT_KAFKA_BOOTSTRAP_SERVERS
-    if isinstance(config, dict):
-        return config.get(
-            "kafka_bootstrap_servers",
-            config.get("kafka_bootstrap_server", DEFAULT_KAFKA_BOOTSTRAP_SERVERS),
-        )
-    return getattr(
-        config,
-        "kafka_bootstrap_servers",
-        getattr(config, "kafka_bootstrap_server", DEFAULT_KAFKA_BOOTSTRAP_SERVERS),
-    )
+    return config_value(config, "kafka_bootstrap_servers", DEFAULT_KAFKA_BOOTSTRAP_SERVERS)
 
 
 def docker_compose_command():
-    """Return an argv prefix for either Compose v1 or the Docker Compose plugin."""
-    if shutil.which("docker-compose"):
-        return ["docker-compose"]
+    """Return the Docker Compose plugin command."""
     if shutil.which("docker"):
         return ["docker", "compose"]
     raise RuntimeError(
@@ -216,8 +201,6 @@ __all__ = [
     "DEFAULT_METSR_SIM_APPCONTAINER_IMAGE",
     "SimulationLaunchHandle",
     "SimulationLaunchGroup",
-    "LaunchHandle",
-    "LaunchGroup",
     "CORSRequestHandler",
     "ReusableThreadingHTTPServer",
     "VEHICLE_SENSOR_DSRC",

@@ -29,9 +29,9 @@ class QueryRideHailingMixin:
             event_cursor=0):
         """Return a non-advancing, field-masked ride-hailing snapshot.
 
-        This method uses established query calls on every simulator version.
-        :meth:`advance_and_snapshot` uses the fused optimized endpoint when it
-        is available and delegates here only for its legacy fallback.
+        Combines the current taxi, availability, and zone queries without
+        advancing simulation. Use :meth:`advance_and_snapshot` for an atomic
+        step and snapshot.
         """
         fields = self._field_mask_set(field_mask, include_details=include_details)
         if taxi_ids is None:
@@ -75,56 +75,44 @@ class QueryRideHailingMixin:
                         record[name] = source[name]
             taxis.append(record)
 
-        partial_warnings = []
         available_summary = {}
-        try:
-            available = self.query_available_taxis()
-            for record in available.get("data", []):
-                if not isinstance(record, dict):
-                    continue
-                zone_id = record.get("zoneId")
-                if zone_id is not None:
-                    key = str(zone_id)
-                    available_summary[key] = available_summary.get(key, 0) + 1
-        except AssertionError:
-            partial_warnings.append(
-                "availableTaxiSummary is unavailable from this simulator"
-            )
+        available = self.query_available_taxis()
+        for record in available.get("data", []):
+            if not isinstance(record, dict):
+                continue
+            zone_id = record.get("zoneId")
+            if zone_id is not None:
+                key = str(zone_id)
+                available_summary[key] = available_summary.get(key, 0) + 1
 
         future_supply = []
         thresholds = [] if future_supply_thresholds is None else _as_list(
             future_supply_thresholds
         )
         if thresholds:
-            try:
-                zone_index = self.query_zone()
-                zone_ids = zone_index.get("zoneIds", []) or []
-                zone_response = self.query_zone(id=zone_ids) if zone_ids else {"data": []}
-                zone_records = [
-                    record
-                    for record in zone_response.get("data", [])
-                    if isinstance(record, dict)
+            zone_index = self.query_zone()
+            zone_ids = zone_index.get("zoneIds", []) or []
+            zone_response = self.query_zone(id=zone_ids) if zone_ids else {"data": []}
+            zone_records = [
+                record
+                for record in zone_response.get("data", [])
+                if isinstance(record, dict)
+            ]
+            for threshold in thresholds:
+                threshold_value = int(threshold)
+                selected = [
+                    record.get("zoneId")
+                    for record in zone_records
+                    if record.get("zoneId") is not None
+                    and record.get("futureSupply") is not None
+                    and int(record["futureSupply"]) <= threshold_value
                 ]
-                for threshold in thresholds:
-                    threshold_value = int(threshold)
-                    selected = [
-                        record.get("zoneId")
-                        for record in zone_records
-                        if record.get("zoneId") is not None
-                        and record.get("futureSupply") is not None
-                        and int(record["futureSupply"]) <= threshold_value
-                    ]
-                    selected.sort()
-                    future_supply.append({
-                        "threshold": threshold_value,
-                        "count": len(selected),
-                        "zoneIdsAtOrBelow": selected,
-                    })
-            except AssertionError:
-                future_supply = []
-                partial_warnings.append(
-                    "futureSupply is unavailable from this simulator"
-                )
+                selected.sort()
+                future_supply.append({
+                    "threshold": threshold_value,
+                    "count": len(selected),
+                    "zoneIdsAtOrBelow": selected,
+                })
 
         response = {
             "messageType": "rideHailingSnapshot",
@@ -135,11 +123,5 @@ class QueryRideHailingMixin:
             "futureSupply": future_supply,
             "events": [],
             "nextEventCursor": max(0, int(event_cursor)),
-            "legacyFallback": True,
         }
-        if partial_warnings:
-            response["partial"] = True
-            response["warnings"] = partial_warnings
         return response
-
-    ride_hailing_snapshot = query_ride_hailing_snapshot

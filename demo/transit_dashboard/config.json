@@ -1,0 +1,13 @@
+{
+  "parent_config": "../../configs/metsr_config/run_interactive_Template.json",
+  "name": "Birmingham_transit_demo",
+  "network_file": "data/Birmingham/facility/road/birmingham_final.net.xml",
+  "sim_step_size": 0.2,
+  "num_etaxi": 0,
+  "num_ebus": 0,
+  "dispatching_controlled_by_control_apis": true,
+  "repositioning_controlled_by_control_apis": true,
+  "charging_controlled_by_control_apis": true,
+  "thin_run": true,
+  "v2x": false
+}

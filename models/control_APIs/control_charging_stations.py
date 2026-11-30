@@ -66,8 +66,6 @@ class ControlChargingStationsMixin:
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
-    remove_chargingStation = remove_charging_station
-
     # Command vehicle(s) to interrupt current activity and go charge.
     # veh_type: True = private EV, False = public taxi.
     # charger_type: ChargingStation.L2 / L3 / BUS.

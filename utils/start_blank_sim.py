@@ -17,9 +17,46 @@ from pathlib import Path
 from typing import Any, Optional
 
 
-_THIS_DIR = Path(__file__).resolve().parent
+class WorkingDirectoryUnavailable(RuntimeError):
+    """The launcher's inherited working directory cannot be located."""
+
+
+def current_working_directory() -> Path:
+    try:
+        return Path.cwd()
+    except OSError as exc:
+        raise WorkingDirectoryUnavailable(
+            "The current working directory is unavailable (it may have been deleted "
+            "or its filesystem disconnected). In your shell, cd to the existing "
+            "METS-R_HPC repository directory, then run "
+            "'python utils/start_blank_sim.py --town Town12' again "
+            "(substitute your desired town)."
+        ) from exc
+
+
+def script_directory(script_file: str) -> Path:
+    script_path = Path(script_file)
+    # Absolute __file__ values need no working-directory lookup. For a relative
+    # value, never guess from $PWD: it may describe a deleted or unrelated path.
+    if not script_path.is_absolute():
+        script_path = current_working_directory() / script_path
+    try:
+        return script_path.resolve().parent
+    except OSError:
+        # Windows realpath can consult cwd even for an absolute input. Report
+        # an unavailable cwd consistently while preserving other path errors.
+        current_working_directory()
+        raise
+
+
+try:
+    _THIS_DIR = script_directory(__file__)
+except WorkingDirectoryUnavailable as exc:
+    if __name__ == "__main__":
+        raise SystemExit(str(exc)) from None
+    raise
 _REPO_ROOT = _THIS_DIR.parent
-_DEFAULT_CONFIG = _REPO_ROOT / "configs" / "run_cosim_CARLAT5.json"
+_DEFAULT_CONFIG = _REPO_ROOT / "configs" / "metsr_config" / "run_cosim_CARLAT5.json"
 _DEFAULT_TOWN = "Town05"
 _DEFAULT_IMAGE = "ennuilei/mets-r_sim"
 
@@ -68,12 +105,12 @@ def config_for_town(town: str) -> Path:
         "dukietown": "run_cosim_CARLADuckieTown.json",
     }
     if key in aliases:
-        candidate = _REPO_ROOT / "configs" / aliases[key]
+        candidate = _REPO_ROOT / "configs" / "metsr_config" / aliases[key]
     else:
         digits = "".join(ch for ch in text if ch.isdigit())
         if not digits:
             raise ValueError(f"Cannot infer a METS-R config from --town {town!r}; pass --config explicitly.")
-        candidate = _REPO_ROOT / "configs" / f"run_cosim_CARLAT{int(digits)}.json"
+        candidate = _REPO_ROOT / "configs" / "metsr_config" / f"run_cosim_CARLAT{int(digits)}.json"
     if not candidate.exists():
         raise FileNotFoundError(f"No METS-R run config found for --town {town!r}: {candidate}")
     return candidate.resolve()
@@ -143,7 +180,7 @@ def prepare_blank_config(args: argparse.Namespace) -> tuple[Any, str]:
     if args.name:
         config.name = str(args.name)
 
-    original_cwd = os.getcwd()
+    original_cwd = current_working_directory()
     try:
         os.chdir(_REPO_ROOT)
         prepare_sim_dirs(config)
@@ -231,6 +268,8 @@ def maintain_launcher(host: str, port: int, interval_s: float, container_id: Opt
 
 def main() -> int:
     args = parse_args()
+    # Fail before Docker/container operations even when __file__ was absolute.
+    current_working_directory()
     sim_folder = as_abs_path(args.sim_folder) if args.sim_folder else None
     config = None
     container_id = None
@@ -282,4 +321,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except WorkingDirectoryUnavailable as exc:
+        raise SystemExit(str(exc)) from None

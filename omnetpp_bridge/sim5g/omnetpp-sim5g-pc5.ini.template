@@ -35,18 +35,26 @@ print-undisposed = false
 *.car[*].app[0].bridgeModule = "^.^.bridge"
 *.car[*].app[0].requireD2dInitialMode = true
 *.car[*].mobility.typename = "metsr.veinsbridge.sim5g.MetsrExternalMobility"
+# Preserve map elevations (Town12 roads exceed 200m). INET rejects positions
+# outside these bounds, including mobility-only updates with no BSM traffic.
 *.car[*].mobility.constraintAreaMinX = -10000m
 *.car[*].mobility.constraintAreaMinY = -10000m
-*.car[*].mobility.constraintAreaMinZ = -100m
+*.car[*].mobility.constraintAreaMinZ = -10000m
 *.car[*].mobility.constraintAreaMaxX = 10000m
 *.car[*].mobility.constraintAreaMaxY = 10000m
-*.car[*].mobility.constraintAreaMaxZ = 200m
+*.car[*].mobility.constraintAreaMaxZ = 10000m
 *.car[*].mobility.initFromDisplayString = false
 
 # Simu5G's supported LTE D2D multicast pipeline. Explicit D2D NICs avoid the
 # duplicate LTE/NR bearer registration bug in v1.4.4 NrUe multicast.
 *.enb.cellularNic.typename = "LteNicEnbD2D"
 *.car[*].cellularNic.typename = "LteNicUeD2D"
+# Town12 vehicles can be >5km from the eNB or another UE. In Simu5G 1.4.4's
+# LteRealisticChannelModel this returns 1000dB loss beyond the model's maximum
+# distance instead of aborting. Keep physical positions and actual radio loss.
+# Scope to LTE: the Uu NR model has different out-of-range semantics.
+*.enb.cellularNic.channelModel[*].tolerateMaxDistViolation = true
+*.car[*].cellularNic.channelModel[*].tolerateMaxDistViolation = true
 *.car[*].cellularNic.d2dInitialMode = true
 **.amcMode = "D2D"
 **.enableD2DCqiReporting = false

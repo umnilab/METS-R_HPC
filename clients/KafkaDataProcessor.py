@@ -55,30 +55,6 @@ DEFAULT_BSM_BRAKES = {
     "auxBrakes": "unavailable",
 }
 
-TOPIC_ALIASES = {
-    "bsm": "bsm",
-    "basic_safety_message": "bsm",
-    "v2x_bsm": "v2x_rx_bsm",
-    "v2x_tx": "v2x_tx_bsm",
-    "v2x_tx_bsm": "v2x_tx_bsm",
-    "v2x_rx": "v2x_rx_bsm",
-    "v2x_rx_bsm": "v2x_rx_bsm",
-    "rx_bsm": "v2x_rx_bsm",
-    "delivered_bsm": "v2x_rx_bsm",
-    "v2x_link_metric": "v2x_link_metrics",
-    "v2x_link_metrics": "v2x_link_metrics",
-    "v2x_metrics": "v2x_link_metrics",
-    "v2x_attack": "v2x_attack_events",
-    "v2x_attack_event": "v2x_attack_events",
-    "v2x_attack_events": "v2x_attack_events",
-    "link_tt": "link_tt",
-    "link_travel_time": "link_tt",
-    "travel_time": "link_tt",
-    "link_energy": "link_energy",
-    "energy": "link_energy",
-}
-
-
 def _as_topics(topics):
     if topics is None:
         return list(DEFAULT_TOPICS)
@@ -90,7 +66,7 @@ def _as_topics(topics):
 def _canonical_topic(topic):
     if topic is None:
         return None
-    return TOPIC_ALIASES.get(str(topic).strip().lower(), topic)
+    return str(topic).strip()
 
 
 def _json_deserialize(raw):
@@ -519,7 +495,7 @@ def build_bsm_core_data(record):
 
 
 def normalize_sensor_record(value, topic=None):
-    """Return a METS-R Kafka payload with stable aliases for old and new schemas."""
+    """Flatten native sensor layers and decode J2735 values for consumers."""
     if not isinstance(value, Mapping):
         return value
 
@@ -687,12 +663,12 @@ class KafkaDataProcessor:
         configured_topics = config_value(
             config,
             "kafka_topics",
-            config_value(config, "kafka_topic", DEFAULT_TOPICS),
+            DEFAULT_TOPICS,
         )
         configured_bootstrap = config_value(
             config,
             "kafka_bootstrap_servers",
-            config_value(config, "kafka_bootstrap_server", DEFAULT_BOOTSTRAP_SERVERS),
+            DEFAULT_BOOTSTRAP_SERVERS,
         )
         self.topics = _as_topics(
             topics

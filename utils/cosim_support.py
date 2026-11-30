@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from html import escape
 
 import numpy as np
@@ -103,13 +104,28 @@ def probe_viz_stream(stream_url, timeout_s=1.0):
 
 
 
-def _download_text(url, timeout_s=10):
+def _download_resource(url, timeout_s=10):
+    """Read public viewer assets with bounded retries for transient failures."""
+    import http.client
+    import urllib.error
     import urllib.request
 
-    request = urllib.request.Request(url, headers={"User-Agent": "TRACR demo"})
-    with urllib.request.urlopen(request, timeout=timeout_s) as response:
-        charset = response.headers.get_content_charset() or "utf-8"
-        return response.read().decode(charset, errors="replace")
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "TRACR demo"})
+            with urllib.request.urlopen(request, timeout=timeout_s) as response:
+                charset = response.headers.get_content_charset() or "utf-8"
+                return response.read(), charset
+        except (OSError, urllib.error.URLError, http.client.HTTPException) as error:
+            if (attempt == 2 or isinstance(error, urllib.error.HTTPError)
+                    and error.code not in {408, 429, 500, 502, 503, 504}):
+                raise
+            time.sleep(0.25 * (2 ** attempt))
+
+
+def _download_text(url, timeout_s=10):
+    data, charset = _download_resource(url, timeout_s=timeout_s)
+    return data.decode(charset, errors="replace")
 
 
 def _read_cached_text(path):
@@ -122,7 +138,9 @@ def _write_text(path, text):
         output_file.write(text)
 
 
-def _download_or_cached_text(url, cache_path, timeout_s=10):
+def _download_or_cached_text(url, cache_path, timeout_s=10, *, prefer_cache=False):
+    if prefer_cache and os.path.isfile(cache_path):
+        return _read_cached_text(cache_path)
     try:
         text = _download_text(url, timeout_s=timeout_s)
         _write_text(cache_path, text)
@@ -133,7 +151,7 @@ def _download_or_cached_text(url, cache_path, timeout_s=10):
         raise
 
 
-def _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=10):
+def _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=10, *, cache_dir=None):
     import urllib.parse
     import urllib.request
 
@@ -142,11 +160,20 @@ def _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=10):
     url = urllib.parse.urljoin(base_url, filename)
     try:
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "TRACR demo"})
-            with urllib.request.urlopen(request, timeout=timeout_s) as response:
-                data = response.read()
+            cache_path = os.path.join(cache_dir, filename) if cache_dir else None
+            if cache_path and os.path.isfile(cache_path):
+                shutil.copy2(cache_path, target_path)
+                return True, ""
+            if cache_path and os.path.isfile(target_path):
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                shutil.copy2(target_path, cache_path)
+                return True, ""
+            data, _charset = _download_resource(url, timeout_s=timeout_s)
             with open(target_path, "wb") as output_file:
                 output_file.write(data)
+            if cache_path:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                shutil.copy2(target_path, cache_path)
         except Exception:
             if not os.path.exists(target_path):
                 raise
@@ -159,26 +186,176 @@ def _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=10):
         return False, str(exc).splitlines()[0]
 
 
-def _patch_metsr_vis_script_for_tracr(script, stream_url):
+def _patch_metsr_vis_script_for_tracr(script, stream_url, *, follow_vehicle=False, zoom=None,
+                                    smooth_motion=False):
+    """Adapt the viewer's named component methods, without minifier variables.
+
+    The hosted viewer accepts Map/StreamURL/VehicleID query parameters, but does
+    not expose camera controls or a postMessage listener. Its selected vehicle
+    records already contain the rendered lon/lat coordinates, which also avoids
+    applying a second CARLA-to-map coordinate conversion when following ego.
+    """
+    if zoom is not None and (not math.isfinite(float(zoom)) or not 0 <= float(zoom) <= 24):
+        raise ValueError("METS-R viewer zoom must be a finite number between 0 and 24")
     patched = script.replace("ws://localhost:8765", stream_url)
     stream_replacement_count = script.count("ws://localhost:8765")
     selection_target = "window.METSRVis={connectStream:this.connectStream,disconnectStream:this.disconnectStream}"
-    selection_patch = (
-        "(function(e){window.METSRVis={connectStream:e.connectStream,disconnectStream:e.disconnectStream,"
-        "selectVehicleById:function(t){if(null==t)return!1;for(var n=Object.keys(e.frameVehicles||{}),r=0;r<n.length;r++){"
-        "var i=n[r],o=e.findVehicleIndexById(i,t);if(o>=0){var a=e.getVehicleAt(i,o);"
-        "if(a){var s=e.state&&e.state.selected_vehicle;if(s&&String(s.id)===String(a.id)&&String(s.typeKey)===String(a.typeKey))return!0;"
-        "return e.setState({selected_vehicle:a,selected_agent_history:[e.createAgentSample(a,e.currentTick)]}),!0}}}return!1}};"
-        "window.addEventListener(\"message\",function(e){var t=e&&e.data||{};"
-        "t&&\"tracr-select-vehicle\"===t.type&&null!=t.vehicleId&&window.METSRVis&&window.METSRVis.selectVehicleById(t.vehicleId)})})(this)"
-    )
+    initial_load_target = "this.loadMap(this.initialMapId)"
+    marker = "/* TRACR viewer camera adapter */"
+    if marker in patched:
+        return patched, stream_replacement_count, 0
+    if follow_vehicle or zoom is not None:
+        required = ("findVehicleIndexById", "getVehicleAt", "_onSelectVehicle",
+                    "getInitialViewState", "renderCurrentFrame")
+        missing = [name for name in required if name not in script]
+        if selection_target not in script or missing:
+            raise RuntimeError(
+                "The METS-R viewer bundle does not support the local ego-follow adapter; "
+                "its component registration or named camera/vehicle methods have changed"
+                + (f" (missing: {', '.join(missing)})" if missing else "")
+            )
+    if zoom is not None and initial_load_target not in script:
+        raise RuntimeError("The METS-R viewer initial map-loading hook has changed; initial zoom cannot be applied")
+    settings = json.dumps({"follow": bool(follow_vehicle), "zoom": zoom}, allow_nan=False)
+    selection_patch = """(function(app) {
+      /* TRACR viewer camera adapter */
+      var options = __TRACR_OPTIONS__;
+      var identity = app.initialSelectedVehicleIdentity || {};
+      var targetId = identity.id;
+      var targetType = identity.typeKey;
+      var zoomedTarget = null;
+      var preserveZoomOnResume = false;
+      var followHookInstalled = false;
+      var typeKeys = {0:'private_gv',1:'private',2:'occupied',3:'relocation',4:'charging',5:'bus',6:'attack'};
+      function resetViewZoom() {
+        if (options.zoom === null) return;
+        var view = Object.assign({}, app.state.viewState || app.getInitialViewState());
+        view.zoom = Number(options.zoom);
+        app.setState({viewState:view});
+      }
+      if (options.zoom !== null) {
+        var initialView = app.getInitialViewState;
+        app.getInitialViewState = function() {
+          return Object.assign({}, initialView.apply(this, arguments), {zoom:Number(options.zoom)});
+        };
+        var loadMap = app.loadMap;
+        app.loadMap = function() {
+          return Promise.resolve(loadMap.apply(this, arguments)).then(function(result) {
+            resetViewZoom();
+            return result;
+          });
+        };
+        resetViewZoom();
+      }
+      function selectVehicleById(id, vehicleType, pendingUpdate) {
+        if (id === null || id === undefined) return false;
+        targetId = id;
+        if (vehicleType !== null && vehicleType !== undefined) {
+          targetType = typeKeys[vehicleType] || String(vehicleType);
+        }
+        // IDs may overlap across vehicle groups; an explicit type is authoritative.
+        var groups = targetType ? [targetType] : Object.keys(app.frameVehicles || {});
+        for (var i = 0; i < groups.length; i++) {
+          var group = groups[i];
+          var index = app.findVehicleIndexById(group, id);
+          if (index < 0) continue;
+          var vehicle = app.getVehicleAt(group, index);
+          if (!vehicle) continue;
+          var selected = app.state && app.state.selected_vehicle;
+          if (!selected || String(selected.id) !== String(vehicle.id) || selected.typeKey !== vehicle.typeKey) {
+            if (typeof app._onSelectVehicle === 'function') app._onSelectVehicle(group, {index:index});
+            else app.setState({selected_vehicle:vehicle,selected_agent_history:[app.createAgentSample(vehicle,app.currentTick)]});
+          }
+          var longitude = Number(vehicle.lon), latitude = Number(vehicle.lat);
+          if (options.follow && Number.isFinite(longitude) && Number.isFinite(latitude)) {
+            var view = Object.assign({}, app.state.viewState || app.getInitialViewState());
+            view.longitude = longitude;
+            view.latitude = latitude;
+            var key = group + ':' + String(id);
+            if (options.zoom !== null && zoomedTarget !== key) {
+              if (!preserveZoomOnResume) view.zoom = Number(options.zoom);
+              zoomedTarget = key;
+            }
+            preserveZoomOnResume = false;
+            if (pendingUpdate) pendingUpdate.viewState = view;
+            else app.setState({viewState:view});
+          }
+          return true;
+        }
+        return false;
+      }
+      function installFollowHook() {
+        if (followHookInstalled) return;
+        var renderFrame = app.renderCurrentFrame;
+        if (typeof renderFrame !== 'function' || typeof app.getInitialViewState !== 'function') {
+          throw new Error('METS-R viewer ego-follow methods are unavailable');
+        }
+        app.renderCurrentFrame = function() {
+          var result = renderFrame.apply(this, arguments);
+          if (options.follow) selectVehicleById(targetId, targetType);
+          return result;
+        };
+        followHookInstalled = true;
+      }
+      function setEgoCentered(enabled) {
+        if (typeof enabled !== 'boolean' || options.follow === enabled) return options.follow;
+        if (enabled) installFollowHook();
+        options.follow = enabled;
+        if (enabled) {
+          preserveZoomOnResume = true;
+          selectVehicleById(targetId, targetType);
+        }
+        return options.follow;
+      }
+      __TRACR_MOTION_ADAPTER__
+      window.METSRVis = {
+        connectStream:app.connectStream,disconnectStream:app.disconnectStream,
+        selectVehicleById:selectVehicleById,
+        setEgoCentered:setEgoCentered,
+        getEgoCentered:function() { return options.follow; },
+        resetViewZoom:resetViewZoom,
+        getViewState:function() { return Object.assign({}, app.state.viewState || app.getInitialViewState()); },
+        getSelectedVehicle:function() { return Object.assign({}, app.state.selected_vehicle || {}); }
+      };
+      window.addEventListener('message', function(event) {
+        if (event.source !== window.parent) return;
+        var message = event.data || {};
+        if (message.type === 'tracr-select-vehicle') selectVehicleById(message.vehicleId, message.vehicleType);
+        if (message.type === 'tracr-set-ego-centered') setEgoCentered(message.enabled);
+      });
+      if (options.follow) {
+        // Use the viewer's existing toggle state so the embedded road map has
+        // room immediately; its Show controls button remains available.
+        app.setState({sidebarOpen:false});
+        installFollowHook();
+      }
+    })(this)""".replace("__TRACR_OPTIONS__", settings)
+    motion_adapter = ""
+    if smooth_motion:
+        motion_path = os.path.join(os.path.dirname(__file__), "visualization", "live_motion.js")
+        motion_adapter = _read_cached_text(motion_path) + """
+        installLiveVehicleMotion(app, function(update) {
+          if (options.follow) selectVehicleById(targetId, targetType, update);
+        });
+        """
+    selection_patch = selection_patch.replace("__TRACR_MOTION_ADAPTER__", motion_adapter)
     selection_patch_count = 0
-    if "tracr-select-vehicle" not in patched and selection_target in patched:
+    if selection_target in patched:
         patched = patched.replace(selection_target, selection_patch, 1)
         selection_patch_count = 1
+        if zoom is not None:
+            # componentDidMount starts this promise before registering METSRVis.
+            # Its completion writes viewState directly from the map catalogue,
+            # so update zoom after that write, before the stream starts.
+            patched = patched.replace(
+                initial_load_target,
+                initial_load_target + ".then(function(result){window.METSRVis.resetViewZoom();return result;})",
+                1,
+            )
     return patched, stream_replacement_count, selection_patch_count
 
-def prepare_local_metsr_vis(directory, viz_url, stream_url, timeout_s=10):
+def prepare_local_metsr_vis(directory, viz_url, stream_url, timeout_s=10, *, follow_vehicle=False, zoom=None, cache_dir=None,
+                            smooth_motion=False):
     """Serve METS-R Vis locally with its Stream default pointed at stream_url."""
     import re
     import urllib.parse
@@ -189,20 +366,42 @@ def prepare_local_metsr_vis(directory, viz_url, stream_url, timeout_s=10):
     local_dir = os.path.join(directory, "metsr_vis")
     os.makedirs(local_dir, exist_ok=True)
     base_url = viz_url if str(viz_url).endswith("/") else str(viz_url) + "/"
+    shared_cache = None
+    if cache_dir is not None:
+        import hashlib
+
+        # Distinct hosted viewers must never share bundles or map chunks.
+        cache_key = hashlib.sha256(base_url.encode("utf-8")).hexdigest()[:16]
+        shared_cache = os.path.join(cache_dir, cache_key)
+        os.makedirs(shared_cache, exist_ok=True)
+
+    def cached_text(url, filename):
+        local_cache = os.path.join(local_dir, filename)
+        cache_path = os.path.join(shared_cache, filename) if shared_cache else local_cache
+        if shared_cache and not os.path.exists(cache_path) and os.path.isfile(local_cache):
+            shutil.copy2(local_cache, cache_path)
+        result = _download_or_cached_text(
+            url, cache_path, timeout_s=timeout_s, prefer_cache=bool(shared_cache),
+        )
+        if shared_cache:
+            _write_text(local_cache, result)
+        return result
+
     html_url = urllib.parse.urljoin(base_url, "./")
-    html_cache = os.path.join(local_dir, "index.remote.html")
-    html = _download_or_cached_text(html_url, html_cache, timeout_s=timeout_s)
+    html = cached_text(html_url, "index.remote.html")
 
     script_match = re.search(r"<script[^>]+src=['\"]([^'\"]*index\.js[^'\"]*)['\"]", html)
     if not script_match:
         raise RuntimeError("Could not find METS-R Vis index.js in the page HTML.")
     script_src = script_match.group(1)
     script_url = urllib.parse.urljoin(base_url, script_src)
-    script_cache = os.path.join(local_dir, "index.remote.js")
-    script = _download_or_cached_text(script_url, script_cache, timeout_s=timeout_s)
+    script = cached_text(script_url, "index.remote.js")
     patched_script, replacement_count, selection_patch_count = _patch_metsr_vis_script_for_tracr(
         script,
         stream_url,
+        follow_vehicle=follow_vehicle,
+        zoom=zoom,
+        smooth_motion=smooth_motion,
     )
     _write_text(os.path.join(local_dir, "index.js"), patched_script)
 
@@ -211,19 +410,19 @@ def prepare_local_metsr_vis(directory, viz_url, stream_url, timeout_s=10):
     if style_match:
         style_src = style_match.group(1)
         style_url = urllib.parse.urljoin(base_url, style_src)
-        style_cache = os.path.join(local_dir, "style.remote.css")
-        style = _download_or_cached_text(style_url, style_cache, timeout_s=timeout_s)
+        style = cached_text(style_url, "style.remote.css")
         _write_text(os.path.join(local_dir, "style.css"), style)
         html = html.replace(style_src, "style.css")
 
     # Mirror lazy-loaded script chunks before scanning all text for assets.
-    chunk_ids = set(re.findall(r"\.e\((\d+)\)", script or ""))
+    # .u(chunk) includes the binary decoder Web Worker, not loaded via .e().
+    chunk_ids = set(re.findall(r"\.[eu]\((\d+)\)", script or ""))
     chunk_names = [f"{chunk_id}.bundle.js" for chunk_id in sorted(chunk_ids, key=int)]
     mirrored = 0
     missing = []
     chunk_texts = []
     for filename in chunk_names:
-        ok, error = _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=timeout_s)
+        ok, error = _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=timeout_s, cache_dir=shared_cache)
         if ok:
             mirrored += 1
             try:
@@ -243,7 +442,7 @@ def prepare_local_metsr_vis(directory, viz_url, stream_url, timeout_s=10):
             filenames.update(match.group(1) for match in asset_pattern.finditer(text))
     asset_names = sorted(filenames)
     for filename in asset_names:
-        ok, error = _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=timeout_s)
+        ok, error = _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=timeout_s, cache_dir=shared_cache)
         if ok:
             mirrored += 1
         else:
@@ -253,10 +452,13 @@ def prepare_local_metsr_vis(directory, viz_url, stream_url, timeout_s=10):
         "total": len(chunk_names) + len(asset_names),
         "mirrored": mirrored, "missing": missing,
     }
+    if follow_vehicle and missing:
+        files = ", ".join(item["file"] for item in missing)
+        raise RuntimeError(f"The local METS-R viewer is missing required resources: {files}")
 
     license_url = urllib.parse.urljoin(base_url, "index.js.LICENSE.txt")
     try:
-        license_text = _download_text(license_url, timeout_s=timeout_s)
+        license_text = cached_text(license_url, "index.js.LICENSE.txt")
         _write_text(os.path.join(local_dir, "index.js.LICENSE.txt"), license_text)
     except Exception:
         pass
@@ -289,7 +491,9 @@ def fig_to_png(fig, tight=False, pad_inches=0.0):
     return buffer.getvalue()
 
 
+@lru_cache(maxsize=16)
 def blank_png(text, width=6.4, height=3.6):
+    """Reuse a bounded set of immutable waiting images across display refreshes."""
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(figsize=(width, height))
@@ -336,6 +540,15 @@ def first_present(record, *keys):
         if value is not None:
             return value
     return None
+
+
+@dataclass(frozen=True)
+class CarlaCameraFrame:
+    '''One immutable camera callback; pixels and frame ID travel together.'''
+
+    pixels: np.ndarray
+    frame: object = None
+    timestamp: object = None
 
 
 @dataclass(frozen=True)
@@ -390,6 +603,7 @@ class CarlaSensorPanel:
         lidar_enabled=True,
         lidar_render_mode="carla_3d",
         lidar_max_points=60000,
+        camera_sensor_tick=0.0,
     ):
         self.world = world
         self.carla = carla_module
@@ -398,6 +612,9 @@ class CarlaSensorPanel:
         self.lidar_enabled = bool(lidar_enabled)
         self.lidar_render_mode = str(lidar_render_mode or "carla_3d")
         self.lidar_max_points = max(1, int(lidar_max_points))
+        self.camera_sensor_tick = float(camera_sensor_tick)
+        if not np.isfinite(self.camera_sensor_tick) or self.camera_sensor_tick < 0:
+            raise ValueError("camera_sensor_tick must be finite and nonnegative")
         self.lidar_range = 100.0
         self.lidar_attenuation_rate = 0.004
         self.camera_actor = None
@@ -415,6 +632,10 @@ class CarlaSensorPanel:
         self.overhead_camera_pitch = -90.0
         self.latest_camera = None
         self.latest_vehicle_camera = None
+        self.latest_camera_snapshot = None
+        self.latest_vehicle_camera_snapshot = None
+        self._camera_png_cache = None
+        self._vehicle_camera_png_cache = None
         self.latest_lidar = None
         self.latest_lidar_snapshot = None
         self._lidar_png_cache_key = None
@@ -449,18 +670,31 @@ class CarlaSensorPanel:
         width=960,
         height=540,
         fov=80,
+        *,
+        target_actor=None,
     ):
+        """Spawn above a target; ``z`` is the height used while tracking it.
+
+        Without a target, the initial pose uses the supplied world coordinates.
+        Reusing the sensor preserves its configured height and orientation.
+        """
+        if self.camera_actor is not None:
+            return self.camera_actor
         self.overhead_camera_z = float(z)
         self.overhead_camera_yaw = float(yaw)
         self.overhead_camera_pitch = float(pitch)
-        if self.camera_actor is not None:
-            return self.camera_actor
+        spawn_z = float(z)
+        if target_actor is not None:
+            location = target_actor.get_transform().location
+            x, y = location.x, location.y
+            spawn_z += float(location.z)
         blueprint = self.world.get_blueprint_library().find("sensor.camera.rgb")
         blueprint.set_attribute("image_size_x", str(width))
         blueprint.set_attribute("image_size_y", str(height))
         blueprint.set_attribute("fov", str(fov))
+        blueprint.set_attribute("sensor_tick", str(self.camera_sensor_tick))
         transform = self.carla.Transform(
-            self.carla.Location(x=float(x), y=float(y), z=float(z)),
+            self.carla.Location(x=float(x), y=float(y), z=spawn_z),
             self.carla.Rotation(pitch=float(pitch), yaw=float(yaw), roll=0.0),
         )
         self.camera_actor = self.world.spawn_actor(blueprint, transform)
@@ -518,11 +752,15 @@ class CarlaSensorPanel:
             self.vehicle_camera_actor = None
             self.vehicle_camera_parent_id = None
             self.latest_vehicle_camera = None
+            self.latest_vehicle_camera_frame = None
+            self.latest_vehicle_camera_snapshot = None
+            self._vehicle_camera_png_cache = None
 
         blueprint = self.world.get_blueprint_library().find("sensor.camera.rgb")
         blueprint.set_attribute("image_size_x", str(width))
         blueprint.set_attribute("image_size_y", str(height))
         blueprint.set_attribute("fov", str(fov))
+        blueprint.set_attribute("sensor_tick", str(self.camera_sensor_tick))
         transform = self._vehicle_camera_transform(parent_actor, x=x, z=z, pitch=pitch)
         self.vehicle_camera_actor = self.world.spawn_actor(blueprint, transform)
         self.vehicle_camera_parent_id = parent_id
@@ -662,7 +900,7 @@ class CarlaSensorPanel:
             self.carla.Location(
                 x=float(location.x),
                 y=float(location.y),
-                z=float(self.overhead_camera_z),
+                z=float(location.z) + float(self.overhead_camera_z),
             ),
             self.carla.Rotation(
                 pitch=float(self.overhead_camera_pitch),
@@ -684,8 +922,8 @@ class CarlaSensorPanel:
                 continue
 
     def ensure_sensors(self, state, preferred_vehicle_ids=None):
-        self.spawn_overhead_camera()
         target_actor = self._select_target_actor(state, preferred_vehicle_ids=preferred_vehicle_ids)
+        self.spawn_overhead_camera(target_actor=target_actor)
         if target_actor is not None:
             self.track_target_actor(target_actor)
             if self.lidar_enabled:
@@ -694,14 +932,35 @@ class CarlaSensorPanel:
                 self.attach_vehicle_camera(target_actor)
 
     def camera_png(self):
-        if self.latest_camera is None:
+        snapshot = self.latest_camera_snapshot
+        if snapshot is None:
             return blank_png("Waiting for CARLA bird-eye camera")
-        return image_array_to_png(self.latest_camera)
+        return self.camera_snapshot_png(snapshot)
 
     def vehicle_camera_png(self):
-        if self.latest_vehicle_camera is None:
+        snapshot = self.latest_vehicle_camera_snapshot
+        if snapshot is None:
             return blank_png("Waiting for CARLA vehicle camera")
-        return image_array_to_png(self.latest_vehicle_camera)
+        return self.vehicle_camera_snapshot_png(snapshot)
+
+    def _camera_snapshot_png(self, snapshot, cache_attribute):
+        # Keep the actual snapshot alive, not just its frame number or id:
+        # reconnects can reuse frame numbers, and asynchronous callbacks may
+        # arrive while encoding. The caller's pixels/frame pair stays intact.
+        previous = getattr(self, cache_attribute)
+        if previous is not None and previous[0] is snapshot:
+            return previous[1]
+        png = image_array_to_png(snapshot.pixels)
+        setattr(self, cache_attribute, (snapshot, png))
+        return png
+
+    def camera_snapshot_png(self, snapshot):
+        """Encode this immutable overhead callback once, preserving its frame."""
+        return self._camera_snapshot_png(snapshot, "_camera_png_cache")
+
+    def vehicle_camera_snapshot_png(self, snapshot):
+        """Encode this immutable front callback once, preserving its frame."""
+        return self._camera_snapshot_png(snapshot, "_vehicle_camera_png_cache")
 
     def lidar_png(self):
         snapshot = self.latest_lidar_snapshot
@@ -763,20 +1022,36 @@ class CarlaSensorPanel:
         self.target_actor_id = None
 
         self.target_vehicle_id = None
+        self.latest_camera_snapshot = None
+        self.latest_vehicle_camera_snapshot = None
+        self._camera_png_cache = None
+        self._vehicle_camera_png_cache = None
+        self.latest_camera = self.latest_vehicle_camera = None
+        self.latest_camera_frame = self.latest_vehicle_camera_frame = None
 
     def _on_camera(self, image):
         array = np.frombuffer(image.raw_data, dtype=np.uint8)
         array = array.reshape((image.height, image.width, 4))
         rgb = array[:, :, :3][:, :, ::-1]
-        self.latest_camera = rgb.copy()
-        self.latest_camera_frame = image.frame
+        pixels = rgb.copy()
+        pixels.setflags(write=False)
+        snapshot = CarlaCameraFrame(pixels, image.frame, getattr(image, "timestamp", None))
+        # Publish one reference so asynchronous readers cannot combine pixels
+        # from one callback with the ID of the following callback.
+        self.latest_camera_snapshot = snapshot
+        self.latest_camera = snapshot.pixels
+        self.latest_camera_frame = snapshot.frame
 
     def _on_vehicle_camera(self, image):
         array = np.frombuffer(image.raw_data, dtype=np.uint8)
         array = array.reshape((image.height, image.width, 4))
         rgb = array[:, :, :3][:, :, ::-1]
-        self.latest_vehicle_camera = rgb.copy()
-        self.latest_vehicle_camera_frame = image.frame
+        pixels = rgb.copy()
+        pixels.setflags(write=False)
+        snapshot = CarlaCameraFrame(pixels, image.frame, getattr(image, "timestamp", None))
+        self.latest_vehicle_camera_snapshot = snapshot
+        self.latest_vehicle_camera = snapshot.pixels
+        self.latest_vehicle_camera_frame = snapshot.frame
 
     def _on_lidar(self, measurement):
         points = np.frombuffer(measurement.raw_data, dtype=np.float32)
@@ -1885,22 +2160,14 @@ def bsm_table_html(records, limit=50, source_label="Kafka", ego_vehicle_id=None,
 def _tracr_bridge_vehicle_id(record):
     if not isinstance(record, dict):
         return None
-    return first_present(
-        record, "vehicleId", "vehicle_id", "vid",
-        "sender_id", "origin_vehicle_id"
-    )
+    return first_present(record, "vehicleId", "vehicle_id")
 
 
 def _tracr_bridge_vehicle_record(vehicle_id, private_flag, vehicle_state):
     record = dict(vehicle_state or {})
     record.setdefault("vehicle_id", vehicle_id)
-    record.setdefault("vid", vehicle_id)
     record["private_veh"] = bool(private_flag)
     record.setdefault("sensor_type", "cv2x")
-    if record.get("road") is None:
-        record["road"] = first_present(
-            record, "segmentId", "road_id"
-        )
     if record.get("heading_deg") is None and record.get("bearing") is not None:
         record["heading_deg"] = record.get("bearing")
     if record.get("speed_mps") is None and record.get("speed") is not None:
@@ -2249,10 +2516,6 @@ class TRACRDashboard:
         self.metsr_vis_auto_highlight_ego = False
         self._sync_metsr_vis_frame_url(force_external=True)
         return vehicle_id
-
-    def select_metsr_vis_vehicle(self, vehicle_id, vehicle_type=None):
-        """Alias for highlight_metsr_vis_vehicle."""
-        return self.highlight_metsr_vis_vehicle(vehicle_id, vehicle_type=vehicle_type)
 
     def highlight_metsr_vis_element(self, element_id, element_type="vehicle"):
         """Request element selection in embedded METS-R Vis. Currently supports vehicles."""
@@ -3238,7 +3501,7 @@ def _start_viz_with_port_fallback(metsr, viz_kwargs, max_extra_ports=20):
 
 
 def launch_tracr_demo(
-    run_config="configs/run_cosim_CARLAPurdue.json",
+    run_config="configs/metsr_config/run_cosim_CARLAPurdue.json",
     private_vehicle_count=60,
     v2x_vehicle_count=20,
     private_vehicle_start_id=1000,

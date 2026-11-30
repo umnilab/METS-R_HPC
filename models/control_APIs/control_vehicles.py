@@ -174,8 +174,6 @@ class ControlVehiclesMixin:
                     self._attack_vehicle_keys.discard(key)
         return res
 
-    setAttackVehicle = set_attack_vehicle
-
     def update_vehicle_sensor_type(self, vehID, sensorType, private_veh = False):
         """Update vehicle sensor type used by V2X/DSRC data collection.
 
@@ -210,10 +208,6 @@ class ControlVehiclesMixin:
         assert res["messageType"] == "updateVehicleSensorType", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
-
-    set_vehicle_sensor_type = update_vehicle_sensor_type
-
-    updateVehicleSensorType = update_vehicle_sensor_type
 
     # update vehicle route
     def update_vehicle_route(self, vehID, route, private_veh = False):

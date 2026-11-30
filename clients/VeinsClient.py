@@ -7,6 +7,7 @@ simulation.
 """
 
 import json
+import math
 import os
 import socket
 import subprocess
@@ -64,7 +65,7 @@ def build_mobility_records(vehicle_records, private_veh=False, sensor_type=None)
             continue
         private_flag = private_flags[index] if index < len(private_flags) else False
         vehicle_id = _first_present(
-            vehicle, "vehicleId", "vehicle_id", "ID", "id", "vid"
+            vehicle, "vehicleId", "vehicle_id"
         )
         if vehicle_id is None:
             continue
@@ -77,7 +78,6 @@ def build_mobility_records(vehicle_records, private_veh=False, sensor_type=None)
                             vehicle,
                             "isPrivate",
                             "private_veh",
-                            "v_type",
                             default=private_flag,
                         )
                     ),
@@ -89,16 +89,16 @@ def build_mobility_records(vehicle_records, private_veh=False, sensor_type=None)
                     "z": vehicle.get("z", 0.0),
                     "speed_mps": _first_present(vehicle, "speed", "speed_mps"),
                     "heading_deg": _first_present(
-                        vehicle, "bearing", "heading_deg", "heading"
+                        vehicle, "bearing", "heading_deg"
                     ),
                     "acceleration_mps2": _first_present(
-                        vehicle, "acceleration", "acc", "acceleration_mps2"
+                        vehicle, "acceleration", "acceleration_mps2"
                     ),
                     "road_id": _first_present(
-                        vehicle, "segmentId", "roadId", "road", "road_id", "roadID"
+                        vehicle, "segmentId", "road_id"
                     ),
                     "lane_id": _first_present(
-                        vehicle, "laneIndex", "lane", "lane_id"
+                        vehicle, "laneIndex", "lane_id"
                     ),
                     "sensor_type": _first_present(
                         vehicle, "sensor_type", default=sensor_type
@@ -169,7 +169,6 @@ class VeinsClient:
         j2735_schema_files=None,
         j2735_type_name=None,
         j2735_schema_revision=None,
-        j2735_allow_fallback=None,
         j2735_value_builder=None,
         decode_j2735=None,
     ):
@@ -210,7 +209,6 @@ class VeinsClient:
                 schema_files=j2735_schema_files,
                 type_name=j2735_type_name,
                 schema_revision=j2735_schema_revision,
-                allow_fallback=j2735_allow_fallback,
                 value_builder=j2735_value_builder,
             )
         describe_codec = getattr(self.j2735_codec, "describe", None)
@@ -384,6 +382,59 @@ class VeinsClient:
             "raw": response,
         }
 
+    def _transport_error(self, failure, request):
+        """Identify the failed exchange without dumping BSMs or guessing a crash cause."""
+        def brief(value):
+            return " ".join(str(value).split())[:160]
+
+        backend = None
+        if isinstance(self.bridge_info, Mapping):
+            for block in (self.bridge_info, self.bridge_info.get("data")):
+                if isinstance(block, Mapping):
+                    backend = _first_present(block, "backend_implementation", "backendImplementation",
+                                             "bridge_backend")
+                    if backend is not None:
+                        break
+        context = [f"endpoint={brief(self.host)}:{self.port}",
+                   f"backend={brief(backend) if backend is not None else 'unknown (handshake incomplete)'}",
+                   f"request={brief(request.get('type'))}",
+                   f"request_id={brief(request.get('request_id'))}"]
+        if request.get("tick") is not None:
+            context.append(f"tick={brief(request['tick'])}")
+        if request.get("type") == "sync_tick":
+            vehicles = request.get("vehicles")
+            messages = request.get("bsm_messages")
+            if isinstance(vehicles, (list, tuple)):
+                context.append(f"vehicles={len(vehicles)}")
+                ranges = {}
+                for vehicle in vehicles:
+                    if not isinstance(vehicle, Mapping):
+                        continue
+                    for axis in ("x", "y", "z"):
+                        value = vehicle.get(axis)
+                        if isinstance(value, bool) or not isinstance(value, (int, float)):
+                            continue
+                        try:
+                            value = float(value)
+                        except (OverflowError, ValueError):
+                            continue
+                        if math.isfinite(value):
+                            low, high = ranges.get(axis, (value, value))
+                            ranges[axis] = (min(low, value), max(high, value))
+                if ranges:
+                    context.append("coordinate_ranges_m=" + ", ".join(
+                        f"{axis}=[{low:g}, {high:g}]" for axis, (low, high) in ranges.items()))
+            if isinstance(messages, (list, tuple)):
+                context.append(f"bsm_messages={len(messages)}")
+            if request.get("duration_s") is not None:
+                context.append(f"duration_s={brief(request['duration_s'])}")
+        return VeinsConnectionError(
+            f"V2X sidecar {failure}. " + "; ".join(context) + ". "
+            "Check the OMNeT++ sidecar terminal/log for the error at this request, "
+            "including any mobility constraint-area or channel-model distance error. The socket failure alone "
+            "does not identify the sidecar's cause."
+        )
+
     def request(self, message_type, **fields):
         """Send one JSON-line request and validate its matching sidecar response."""
         self.connect()
@@ -400,16 +451,16 @@ class VeinsClient:
             self.socket.sendall(raw.encode("utf-8"))
         except OSError as exc:
             self.close(close_process=False)
-            raise VeinsConnectionError("Failed to write to VEINS sidecar.") from exc
+            raise self._transport_error("request write failed", message) from exc
 
         try:
             line = self.reader.readline()
         except OSError as exc:
             self.close(close_process=False)
-            raise VeinsConnectionError("Failed to read from VEINS sidecar.") from exc
+            raise self._transport_error("response read failed", message) from exc
         if not line:
             self.close(close_process=False)
-            raise VeinsConnectionError("VEINS sidecar closed the connection.")
+            raise self._transport_error("closed the connection before replying", message)
         try:
             response = json.loads(line)
         except json.JSONDecodeError as exc:
@@ -455,14 +506,4 @@ class VeinsClient:
 
 def create_v2x_client(config=None, **overrides):
     """Create the real OMNeT++/VEINS bridge client."""
-    if bool(config_value(config, "veins_use_local_fallback", False)):
-        raise ValueError(
-            "The local V2X fallback has been removed. Start an OMNeT++/VEINS "
-            "bridge and connect with VeinsClient instead."
-        )
-    if overrides.pop("use_local_fallback", False):
-        raise ValueError(
-            "The local V2X fallback has been removed. Start an OMNeT++/VEINS "
-            "bridge and connect with VeinsClient instead."
-        )
     return VeinsClient(config=config, **overrides)

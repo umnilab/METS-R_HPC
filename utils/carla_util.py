@@ -85,10 +85,6 @@ def metsr_to_carla_location(world, metsr_x, metsr_y, z=0.0, invert_y=True, snap=
       return location
 
 
-def get_carla_location(world, metsr_x, metsr_y, z=0.0):
-      return metsr_to_carla_location(world, metsr_x, metsr_y, z=z)
-
-
 def metsr_bearing_to_carla_yaw(bearing):
       return (float(bearing) - 90.0) % 360.0
 
@@ -104,10 +100,6 @@ def get_carla_rotation(vehicle_state):
 
 def carla_yaw_to_metsr_bearing(carla_yaw):
       return (float(carla_yaw) + 90.0) % 360.0
-
-
-def get_metsr_rotation(carla_yaw):
-      return carla_yaw_to_metsr_bearing(carla_yaw)
 
 
 def _road_id_matches(road_id, road_ids):
@@ -133,7 +125,6 @@ def _observed_route_segment_id(
       candidates = []
       for segment_id in (
             cosim_vehicle.get("segmentId"),
-            cosim_vehicle.get("roadId"),
             *(cosim_vehicle.get("routeRoadIds") or []),
             *(known_cosim_segments or []),
       ):
@@ -168,10 +159,6 @@ def _observed_route_segment_id(
                   continue
             return candidate
       return None
-
-
-# Backward-compatible private name for integrations which imported the helper.
-_pending_observed_road_id = _observed_route_segment_id
 
 
 def _transition_result(veh_id, status, record=None):
@@ -331,7 +318,6 @@ def teleport_metsr_vehicle_from_carla(
       segment_id=None,
       lane_index=None,
       connector_path_id=None,
-      observed_road_id=None,
 ):
       loc = actor.get_location()
       bearing = carla_yaw_to_metsr_bearing(actor.get_transform().rotation.yaw)
@@ -343,8 +329,6 @@ def teleport_metsr_vehicle_from_carla(
                   )
             except (AttributeError, TypeError, RuntimeError):
                   speed = 0.0
-      if segment_id is None:
-            segment_id = observed_road_id
       request = {
             "vehID": veh_id,
             "x": loc.x,

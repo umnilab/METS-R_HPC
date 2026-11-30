@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>co-E3T &middot; Transit Studio</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand">
+        <span class="eyebrow">co-E3T</span>
+        <h1><span id="city">Birmingham</span> Transit Studio</h1>
+        <p>
+          Energy-Efficient and Equitable Transit through user-centric hardware
+          and software Co-development and community Co-design
+        </p>
+      </div>
+      <div class="run-status">
+        <span id="mode" class="badge">Connecting</span>
+        <strong id="clock">00:00</strong><span>simulation time</span>
+      </div>
+    </header>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <main>
+      <!-- Long routes scroll inside the editor instead of stretching the map. -->
+      <div class="planning-stage">
+        <section class="workspace" aria-labelledby="mapTitle">
+          <div class="map-header">
+            <div class="workspace-heading">
+              <span class="section-kicker">Network overview</span>
+              <div
+                id="mapTitle"
+                class="workspace-tabs"
+                role="tablist"
+                aria-label="Network views"
+              >
+                <button
+                  id="networkTab"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="networkPanel"
+                >
+                  Service network
+                </button>
+                <button
+                  id="carlaTab"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="carlaPanel"
+                  tabindex="-1"
+                  hidden
+                >
+                  CARLA visualization
+                </button>
+              </div>
+            </div>
+            <div id="networkFitControls" class="button-row">
+              <button id="fitStops" class="compact">Fit stops</button
+              ><button id="fit" class="compact quiet">Fit network</button>
+            </div>
+          </div>
+          <div
+            id="networkPanel"
+            class="map-wrap"
+            role="tabpanel"
+            aria-labelledby="networkTab"
+          >
+            <canvas
+              id="map"
+              aria-label="Transit network map. Enable Add stops and click a road, or enter coordinates in the Stops editor."
+            ></canvas>
+            <div class="map-tools">
+              <label
+                ><input id="addMode" type="checkbox" /> Add stops on map</label
+              ><span>Scroll to zoom &middot; drag to pan</span>
+            </div>
+            <div class="legend map-legend">
+              <span><i class="line-key"></i> Route</span
+              ><span><i class="stop-key"></i> Stop</span>
+              <span><i class="bus-key"></i> Bus</span
+              ><span><i class="taxi-key"></i> Taxi</span>
+            </div>
+          </div>
+          <div
+            id="carlaPanel"
+            class="carla-wrap"
+            role="tabpanel"
+            aria-labelledby="carlaTab"
+            hidden
+          >
+            <img
+              id="carlaImage"
+              alt="Live CARLA camera showing the transit service"
+              hidden
+            />
+            <div class="camera-caption">
+              <strong id="carlaFrame">CARLA camera</strong>
+              <p id="carlaMessage" role="status">
+                Connect to CARLA and advance the simulation to receive camera
+                frames.
+              </p>
+            </div>
+          </div>
+          <div class="map-footer">
+            <div class="selection">
+              <label for="vehicle">Follow bus</label
+              ><select id="vehicle">
+                <option value="">Network overview</option></select
+              ><span id="visualizer">2D network view</span>
+            </div>
+            <p id="fleetSummary" class="subtle" aria-live="polite"></p>
+            <details class="network-details">
+              <summary>Network details</summary>
+              <p id="networkLabel">Loading road geometry&hellip;</p>
+              <div id="visualizerDetail"></div>
+            </details>
+          </div>
+        </section>
+
+        <aside class="editor" aria-label="Service plan editor">
+          <div class="editor-tabs" role="tablist" aria-label="Plan editors">
+            <button
+              id="routesTab"
+              role="tab"
+              aria-selected="true"
+              aria-controls="routesPanel"
+            >
+              Routes <span id="lineCount" class="count">1</span>
+            </button>
+            <button
+              id="stopsTab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="stopsPanel"
+              tabindex="-1"
+            >
+              Stops <span id="stopCount" class="count">0</span>
+            </button>
+          </div>
+          <section
+            id="routesPanel"
+            class="editor-panel"
+            role="tabpanel"
+            aria-labelledby="routesTab"
+          >
+            <div class="section-heading">
+              <h2>Transit lines</h2>
+              <button id="newLine" class="compact quiet">+ New line</button>
+            </div>
+            <select id="lineSelect" aria-label="Choose a line"></select>
+            <label>Line name<input id="lineName" /></label>
+            <div class="fields three-fields">
+              <label
+                >Buses<input
+                  id="lineBuses"
+                  type="number"
+                  min="1"
+                  max="100"
+                  value="2"
+              /></label>
+              <label
+                >Headway <small>sec</small
+                ><input id="lineHeadway" type="number" min="1" value="600"
+              /></label>
+              <label
+                >Departures<input
+                  id="lineRuns"
+                  type="number"
+                  min="1"
+                  max="1000"
+                  value="12"
+              /></label>
+            </div>
+            <div class="order-heading">
+              <h3>Stop order</h3>
+              <span id="lineOrderCount" class="subtle"></span>
+            </div>
+            <p id="lineEndpoints" class="route-summary"></p>
+            <select id="lineStopPicker" aria-label="Add a stop to the route">
+              <option value="">Add a stop&hellip;</option>
+            </select>
+            <ol
+              id="lineStops"
+              aria-label="Ordered route stops"
+              tabindex="0"
+            ></ol>
+            <div class="editor-actions">
+              <button id="updateLine" class="primary">Update line</button
+              ><button id="removeLine" class="quiet">Remove line</button>
+            </div>
+          </section>
+          <section
+            id="stopsPanel"
+            class="editor-panel"
+            role="tabpanel"
+            aria-labelledby="stopsTab"
+            hidden
+          >
+            <div class="section-heading">
+              <h2>Stop details</h2>
+              <span class="subtle">Select on the map</span>
+            </div>
+            <select id="stopSelect" aria-label="Choose a stop"></select>
+            <label>Stop name<input id="stopName" maxlength="100" /></label>
+            <p class="helper">
+              Select a stop on the map to edit it. Enable
+              <strong>Add stops on map</strong> to place a new stop on a
+              connected road.
+            </p>
+            <details class="coordinate-fields" open>
+              <summary>Road &amp; coordinates</summary>
+              <label
+                >Road ID<input
+                  id="stopRoad"
+                  placeholder="Choose a road on the map"
+              /></label>
+              <div class="fields">
+                <label
+                  >X <small>SUMO meters</small
+                  ><input id="stopX" type="number" step="any" /></label
+                ><label
+                  >Y <small>SUMO meters</small
+                  ><input id="stopY" type="number" step="any"
+                /></label>
+              </div>
+            </details>
+            <div class="button-row">
+              <button id="newStop">Add from fields</button>
+            </div>
+            <div class="editor-actions">
+              <button id="updateStop" class="primary">Update stop</button
+              ><button id="removeStop" class="quiet">Remove</button>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <div class="experiment-grid">
+        <section class="card demand" aria-labelledby="demandTitle">
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker">Configure demand</span>
+              <h2 id="demandTitle">Demand experiment</h2>
+            </div>
+            <span class="tag">Per stop pair</span>
+          </div>
+          <p class="helper">
+            Set
+            <strong>average passengers per eligible pair each interval</strong>.
+            A rate of 0.25 gives each pair a 25% chance of one passenger; 1.25
+            gives one passenger plus a 25% chance of a second.
+          </p>
+          <div class="fields">
+            <label
+              >Interval <small>seconds</small
+              ><input id="demandInterval" type="number" min="1" value="60"
+            /></label>
+            <label
+              >Maximum wait <small>seconds</small
+              ><input id="maxWait" type="number" min="1" value="600"
+            /></label>
+            <label
+              >Bus passengers / pair<input
+                id="busDemand"
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                value="1"
+              /><small>Forward pairs on a transit line</small></label
+            >
+            <label
+              >Taxi passengers / pair<input
+                id="taxiDemand"
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                value="1"
+              /><small>All distinct stop pairs</small></label
+            >
+          </div>
+          <label class="sampling-seed"
+            >Sampling seed<input
+              id="demandSeed"
+              type="number"
+              min="0"
+              max="4294967295"
+              step="1"
+              value="42"
+            />
+            <small
+              >Same seed and plan reproduce the sampled demand.</small
+            ></label
+          >
+          <div class="demand-estimate" aria-live="polite">
+            <div class="estimate-heading">
+              <span id="demandEstimateTitle">Calculated demand</span
+              ><span id="demandEstimateInterval"></span>
+            </div>
+            <div class="estimate-values">
+              <div>
+                <strong id="demandRequests">&mdash;</strong
+                ><span>requests / interval</span>
+              </div>
+              <div>
+                <strong id="demandPassengers">&mdash;</strong
+                ><span>passengers / interval</span>
+              </div>
+            </div>
+            <p id="demandBreakdown"></p>
+            <p id="demandHourly"></p>
+            <p class="estimate-note">
+              First batch at 0 seconds, then once per interval. Set a mode to 0
+              to disable its demand. Fractional rates show expected averages;
+              actual sampled totals appear below. Each nonzero sample creates
+              one request.
+            </p>
+          </div>
+          <div class="button-row">
+            <button id="uniform" class="primary">Apply demand settings</button
+            ><label class="file-button"
+              >Load demand JSON<input
+                type="file"
+                id="demandFile"
+                accept=".json,application/json"
+            /></label>
+          </div>
+          <p id="demandLabel" class="subtle active-demand"></p>
+          <details class="json-help">
+            <summary>Custom demand format</summary>
+            <pre>
+{"mode":"uniform","interval_seconds":60,"seed":42,
+ "bus_passengers_per_od":0.25,"taxi_passengers_per_od":0.1,
+ "max_wait_seconds":600}</pre
+            >
+            <pre>
+{"mode":"events","max_wait_seconds":600,
+ "events":[{"time_seconds":0,"origin":"stop-1",
+ "destination":"stop-3","passengers":4,"mode":"bus"}]}</pre
+            >
+            <p>
+              Times are relative to this experiment. Use planner stop IDs; bus
+              trips must follow a line. Load before the first simulation step.
+            </p>
+          </details>
+        </section>
+
+        <section class="card controls" aria-labelledby="runTitle">
+          <div class="section-heading">
+            <div>
+              <span class="section-kicker">Operate &amp; compare</span>
+              <h2 id="runTitle">Run the simulation</h2>
+            </div>
+          </div>
+          <div class="fields">
+            <label
+              >Taxi fleet<input
+                id="taxiCount"
+                type="number"
+                min="0"
+                max="1000"
+                value="300"
+              /><small>Created when you apply the plan</small></label
+            >
+            <label
+              >Advance by <small>seconds</small
+              ><input
+                id="stepSeconds"
+                type="number"
+                min="1"
+                max="3600"
+                value="30"
+            /></label>
+          </div>
+          <label class="checkbox"
+            ><input id="autoDispatch" type="checkbox" checked /> Dispatch
+            available taxis automatically</label
+          >
+          <button id="deploy" class="primary deploy-button">
+            Apply plan to simulation
+          </button>
+          <div class="run-buttons">
+            <button id="step">Advance</button
+            ><button id="run" class="primary">Run continuously</button>
+          </div>
+          <div class="button-row">
+            <button id="dispatch" class="quiet">Dispatch taxis now</button
+            ><button id="refresh" class="quiet">Refresh live state</button>
+          </div>
+          <p id="runHint" class="helper run-hint">
+            Review stops and lines, then apply the plan. Stop locations and
+            lines are fixed for one experiment.
+          </p>
+          <details class="warmup-note">
+            <summary>About bus warm-up</summary>
+            <p>
+              New buses begin with a simulator warm-up run after about 60
+              seconds. Requested headways apply to subsequent scheduled runs.
+            </p>
+          </details>
+          <div class="downloads">
+            <span class="section-kicker">Save &amp; export</span>
+            <div class="button-row">
+              <button id="savePlan" class="compact">Save plan</button
+              ><label class="file-button compact"
+                >Load plan<input
+                  type="file"
+                  id="planFile"
+                  accept=".json,application/json" /></label
+              ><a href="/api/export">Experiment JSON &nearr;</a
+              ><a href="/api/export.csv">Scores CSV &nearr;</a>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="results" aria-labelledby="resultsTitle">
+        <div class="section-heading">
+          <div>
+            <span class="section-kicker">Measured outcomes</span>
+            <h2 id="resultsTitle">Service performance</h2>
+          </div>
+          <span class="tag">Bus + taxi</span>
+        </div>
+        <p id="metricNote" class="helper">
+          Scores come from METS-R passenger counters.
+        </p>
+        <div class="metrics">
+          <div>
+            <span>Requests</span><strong id="generatedRequests">0</strong
+            ><small>generated requests</small>
+          </div>
+          <div>
+            <span>Passengers</span><strong id="generated">0</strong
+            ><small>generated passengers</small>
+          </div>
+          <div>
+            <span>Completed</span><strong id="completed">&mdash;</strong
+            ><small>passengers</small>
+          </div>
+          <div>
+            <span>Waiting</span><strong id="waiting">0</strong
+            ><small>passengers</small>
+          </div>
+          <div>
+            <span>Abandoned</span><strong id="abandoned">&mdash;</strong
+            ><small>passengers</small>
+          </div>
+          <div>
+            <span>Service score</span><strong id="score">&mdash;</strong
+            ><small>completed / generated</small>
+          </div>
+          <div>
+            <span>Pending wait</span><strong id="wait">&mdash;</strong
+            ><small>mean seconds / request</small>
+          </div>
+        </div>
+        <canvas
+          id="chart"
+          aria-label="Generated, completed, and waiting passenger counts over simulation time"
+        ></canvas>
+        <div class="legend chart-legend">
+          <span
+            ><i class="chart-key generated-key"></i> Generated passengers</span
+          ><span><i class="chart-key waiting-key"></i> Waiting</span
+          ><span><i class="chart-key completed-key"></i> Completed</span>
+        </div>
+      </section>
+    </main>
+    <footer>
+      co-E3T Transit Studio <span>&middot;</span> Movement and passenger service
+      powered by METS-R
+    </footer>
+    <script src="/preview.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

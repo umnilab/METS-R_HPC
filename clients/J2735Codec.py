@@ -2,9 +2,8 @@
 
 The SAE ASN.1 modules are revisioned, licensed artifacts and are deliberately
 not copied into this repository. Strict UPER mode therefore requires both a
-user-supplied schema and the optional :mod:`asn1tools` dependency. The legacy
-semantic JSON representation remains an explicitly labelled compatibility
-mode.
+user-supplied schema and the optional :mod:`asn1tools` dependency. The aligned
+mode explicitly selects semantic JSON for simulations without ASN.1 payloads.
 """
 
 from __future__ import annotations
@@ -35,12 +34,9 @@ class J2735CodecUnavailable(J2735CodecError):
     """Raised when strict UPER mode cannot be initialized."""
 
 
-def _first_config(config, names, default=None):
-    for name in names:
-        value = config.get(name) if isinstance(config, Mapping) else getattr(config, name, None)
-        if value is not None:
-            return value
-    return default
+def _config_value(config, name, default=None):
+    value = config.get(name) if isinstance(config, Mapping) else getattr(config, name, None)
+    return default if value is None else value
 
 
 def _as_bool(value, default=False):
@@ -390,37 +386,26 @@ def _optional_envelope_length(envelope, field):
 
 
 class AlignedJ2735Codec:
-    """Compatibility codec retaining the pre-existing semantic JSON payload."""
+    """Encode labelled J2735-aligned semantic JSON for the network bridge."""
 
     mode = "aligned"
 
-    def __init__(self, fallback_reason=None, requested_mode="aligned"):
-        self.fallback_reason = fallback_reason
-        self.requested_mode = requested_mode
-
     def describe(self):
-        result = {
-            "requested": self.requested_mode,
+        return {
+            "requested": "aligned",
             "active": "sae-j2735-aligned-json",
-            "status": (
-                "compatibility_fallback" if self.fallback_reason else "configured"
-            ),
+            "status": "configured",
         }
-        if self.fallback_reason:
-            result["reason"] = self.fallback_reason
-        return result
 
     def encode_message(self, record):
         message = dict(record)
         message.pop("j2735_asn1_value", None)
         message.pop("asn1_value", None)
         if is_bsm_record(message):
-            # Compatibility JSON is not an ASN.1 J2735 message. Override a
-            # caller's optimistic label so aligned/fallback mode can never be
+            # Semantic JSON is not an ASN.1 J2735 message. Override a
+            # caller's optimistic label so aligned mode can never be
             # mistaken for standards-encoded UPER on the wire.
             message["message_standard"] = "SAE J2735-aligned"
-            if self.fallback_reason:
-                message["j2735_codec"] = self.describe()
         return _json_safe(message)
 
     def decode_message(self, record):
@@ -680,93 +665,60 @@ def create_j2735_codec(
     schema_files=None,
     type_name=None,
     schema_revision=None,
-    allow_fallback=None,
     specification=None,
     value_builder=None,
 ):
-    """Create a strict UPER or compatibility codec.
-
-    ``uper`` is strict unless fallback is explicitly enabled. ``auto`` tries
-    UPER when a schema is configured and otherwise uses a labelled semantic
-    fallback. ``aligned`` always retains the legacy JSON representation.
-    """
+    """Create an explicit semantic JSON codec or a strict ASN.1 UPER codec."""
     requested = str(
         mode
         if mode is not None
-        else _first_config(
+        else _config_value(
             config,
-            ("veins_j2735_codec", "veins_payload_codec", "j2735_codec"),
+            "veins_j2735_codec",
             "aligned",
         )
     ).strip().lower()
-    if requested in {"aligned", "semantic", "json", "legacy"}:
-        return AlignedJ2735Codec(requested_mode=requested)
-    if requested not in {"auto", "uper", "asn1-uper", "j2735-uper"}:
+    if requested == "aligned":
+        return AlignedJ2735Codec()
+    if requested != "uper":
         raise ValueError(
-            f"Unsupported J2735 codec mode {requested!r}; use aligned, auto, or uper."
+            f"Unsupported J2735 codec mode {requested!r}; use aligned or uper."
         )
 
     configured_files = (
         schema_files
         if schema_files is not None
-        else _first_config(
+        else _config_value(
             config,
-            (
-                "veins_j2735_asn1_files",
-                "veins_j2735_schema_files",
-                "j2735_asn1_files",
-            ),
+            "veins_j2735_asn1_files",
             os.environ.get("J2735_ASN1_FILES"),
         )
     )
-    configured_type = type_name or _first_config(
+    configured_type = type_name or _config_value(
         config,
-        ("veins_j2735_asn1_type", "j2735_asn1_type"),
+        "veins_j2735_asn1_type",
         DEFAULT_ASN1_TYPE,
     )
     configured_revision = (
         schema_revision
         if schema_revision is not None
-        else _first_config(
+        else _config_value(
             config,
-            ("veins_j2735_schema_revision", "j2735_schema_revision"),
+            "veins_j2735_schema_revision",
         )
     )
-    fallback_allowed = requested == "auto"
-    if allow_fallback is not None:
-        fallback_allowed = _as_bool(allow_fallback)
-    else:
-        configured_fallback = _first_config(
-            config, ("veins_j2735_allow_fallback",)
-        )
-        if configured_fallback is not None:
-            fallback_allowed = _as_bool(configured_fallback)
-
-    try:
-        return Asn1ToolsJ2735UperCodec(
-            schema_files=configured_files,
-            type_name=configured_type,
-            schema_revision=configured_revision,
-            message_frame_id=_first_config(
-                config,
-                ("veins_j2735_message_frame_id", "j2735_message_frame_id"),
-                DEFAULT_MESSAGE_FRAME_ID,
-            ),
-            specification=specification,
-            value_builder=value_builder,
-            require_geodetic=_as_bool(
-                _first_config(config, ("veins_j2735_require_geodetic",), False)
-            ),
-            require_vehicle_size=_as_bool(
-                _first_config(config, ("veins_j2735_require_vehicle_size",), False)
-            ),
-        )
-    except J2735CodecUnavailable as exc:
-        if not fallback_allowed:
-            raise
-        return AlignedJ2735Codec(
-            fallback_reason=str(exc), requested_mode=requested
-        )
+    return Asn1ToolsJ2735UperCodec(
+        schema_files=configured_files,
+        type_name=configured_type,
+        schema_revision=configured_revision,
+        message_frame_id=_config_value(
+            config, "veins_j2735_message_frame_id", DEFAULT_MESSAGE_FRAME_ID,
+        ),
+        specification=specification,
+        value_builder=value_builder,
+        require_geodetic=_as_bool(_config_value(config, "veins_j2735_require_geodetic", False)),
+        require_vehicle_size=_as_bool(_config_value(config, "veins_j2735_require_vehicle_size", False)),
+    )
 
 
 def encode_j2735_messages(codec, records):

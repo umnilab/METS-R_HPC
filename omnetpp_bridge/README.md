@@ -29,9 +29,11 @@ and `sim5g/src`.
 
 ## Install the Toolchains in WSL
 
-The commands below assume a fresh Ubuntu WSL shell and keep simulator
-dependencies under `~/src`. Adjust the paths if the tools are already
-installed.
+The commands below run in **Bash on Linux or Ubuntu under WSL2**, not Windows
+PowerShell. They keep simulator dependencies under `~/src`; building on the
+WSL Linux filesystem also avoids the overhead of compiling under `/mnt/c` or
+`/mnt/d`. Adjust the paths if the tools are already installed. The radio
+sidecar runs on the CPU and does not require CUDA.
 
 Install the system packages needed to compile OMNeT++ and the bridge. These
 steps build a headless `Cmdenv` install, which is enough for this bridge:
@@ -42,12 +44,33 @@ sudo apt install -y \
     build-essential make diffutils pkg-config ccache clang lld gdb lldb \
     bison flex perl sed gawk python3 python3-pip python3-venv python3-dev \
     libxml2-dev zlib1g-dev doxygen graphviz xdg-utils libdw-dev \
-    git wget unzip sumo sumo-tools
+    git wget unzip nlohmann-json3-dev
 ```
+
+Every bridge backend requires the C++ header `<nlohmann/json.hpp>` to parse its
+JSON-lines protocol. On Debian/Ubuntu, `nlohmann-json3-dev` supplies it; Python's
+`json` module does not provide C++ headers. If the tools are already installed,
+the missing dependency can be added with `sudo apt install nlohmann-json3-dev`.
+
+On a remote server without sudo, install the upstream single header under your
+home directory instead ([upstream integration guide](https://json.nlohmann.me/integration/)):
+
+```bash
+mkdir -p "$HOME/.local/include/nlohmann"
+wget -O "$HOME/.local/include/nlohmann/json.hpp" \
+    https://github.com/nlohmann/json/releases/download/v3.12.0/json.hpp
+export CPLUS_INCLUDE_PATH="$HOME/.local/include${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
+```
+
+Keep that export in the shell used to build the bridge, or add it to your
+simulator environment file. It points to the parent of `nlohmann/`, not to
+`nlohmann/` itself. GCC and Clang use this additional C++ header search path;
+no library link flag or separate JSON compilation is required.
 
 Download and build OMNeT++:
 
 ```bash
+conda deactivate
 mkdir -p ~/src
 cd ~/src
 wget https://github.com/omnetpp/omnetpp/releases/download/omnetpp-6.1.0/omnetpp-6.1.0-linux-x86_64.tgz
@@ -55,21 +78,118 @@ tar xzf omnetpp-6.1.0-linux-x86_64.tgz
 
 export OMNETPP_HOME=~/src/omnetpp-6.1
 cd "$OMNETPP_HOME"
-python3 -m venv .venv --upgrade-deps --clear --prompt "omnetpp/.venv"
+python3 -m venv .venv --upgrade-deps --prompt "omnetpp/.venv"
 source .venv/bin/activate
 python3 -m pip install -r python/requirements.txt
 python -m pip install 'setuptools<82'
 python -c 'import pkg_resources; print("pkg_resources OK")'
 source setenv
-./configure WITH_QTENV=no WITH_OSG=no
+./configure WITH_QTENV=no WITH_OSG=no WITH_SCAVE_PYTHON_BINDINGS=no
 make -j"$(nproc)"
 ```
 
-Run `deactivate` after the build if the OMNeT++ Python environment is no longer
-needed. In each new WSL shell, still source `OMNETPP_HOME/setenv` before using
-OMNeT++ commands.
+Keep this Python environment active while building INET and Simu5G below.
+On a memory-constrained machine, use `make -j2` instead of `make -j"$(nproc)"`
+for the dependency builds. See the upstream
+[OMNeT++ installation guide](https://doc.omnetpp.org/omnetpp/InstallGuide.pdf)
+for other Linux distributions or a graphical Qtenv installation.
 
-Install and build Veins 5.3.1 for the real 802.11p backend:
+### Install Simu5G for Uu and PC5
+
+Use this pinned stack for the current bridge:
+
+| Dependency | Version used by this guide | Source |
+| --- | --- | --- |
+| OMNeT++ | 6.1.0 | Release archive in the preceding commands |
+| INET | 4.5.4 | Git tag `v4.5.4` |
+| Simu5G | 1.4.4 | Git tag `v1.4.4`, commit `5b67d3d` |
+
+The [Simu5G 1.4.4 release notes](https://github.com/Unipisa/Simu5G/releases/tag/v1.4.4)
+list INET 4.5.4 and compatibility with OMNeT++ 6.1. The bridge checks the
+Simu5G version and required LTE D2D APIs. Do not substitute `simu5g-latest`,
+the development branch, or the separate `v1.4.4-rlcam` release. Set
+`METSR_ALLOW_UNTESTED_SIMU5G=1` only after porting and validating another
+release; this flag does not make incompatible APIs work.
+
+Build INET first, using the same compiler and OMNeT++ installation as the
+bridge. These steps follow the
+[INET 4.5.4 command-line instructions](https://github.com/inet-framework/inet/blob/v4.5.4/INSTALL.md):
+
+```bash
+cd ~/src
+git clone --branch v4.5.4 --depth 1 https://github.com/inet-framework/inet.git inet4.5
+
+export INET_HOME="$HOME/src/inet4.5"
+cd "$INET_HOME"
+source ./setenv
+python3 -m pip install -r python/requirements.txt
+make makefiles
+make MODE=release -j"$(nproc)"
+```
+
+Then build Simu5G:
+
+```bash
+cd ~/src
+git clone --branch v1.4.4 --depth 1 https://github.com/Unipisa/Simu5G.git Simu5G-1.4.4
+
+export SIMU5G_HOME="$HOME/src/Simu5G-1.4.4"
+cd "$SIMU5G_HOME"
+source ./setenv -f
+make makefiles
+make MODE=release -j"$(nproc)"
+
+cat "$SIMU5G_HOME/Version"
+test -f "$INET_HOME/src/libINET.so"
+test -f "$SIMU5G_HOME/src/libsimu5g.so"
+```
+
+The version should print `1.4.4`, and both `test` commands should succeed.
+Both libraries must be built in **release** mode: the bridge runners load
+`INET` and `simu5g`, not their `_dbg` variants. Simu5G's `setenv` must be
+sourced from its own root; `-f` also permits a noninteractive Bash shell.
+The projects' `INET_ROOT`/`SIMU5G_ROOT` variables complement the `INET_HOME`
+and `SIMU5G_HOME` variables expected by this bridge.
+
+Keep Simu5G's optional `Simu5G_Cars` feature disabled (the default in 1.4.4).
+This bridge supplies its own external mobility modules, so neither Veins,
+`veins_inet`, SUMO, nor `veins-launchd` is required for **either Simu5G backend**.
+Those dependencies belong to Simu5G's separate Cars examples. The
+[upstream Simu5G setup guide](https://simu5g.org/install) explains that distinction;
+use the pinned versions above for this bridge.
+
+### Load the Simu5G environment in each shell
+
+Save the following reusable environment file once, adjusting existing
+installation paths if necessary:
+
+```bash
+cat > "$HOME/src/metsr-sim5g-env.sh" <<'EOF'
+export OMNETPP_HOME="$HOME/src/omnetpp-6.1"
+export INET_HOME="$HOME/src/inet4.5"
+export SIMU5G_HOME="$HOME/src/Simu5G-1.4.4"
+
+source "$OMNETPP_HOME/setenv"
+source "$INET_HOME/setenv"
+pushd "$SIMU5G_HOME" >/dev/null
+source ./setenv -f
+popd >/dev/null
+export LD_LIBRARY_PATH="$INET_HOME/src:$SIMU5G_HOME/src:${LD_LIBRARY_PATH:-}"
+EOF
+
+source "$HOME/src/metsr-sim5g-env.sh"
+command -v opp_run opp_makemake
+```
+
+Source this file in every terminal that builds or starts the Simu5G bridge.
+If OMNeT++ activates its build virtual environment, activate your usual
+simulation environment afterward when launching Demo5 or the Python smoke
+test; the exported simulator paths remain available to child processes.
+
+### Optional: install Veins for the 802.11p backend
+
+Skip this step if you only need Simu5G Uu or PC5. To build the separate Veins
+backend with the OMNeT++ environment loaded:
 
 ```bash
 cd ~/src
@@ -80,32 +200,6 @@ cd "$VEINS_HOME"
 ./configure
 make -j"$(nproc)"
 ```
-
-For Simu5G Uu or PC5, use the validated stack below:
-
-- OMNeT++ 6.1
-- INET 4.5.x
-- Simu5G 1.4.4, tag `v1.4.4`, commit `5b67d3d`
-
-Build INET and Simu5G using their release instructions, then export
-`OMNETPP_HOME`, `INET_HOME`, and `SIMU5G_HOME` and source each project's
-`setenv` file. `check_sim5g_env.sh` verifies the version and required LTE D2D
-APIs before compilation.
-
-```bash
-export OMNETPP_HOME=~/src/omnetpp-6.1
-export INET_HOME=~/src/inet4.5
-export SIMU5G_HOME=~/src/Simu5G-1.4.4
-
-source ${OMNETPP_HOME}/setenv
-cd ${INET_HOME}
-. setenv
-cd ${SIMU5G_HOME}
-. setenv
-```
-
-Do not substitute `simu5g-latest`. Set `METSR_ALLOW_UNTESTED_SIMU5G=1` only
-after porting and validating another release.
 
 Clone this repository into WSL if you have not already done so:
 
@@ -155,9 +249,11 @@ kept as `.ned.template` files under `veins/`; the abstract runner loads only
 `.generated/veins-ned`, generates `MetsrBsmMessage`, enables
 `METSR_WITH_VEINS`, and links the Veins library.
 
-To build and run the separate Simu5G Uu backend:
+To check the environment, build both Simu5G apps, and run the Uu backend:
 
 ```bash
+source "$HOME/src/metsr-sim5g-env.sh"
+bash ./check_sim5g_env.sh
 bash ./build_sim5g.sh
 bash ./run_sim5g_uu.sh
 ```
@@ -169,6 +265,13 @@ and completed from real receive events. PC5 has a separate generated network:
 ```bash
 bash ./run_sim5g_pc5.sh
 ```
+
+The build and runners create their NED/INI/XML files under
+`.generated/sim5g-ned`; do not hand-create this directory's configuration or
+pass `-n .`. Runner startup regenerates those files from the checked-in
+templates. To switch backends, stop the first runner with Ctrl+C, then start
+the other. A later C++ change requires another `bash ./build_sim5g.sh`;
+template-only changes require restarting the runner.
 
 Start only one backend on port `9099`. A ready sidecar prints:
 
@@ -219,12 +322,67 @@ Cmdenv status lines such as `** Event #...`, `Speed:`, and `Messages:` are
 normal OMNeT++ progress reports. When the bridge is idle, `present: 1` and
 `in FES: 1` usually mean only the bridge polling event remains scheduled.
 
+### Check Simu5G without CARLA or METS-R
+
+Leave one Simu5G runner running. In a second terminal, activate the project's
+Python environment (with the repository's `requirements.txt` installed),
+enter the repository root, and run:
+
+```bash
+mkdir -p output
+python demo/v2x_veins_example.py \
+    --vehicle_source town05_seed --host 127.0.0.1 --port 9099 \
+    --ticks 5 --duration_s 0.1 --request_timeout 60 \
+    --message_csv output/sim5g_smoke_messages.csv --table_rows 24
+```
+
+This uses four synthetic Town05 vehicle states; no CARLA, METS-R, or SUMO
+server is needed. Confirm the terminal and CSV report
+`backend_implementation=simu5g_cellular_uu` for Uu or
+`backend_implementation=simu5g_lte_d2d_pc5` for PC5. Received-message rows
+exercise the actual radio/app path. Loss or receive timeouts can still occur
+because of coverage or network initialization; an open socket alone does not
+validate radio delivery. Restart the sidecar after this test to clear its
+clock and vehicle-ID mapping before beginning an experiment.
+
+### Use the built sidecar from Demo5
+
+Launch Demo5 from a Linux/WSL shell with `metsr-sim5g-env.sh` sourced and your
+simulation Python environment activated. In **V2X & recording**, enable
+**Collect V2X**, choose `sim5g_uu` or `sim5g_pc5`, and leave process management
+on **Automatic**. Point `v2x.bridge_dir` (or `METSR_BRIDGE_DIR`) to the built
+`omnetpp_bridge` directory. For the installation above:
+
+```bash
+export METSR_BRIDGE_DIR="$HOME/src/METS-R_HPC/omnetpp_bridge"
+```
+
+Demo5 starts a fresh owned process on a private loopback port for each trial
+and stops it afterward; a manually started runner is unnecessary in this
+mode. Select **External** only when using a runner you started yourself.
+See the [Demo5 V2X guide](../demo/tracr_demo/README.md#collection-and-chai-demo-setups)
+for configuration, lifecycle details, and per-trial native logs.
+
+### Simu5G setup troubleshooting
+
+| Symptom | Check or fix |
+| --- | --- |
+| `opp_run`/`opp_makemake` missing | Source the environment file in the same shell that starts the build or dashboard. |
+| `nlohmann/json.hpp` not found | Install `nlohmann-json3-dev`, or use the user-local single header and `CPLUS_INCLUDE_PATH` above. All bridge backends require this C++ dependency. |
+| Build prints `Generated abstract-only NED files` when Simu5G was intended | This is `build.sh`, which builds the abstract backend. Load the Simu5G environment and use `bash ./build_sim5g.sh`, then `run_sim5g_pc5.sh` or `run_sim5g_uu.sh`. |
+| `INET_PROJ` empty or `inet/...` headers missing | Source INET's `setenv`, verify `INET_HOME`/`INET_ROOT`, then rerun `make makefiles` in Simu5G and rebuild. |
+| `simu5g/...` headers or `filterGate`/D2D APIs missing | Verify the exact `v1.4.4` source and run `check_sim5g_env.sh`; do not bypass a version failure. |
+| `libINET.so`/`libsimu5g.so` not found or undefined symbols | Build both dependencies in release mode against the same OMNeT++/compiler, load their environment, then rebuild the bridge. A `_dbg.so` file is not the release library. |
+| Compiler process killed during dependency builds | Reduce `make -j` parallelism to fit available host RAM. |
+| Port `9099` already in use | Stop the earlier manually owned runner or use Demo5 Automatic mode; do not run Uu and PC5 on the same port. |
+| Connection closes, UE capacity exhausted, or Town12 range/altitude error | Read the native sidecar log first, then follow the [capacity](#simu5g-generated-files-and-ue-capacity) and [PC5 coverage](#network-controlled-pc5-packet-path) notes below. |
+
 ## Validate with the Python Town 05 Example
 
 From the METS-R_HPC repository:
 
 ```bash
-python tutorials/v2x_veins_example.py -r configs/run_v2x_veins_Template.json --metsr_port 4000 --ticks 5 --csv output/town05_bsm_summary.csv --message_csv output/town05_bsm_messages.csv --table_rows 24
+python demo/v2x_veins_example.py -r configs/metsr_config/run_v2x_veins_Template.json --metsr_port 4000 --ticks 5 --csv output/town05_bsm_summary.csv --message_csv output/town05_bsm_messages.csv --table_rows 24
 ```
 
 The default scenario uses `clients.METSRClient` to query at least four active
@@ -237,21 +395,21 @@ If your METS-R instance uses a different websocket port, replace `4000` with
 that port or pass explicit vehicles:
 
 ```bash
-python tutorials/v2x_veins_example.py -r configs/run_v2x_veins_Template.json --metsr_port 4000 --metsr_vehicle_ids 501,502,503,504 --metsr_private_flags true,true,true,true --ticks 5 --message_csv output/town05_bsm_messages.csv
+python demo/v2x_veins_example.py -r configs/metsr_config/run_v2x_veins_Template.json --metsr_port 4000 --metsr_vehicle_ids 501,502,503,504 --metsr_private_flags true,true,true,true --ticks 5 --message_csv output/town05_bsm_messages.csv
 ```
 
 For an offline bridge-only smoke test, use the static seed vehicles instead of
 METS-R:
 
 ```bash
-python tutorials/v2x_veins_example.py -r configs/run_v2x_veins_Template.json --vehicle_source town05_seed --ticks 5 --message_csv output/town05_bsm_messages.csv --table_rows 24
+python demo/v2x_veins_example.py -r configs/metsr_config/run_v2x_veins_Template.json --vehicle_source town05_seed --ticks 5 --message_csv output/town05_bsm_messages.csv --table_rows 24
 ```
 
 To inspect a few live message rows while the run is progressing, add
 `--trace_messages`:
 
 ```bash
-python tutorials/v2x_veins_example.py -r configs/run_v2x_veins_Template.json --metsr_port 4000 --ticks 5 --message_csv output/town05_bsm_messages.csv --trace_messages 3 --table_rows 24
+python demo/v2x_veins_example.py -r configs/metsr_config/run_v2x_veins_Template.json --metsr_port 4000 --ticks 5 --message_csv output/town05_bsm_messages.csv --trace_messages 3 --table_rows 24
 ```
 
 ### BSM Attack Variants
@@ -261,13 +419,13 @@ in the Python example. For example, to make one sender report an offset
 position:
 
 ```bash
-python tutorials/v2x_veins_example.py -r configs/run_v2x_veins_Template.json --vehicle_source town05_seed --ticks 5 --bsm_attack position_offset --attack_sender_ids 501 --attack_position_offset_x_m 40 --message_csv output/town05_position_attack_messages.csv --table_rows 24
+python demo/v2x_veins_example.py -r configs/metsr_config/run_v2x_veins_Template.json --vehicle_source town05_seed --ticks 5 --bsm_attack position_offset --attack_sender_ids 501 --attack_position_offset_x_m 40 --message_csv output/town05_position_attack_messages.csv --table_rows 24
 ```
 
 To inject DoS-style channel load, add extra attacked messages:
 
 ```bash
-python tutorials/v2x_veins_example.py -r configs/run_v2x_veins_Template.json --vehicle_source town05_seed --ticks 5 --bsm_attack dos --attack_sender_ids 501 --attack_dos_messages 80 --message_csv output/town05_dos_messages.csv --table_rows 24
+python demo/v2x_veins_example.py -r configs/metsr_config/run_v2x_veins_Template.json --vehicle_source town05_seed --ticks 5 --bsm_attack dos --attack_sender_ids 501 --attack_dos_messages 80 --message_csv output/town05_dos_messages.csv --table_rows 24
 ```
 
 Supported `--bsm_attack` values are `position_offset`, `speed_offset`,
@@ -283,7 +441,7 @@ noise`. To show how sender location influences latency in that scenario, sweep
 the sender ring away from the target over time:
 
 ```bash
-python tutorials/v2x_veins_example.py -r configs/run_v2x_veins_Template.json --scenario noise --noise_senders 60 --messages_per_sender 10 --ticks 100 --sender_radius_m 50 --radius_end_m 900 --csv output/veins_distance_sweep.csv --message_csv output/veins_distance_messages.csv
+python demo/v2x_veins_example.py -r configs/metsr_config/run_v2x_veins_Template.json --scenario noise --noise_senders 60 --messages_per_sender 10 --ticks 100 --sender_radius_m 50 --radius_end_m 900 --csv output/veins_distance_sweep.csv --message_csv output/veins_distance_messages.csv
 ```
 
 The tick-level CSV includes `sender_radius_m`, distance summaries, delivery
@@ -298,7 +456,7 @@ hostname -I
 ```
 
 Then run the Python example with `--host <WSL_IP>` or update
-`configs/run_v2x_veins_Template.json`.
+`configs/metsr_config/run_v2x_veins_Template.json`.
 
 ## JSON-Lines Protocol
 
@@ -351,9 +509,10 @@ one link result for every expected receiver that actually receives that frame.
 PC5 likewise performs one physical multicast. Uu has no native BSM broadcast in
 this topology, so it expands the receiver set into explicit infrastructure
 unicasts and labels each result `broadcast_delivery=expanded_to_uu_unicast`.
-Legacy pairwise BSM rows are accepted for compatibility and consolidated only
-when their wire bytes, message count, timing, content, and attack transform are
-identical. The abstract backend expands a broadcast into logical link
+Submit one BSM with `expected_receiver_ids` for a broadcast; separate messages
+produce separate transmissions. PC5 also supports explicit `broadcast_id` or
+`transmission_id` grouping when wire bytes, message count, timing, content, and
+attack transform match. The abstract backend expands a broadcast into logical link
 evaluations, tagged with one shared `transmission_id`; those rows are not
 separate physical sends.
 
@@ -404,9 +563,7 @@ determine delivery, latency, SNIR, receive power, and bitrate.
 ## Backend Technical Reference
 
 The dispatch point in `MetsrVeinsBridge.cc` recognizes the implementation
-tokens listed in the backend table. `simu5g_nr_d2d_pc5` remains accepted only
-as a deprecated compatibility alias; shipped PC5 runs report
-`simu5g_lte_d2d_pc5`.
+tokens listed in the backend table. PC5 runs use `simu5g_lte_d2d_pc5`.
 
 ### Simu5G generated files and UE capacity
 
@@ -429,6 +586,19 @@ The same capacity override works with `run_sim5g_uu.sh`.
 Restart the sidecar to clear the mapping. A larger vector increases
 initialization and runtime cost.
 
+Both Simu5G templates allow local vehicle coordinates from -10,000 to 10,000
+meters on each axis, preserving the map's actual elevation. Older templates
+limited altitude to 200 meters, which caused INET to terminate the sidecar on
+Town12 positions around 369 meters, even when no BSMs were being transmitted.
+The Python client then reported a closed connection. If this occurs, inspect
+the sidecar terminal for `Mobility position ... is outside the constraint area`.
+Update the templates in the checkout from which the sidecar is actually
+launched, then restart `run_sim5g_pc5.sh` or `run_sim5g_uu.sh`; these scripts
+regenerate the INI files at startup, so this configuration fix needs no rebuild.
+If using a custom `GENERATED_INI`, update its mobility bounds as well. For maps
+outside the default coordinate envelope, expand the corresponding bounds;
+do not clamp coordinates, which would change radio distances.
+
 ### Infrastructure-mediated Uu
 
 The Uu backend updates NR UE mobility, injects each BSM into the sender UE
@@ -448,6 +618,52 @@ IDs are generated by the bridge, so repeated caller `message_id` values cannot
 overwrite pending deliveries.
 
 ### Network-controlled PC5 packet path
+
+The PC5 template enables `tolerateMaxDistViolation` on the eNB and UE LTE
+channel models:
+
+```ini
+*.enb.cellularNic.channelModel[*].tolerateMaxDistViolation = true
+*.car[*].cellularNic.channelModel[*].tolerateMaxDistViolation = true
+```
+
+In the supported Simu5G 1.4.4 `LteRealisticChannelModel`, a link
+beyond the urban macrocell model's 5 km limit receives 1000 dB path loss instead
+of aborting the simulation. This preserves vehicle coordinates and keeps the
+simulation running while heavily attenuating evaluated out-of-range links;
+it does not extend radio coverage. Simu5G handles control signaling separately,
+so this setting does not enforce a blanket 5 km connectivity cutoff. Both
+ends need the setting because eNB control/feedback and UE sidelink reception
+evaluate propagation. The stock eNB position is `(450, 300)` meters; Town12
+traffic around `y=-4700` can exceed its model limit even with nearby V2V peers.
+Choose `*.enb.mobility.initialX/Y/Z` for the intended fixed coverage area when
+designing a scenario. The runner also accepts optional
+`METSR_SIMU5G_ENB_X_M`, `METSR_SIMU5G_ENB_Y_M`, and `METSR_SIMU5G_ENB_Z_M`
+overrides as signed decimal meters (without a unit suffix). Only explicitly
+supplied coordinates override the INI, including when using `GENERATED_INI`.
+The bridge does not move infrastructure with the ego.
+
+For the Demo5 Town12 road area around `(280, -4733, 371)`, an example fixed
+placement is `(450, -4500, 395)`:
+
+```bash
+METSR_SIMU5G_ENB_X_M=450 METSR_SIMU5G_ENB_Y_M=-4500 METSR_SIMU5G_ENB_Z_M=395 \
+  bash ./run_sim5g_pc5.sh
+```
+
+An isolated native test at that position delivered 20/20 messages between the
+recorded vehicle and a neighbor 10 m away over 10 simulated seconds with NLOS
+forced. This placement is for that local demonstration area; choose a location
+appropriate to your traffic region when changing scenarios. It does not model
+multiple cells covering all of Town12.
+
+An older PC5 configuration may fail with `NLOS urban macrocell path loss model
+is valid for d < 5000 m`. Update the template in the sidecar's actual checkout
+and restart `run_sim5g_pc5.sh` to regenerate the INI; no C++ rebuild is needed.
+Custom `GENERATED_INI` files must include the two LTE channel-model settings as
+well. Do not copy this tolerance setting indiscriminately to the Uu NR model:
+its default `NrChannelModel_3GPP38_901` extrapolates beyond its validity range
+when tolerance is enabled, rather than applying the LTE model's 1000 dB loss.
 
 One bridge BSM creates one physical LTE `D2D_MULTI` transmission. Every UE that
 successfully receives it reports an independent event:
@@ -501,9 +717,9 @@ report includes:
 - `wire_payload_b64`
 - `payload_bytes`
 
-This permits byte-for-byte UPER transport verification. Without a wire
-payload, the app uses a clearly marked `ByteCountChunk` compatibility fallback
-that models size but does not claim to be encoded J2735.
+This permits byte-for-byte UPER transport verification. Synthetic load messages
+without a wire payload use a `ByteCountChunk` to model packet size. Such messages
+do not claim to be encoded J2735; UPER BSMs require a wire payload.
 
 ### PC5 fidelity boundary
 

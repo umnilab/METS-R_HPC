@@ -1,0 +1,6 @@
+{
+      "parent_config": "run_cosim_Template.json",
+      "name": "CARLAT12",
+      "network_file": "data/CARLA/Town12/facility/road/Town12.net.xml",
+      "carla_map": "Town12"
+}

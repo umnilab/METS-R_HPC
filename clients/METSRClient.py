@@ -71,7 +71,6 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         connection_open_timeout=1,
         max_connection_wait=None,
         config_json=None,
-        run_config=None,
         config=None,
         sim_index=0,
     ):
@@ -82,7 +81,7 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         self.config_json = self.config_signature = self.config = None
         self._client_config_values = {}
         self.sim_index = int(sim_index)
-        self._remember_config(config_json or run_config, config=config)
+        self._remember_config(config_json, config=config)
         self.host = host
         self.port = port
         self.uri = f"ws://{host}:{port}"
@@ -103,9 +102,6 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         self._cached_fatal_log_error = None
         self._last_response_bytes = 0
         self._capabilities_cache = None
-        self._optimized_api_available = None
-        self._feature_support = {}
-        self._legacy_command_results = {}
         self.websocket_max_size = max(
             1024,
             int(self._client_config_value("websocket_max_size", 10 * 1024 * 1024)),
@@ -125,8 +121,6 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
             "server_tick_time": 0.0,
             "server_ticks": 0,
         }
-        # Readable alias for dashboards and lightweight experiment loggers.
-        self.profiling = self.rpc_profile
         self.startup_timings = {
             "connection_seconds": None,
             "network_load_seconds": None,
@@ -217,8 +211,6 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         self._cached_fatal_log_error = None
         self._last_fatal_log_check = float("-inf")
         self._capabilities_cache = None
-        self._optimized_api_available = None
-        self._feature_support.clear()
         connection_profile_start = time.perf_counter()
         connection_start = time.time()
         max_connection_wait = (
@@ -378,7 +370,11 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         timeout = self.timeout if timeout is None else timeout
         start_time = time.time()
         while True:
-            fatal_error = self._fatal_log_error()
+            # A ready/response message may already be queued. Reading simulator
+            # logs here can invoke `docker logs` and delay every healthy RPC (and
+            # the startup handshake) by its subprocess timeout. Keep known fatal
+            # errors immediate; inspect logs only when the server is not replying.
+            fatal_error = getattr(self, "_cached_fatal_log_error", None)
             if fatal_error:
                 raise RuntimeError(fatal_error)
             try:
@@ -446,6 +442,12 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
 
                 if not ignore_heartbeats or msg_type != "step":
                     return msg
+                # Heartbeats alone do not satisfy a pending request. Retain
+                # bounded diagnostic polling for a stalled simulator which is
+                # still keeping its WebSocket alive.
+                fatal_error = self._fatal_log_error()
+                if fatal_error:
+                    raise RuntimeError(fatal_error)
             except KeyboardInterrupt:
                 raise
             except TimeoutError:
@@ -563,7 +565,6 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
             )
             assert res["messageType"] == "reset", res["messageType"]
             assert res["status"] in {"ok", "partial"}, res["status"]
-            self._legacy_command_results.clear()
             self._capabilities_cache = None
             with self.viz_stream_lock:
                 self._attack_vehicle_keys.clear()
@@ -574,9 +575,13 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                 self.tick()
                 assert self.current_tick == 0
             if self.viz_server is not None:
+                offline_kwargs = dict(self.offline_viz_start_kwargs or {}) or {
+                    "server_port": self.viz_port or 8000,
+                }
+                # stop_offline_viz shuts down and joins the HTTP server; its
+                # reusable listening socket needs no additional settling sleep.
                 self.stop_offline_viz()
-                time.sleep(1)
-                self.start_offline_viz()
+                self.start_offline_viz(**offline_kwargs)
             return
 
         # Prepare replacement inputs before stopping the existing simulation.
@@ -627,7 +632,6 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                 time.sleep(0.2)
 
         run_simulation_in_docker(config)
-        self._legacy_command_results.clear()
         self.host = target_host
         self.port = int(target_port)
         self.uri = f"ws://{self.host}:{self.port}"
@@ -718,8 +722,8 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
 
         Return an alphabetically sorted list of dictionaries containing ``name``,
         ``signature`` (without self/cls), ``description`` (the full docstring),
-        ``category``, ``topic``, and the defining ``module``. Compatibility aliases
-        are listed separately. Set ``category`` to ``query``, ``control``, or
+        ``category``, ``topic``, and the defining ``module``. Set ``category`` to
+        ``query``, ``control``, or
         ``client`` and/or ``topic`` to a topic such as ``taxi`` to filter results.
         Unknown topics return an empty list; invalid categories raise ValueError.
 

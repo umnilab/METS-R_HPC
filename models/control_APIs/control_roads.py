@@ -33,38 +33,18 @@ class ControlRoadsMixin:
     def update_target_speed(
             self,
             roadID,
-            target_speed = None,
-            targetSpeed = None,
-            speed = None):
+            target_speed):
         """Set physical target speeds for one or more roads, in m/s.
 
         Unlike :meth:`update_road_weights`, this updates lane/vehicle behavior,
         the reported road speed limit, and the road's free-flow routing cost.
-        ``target_speed`` is the preferred Python argument; ``targetSpeed`` and
-        ``speed`` mirror aliases accepted by METS-R SIM. Scalars are broadcast
-        across a batched ``roadID`` argument.
+        Scalar speeds are broadcast across a batched ``roadID`` argument.
 
         The simulator requires each speed to be finite and positive. It returns
         one result per road with ``status`` and, on success, ``targetSpeed``,
         ``speedUnit``, ``speedLimit``, ``travelTime``, and ``routingWeight``.
         Record errors make the top-level status ``partial``.
         """
-        supplied_speeds = [
-            (name, value)
-            for name, value in (
-                ("target_speed", target_speed),
-                ("targetSpeed", targetSpeed),
-                ("speed", speed),
-            )
-            if value is not None
-        ]
-        if not supplied_speeds:
-            raise ValueError("target_speed is required")
-        if len(supplied_speeds) > 1:
-            names = ", ".join(name for name, _ in supplied_speeds)
-            raise ValueError(f"Use only one target-speed argument, received: {names}")
-        target_speed = supplied_speeds[0][1]
-
         road_ids = _as_list(roadID)
         target_speeds = _batch_field_values(
             target_speed,
@@ -85,20 +65,8 @@ class ControlRoadsMixin:
         return res
 
     def update_road_parking_capacity(
-            self, roadID, parking_capacity=None, parkingCapacity=None, capacity=None):
-        """Update parking capacity for one or more roads.
-
-        ``parking_capacity`` is the preferred Python argument. ``parkingCapacity``
-        and ``capacity`` are accepted to mirror the METS-R SIM Control API
-        aliases.
-        """
-        if parking_capacity is None:
-            parking_capacity = parkingCapacity
-        if parking_capacity is None:
-            parking_capacity = capacity
-        if parking_capacity is None:
-            raise ValueError("parking_capacity is required")
-
+            self, roadID, parking_capacity):
+        """Update parking capacity for one or more roads."""
         msg = {"messageType": "updateRoadParkingCapacity", "data": []}
         roadID = _as_list(roadID)
         if not _is_sequence(parking_capacity):

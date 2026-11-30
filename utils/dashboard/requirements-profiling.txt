@@ -1,0 +1,2 @@
+# Optional: install in the Python environment that runs the Demo5 worker.
+pyinstrument==5.1.3

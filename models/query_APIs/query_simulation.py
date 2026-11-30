@@ -37,23 +37,6 @@ class QuerySimulationMixin:
         res = self.send_receive_msg({"messageType": "tick"}, ignore_heartbeats=True)
         return self._apply_tick_response(res)
 
-    @staticmethod
-    def _is_unsupported_response(response):
-        if response is None or not isinstance(response, dict):
-            return True
-        if response.get("messageType") == "error":
-            return True
-        if str(response.get("status", "ok")).lower() != "error":
-            return False
-        detail = " ".join(
-            str(response.get(key, ""))
-            for key in ("message", "errorCode")
-        ).lower()
-        return any(
-            marker in detail
-            for marker in ("unknown", "unsupported", "unrecognized", "not found")
-        )
-
     def query_capabilities(self, refresh=False):
         """Return capabilities reported by the current METS-R SIM API."""
         if self._capabilities_cache is not None and not refresh:
@@ -75,20 +58,7 @@ class QuerySimulationMixin:
         if response.get("status") != "ok":
             raise RuntimeError(f"METS-R SIM rejected capabilities query: {response}")
         self._capabilities_cache = dict(response)
-        self._optimized_api_available = True
-        self._feature_support.update({
-            name: (
-                self._routing_truthy(response[name])
-                if name in response else True
-            )
-            for name in ("advanceAndSnapshot", "routingTopology", "fieldMasks")
-        })
         return dict(response)
-
-    def _supports_feature(self, name):
-        if name not in self._feature_support:
-            self.query_capabilities()
-        return bool(self._feature_support.get(name, False))
 
     def query_tick_status(self):
         """Return server-side stepping status.

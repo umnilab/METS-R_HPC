@@ -1,0 +1,3 @@
+# Install the repository requirements first, then this optional live dependency.
+scenic>=3.1,<4
+# Install the CARLA Python wheel matching the running CARLA server separately.

@@ -328,12 +328,6 @@ class SimulationLaunchGroup(list):
         return False
 
 
-LaunchHandle = SimulationLaunchHandle
-
-
-LaunchGroup = SimulationLaunchGroup
-
-
 def _attach_launch_group(options, handles):
     _set_launcher_value(options, "launch_handles", handles)
     # Keep references to the live dictionaries so log parsing and client-side

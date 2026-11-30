@@ -35,12 +35,14 @@ print-undisposed = false
 *.car[*].app[0].destPort = 4400
 *.car[*].app[0].bridgeModule = "^.^.bridge"
 *.car[*].mobility.typename = "metsr.veinsbridge.sim5g.MetsrExternalMobility"
+# Preserve map elevations (Town12 roads exceed 200m). INET rejects positions
+# outside these bounds, including mobility-only updates with no BSM traffic.
 *.car[*].mobility.constraintAreaMinX = -10000m
 *.car[*].mobility.constraintAreaMinY = -10000m
-*.car[*].mobility.constraintAreaMinZ = -100m
+*.car[*].mobility.constraintAreaMinZ = -10000m
 *.car[*].mobility.constraintAreaMaxX = 10000m
 *.car[*].mobility.constraintAreaMaxY = 10000m
-*.car[*].mobility.constraintAreaMaxZ = 200m
+*.car[*].mobility.constraintAreaMaxZ = 10000m
 *.car[*].mobility.initFromDisplayString = false
 
 # NR standalone Uu radio/core configuration, adapted from Simu5G standalone.

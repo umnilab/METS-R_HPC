@@ -1,15 +1,20 @@
 simulation_*/
 *.pyc
 *.pyc
+*.egg-info/
 output/*
 *.log
 /data/IN
 /data/UA
 /data/Birmingham
-/scenic_exp/data_logs/
+/configs/scenic_config/data_logs/
 /eval
 /plant_viz
-/metsr_scenic_runtime.egg-info/
-/scenic_exp/presentations
+/configs/scenic_config/presentations
 /tests
 /pretrained
+
+# Local TRACR research demos are retained outside version control.
+/demo/tracr_demos/
+/demo/security_demos/
+/demo/rl_pricing/

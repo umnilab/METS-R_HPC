@@ -206,11 +206,11 @@ def _launcher_resources(options, backend, index):
             options, (f"{prefix}_cpuset_cpus", "container_cpuset_cpus")
         ),
         "threads": _launcher_value(
-            options, ("n_threads", "sim_threads", "simulation_threads", "threads")
+            options, ("n_threads",)
         ),
         "partitions": _launcher_value(
             options,
-            ("n_partition", "sim_partitions", "simulation_partitions", "partitions"),
+            ("n_partition",),
         ),
     }
     return {

@@ -1276,8 +1276,7 @@ bool MetsrVeinsBridge::runActiveBackend(
     const json& vehicles,
     const json& messages)
 {
-    if (backendImplementation == "abstract_event_profile" ||
-        backendImplementation == "abstract_profile_pending_full_veins") {
+    if (backendImplementation == "abstract_event_profile") {
         runAbstractEventBackend(work, vehicles, messages);
         return true;
     }
@@ -1286,8 +1285,7 @@ bool MetsrVeinsBridge::runActiveBackend(
         return runSimu5gCellularUuBackend(work, vehicles, messages);
     }
 
-    if (backendImplementation == "simu5g_lte_d2d_pc5" ||
-        backendImplementation == "simu5g_nr_d2d_pc5") {
+    if (backendImplementation == "simu5g_lte_d2d_pc5") {
         return runSimu5gPc5Backend(work, vehicles, messages);
     }
 
@@ -1517,7 +1515,6 @@ bool MetsrVeinsBridge::runVeins80211pBackend(
     };
 
     std::vector<VeinsPendingTransmission> transmissions;
-    std::map<std::string, std::size_t> legacyGroupIndex;
     for (const auto& message : messages) {
         const int senderId = bsmSenderId(message);
         const int explicitReceiver = bsmReceiverId(message);
@@ -1612,93 +1609,41 @@ bool MetsrVeinsBridge::runVeins80211pBackend(
             continue;
         }
 
-        // Legacy tutorials emitted one identical BSM per receiver. Consolidate
-        // those into one physical broadcast but retain each legacy row for
-        // result matching. Synthetic load messages remain distinct sends.
-        const bool legacyPair =
-            explicitReceiver > 0 &&
-            !hasExpectedReceiverList &&
-            bsmMessageName(message) == "BasicSafetyMessage";
-        std::ostringstream keyBuilder;
-        keyBuilder << work->tick << "|" << senderId << "|"
-                   << bsmMessageName(message) << "|"
-                   << bsmMessageStandard(message) << "|"
-                   << bsmContent(message) << "|"
-                   << bsmTxTimeS(message, -1) << "|"
-                   << bsmMessageCount(message) << "|"
-                   << bsmPayloadBytes(message) << "|"
-                   << bsmPayloadBitLength(message) << "|"
-                   << bsmPayloadEncoding(message) << "|"
-                   << bsmWireDataB64(message) << "|"
-                   << bsmAttackString(message, "attack_id", "attackId") << "|"
-                   << bsmAttackString(message, "attack_type", "attackType") << "|"
-                   << stringValue(message, "x") << "|"
-                   << stringValue(message, "y") << "|"
-                   << stringValue(message, "z") << "|"
-                   << stringValue(message, "speed_mps") << "|"
-                   << stringValue(message, "heading_deg");
-        const std::string groupKey = legacyPair
-            ? keyBuilder.str()
-            : messageIdValue(message, work->tick, senderId, explicitReceiver);
-
-        std::size_t index = transmissions.size();
-        auto groupIt = legacyGroupIndex.find(groupKey);
-        bool overlapsLegacyGroup = false;
-        if (legacyPair && groupIt != legacyGroupIndex.end()) {
-            for (const int receiverId : receivers) {
-                if (transmissions[groupIt->second]
-                        .expectedReceivers.count(receiverId) != 0) {
-                    overlapsLegacyGroup = true;
-                    break;
-                }
-            }
-        }
-        if (legacyPair && groupIt != legacyGroupIndex.end() &&
-            !overlapsLegacyGroup) {
-            index = groupIt->second;
-        }
-        else {
-            VeinsPendingTransmission pending;
-            pending.work = work;
-            pending.message = message;
-            pending.generationTimeS = omnetpp::simTime().dbl();
-            pending.transmissionId =
-                "veins:" + std::to_string(work->requestId) + ":" +
-                std::to_string(work->tick) + ":" +
-                std::to_string(senderId) + ":" +
-                std::to_string(transmissions.size());
-            pending.metric = {
-                {"tick", work->tick},
-                {"transmission_id", pending.transmissionId},
-                {"source_message_id", messageIdValue(
-                    message, work->tick, senderId, explicitReceiver)},
-                {"sender_id", senderId},
-                {"message_name", bsmMessageName(message)},
-                {"message_standard", bsmMessageStandard(message)},
-                {"message_count", bsmMessageCount(message)},
-                {"payload_bytes", bsmPayloadBytes(message)},
-                {"payload_bit_length", bsmPayloadBitLength(message)},
-                {"payload_encoding", bsmPayloadEncoding(message)},
-                {"radio_mode", "802.11p"},
-                {"backend_time_source", "veins_phy_mac_receive_event"},
-                {"physical_transmission_count", 1},
-                {"legacy_pairwise_consolidated", legacyPair},
-                {"attacked", bsmAttackValue(message, "attacked", "attacked", json(false))},
-                {"attack_id", bsmAttackString(message, "attack_id", "attackId")},
-                {"attack_type", bsmAttackString(message, "attack_type", "attackType")},
-            };
-            addBridgeMetadata(pending.metric);
-            transmissions.push_back(std::move(pending));
-            index = transmissions.size() - 1;
-            if (legacyPair) {
-                legacyGroupIndex[groupKey] = index;
-            }
-        }
+        const std::size_t index = transmissions.size();
+        VeinsPendingTransmission pending;
+        pending.work = work;
+        pending.message = message;
+        pending.generationTimeS = omnetpp::simTime().dbl();
+        pending.transmissionId =
+            "veins:" + std::to_string(work->requestId) + ":" +
+            std::to_string(work->tick) + ":" +
+            std::to_string(senderId) + ":" +
+            std::to_string(transmissions.size());
+        pending.metric = {
+            {"tick", work->tick},
+            {"transmission_id", pending.transmissionId},
+            {"source_message_id", messageIdValue(
+                message, work->tick, senderId, explicitReceiver)},
+            {"sender_id", senderId},
+            {"message_name", bsmMessageName(message)},
+            {"message_standard", bsmMessageStandard(message)},
+            {"message_count", bsmMessageCount(message)},
+            {"payload_bytes", bsmPayloadBytes(message)},
+            {"payload_bit_length", bsmPayloadBitLength(message)},
+            {"payload_encoding", bsmPayloadEncoding(message)},
+            {"radio_mode", "802.11p"},
+            {"backend_time_source", "veins_phy_mac_receive_event"},
+            {"physical_transmission_count", 1},
+            {"attacked", bsmAttackValue(message, "attacked", "attacked", json(false))},
+            {"attack_id", bsmAttackString(message, "attack_id", "attackId")},
+            {"attack_type", bsmAttackString(message, "attack_type", "attackType")},
+        };
+        addBridgeMetadata(pending.metric);
+        transmissions.push_back(std::move(pending));
         for (const int receiverId : receivers) {
             json receiverMessage = message;
             receiverMessage["_bridge_distance_m"] =
                 distanceM(vehicleById.at(senderId), vehicleById.at(receiverId));
-            receiverMessage["_legacy_pair"] = legacyPair;
             transmissions[index].expectedReceivers.insert(receiverId);
             transmissions[index].messageByReceiver[receiverId] = std::move(receiverMessage);
         }
@@ -1743,18 +1688,8 @@ void MetsrVeinsBridge::markVeinsDrop(
         return;
     }
     const json receiverMessage = pending.messageByReceiver.at(receiverId);
-    const bool legacyPair = receiverMessage.value("_legacy_pair", false);
     json metric = pending.metric;
-    metric["message_id"] = legacyPair
-        ? messageIdValue(
-              receiverMessage,
-              pending.work->tick,
-              bsmSenderId(receiverMessage),
-              receiverId)
-        : linkMessageId(pending.transmissionId, receiverId);
-    if (legacyPair) {
-        metric["source_message_id"] = metric["message_id"];
-    }
+    metric["message_id"] = linkMessageId(pending.transmissionId, receiverId);
     metric["receiver_id"] = receiverId;
     metric["distance_m"] = receiverMessage.value("_bridge_distance_m", 0.0);
     metric["delivered"] = false;
@@ -1789,19 +1724,9 @@ void MetsrVeinsBridge::handleVeinsReport(omnetpp::cMessage* message)
     }
 
     json receiverMessage = pending.messageByReceiver.at(receiverId);
-    const bool legacyPair = receiverMessage.value("_legacy_pair", false);
     const double receiveTimeS = omnetpp::simTime().dbl();
     json metric = pending.metric;
-    metric["message_id"] = legacyPair
-        ? messageIdValue(
-              receiverMessage,
-              pending.work->tick,
-              bsmSenderId(receiverMessage),
-              receiverId)
-        : linkMessageId(transmissionId, receiverId);
-    if (legacyPair) {
-        metric["source_message_id"] = metric["message_id"];
-    }
+    metric["message_id"] = linkMessageId(transmissionId, receiverId);
     metric["receiver_id"] = receiverId;
     metric["distance_m"] = receiverMessage.value("_bridge_distance_m", 0.0);
     const double bridgeTxTimeS = message->hasPar("bridge_tx_time_s")
@@ -1861,7 +1786,6 @@ void MetsrVeinsBridge::handleVeinsReport(omnetpp::cMessage* message)
 
     if (wirePayloadVerified) {
         receiverMessage.erase("_bridge_distance_m");
-        receiverMessage.erase("_legacy_pair");
         receiverMessage["source_message_id"] =
             metric["source_message_id"];
         receiverMessage["message_id"] = metric["message_id"];
@@ -2482,10 +2406,6 @@ bool MetsrVeinsBridge::runSimu5gPc5Backend(
             continue;
         }
 
-        const bool legacyPair =
-            explicitReceiver > 0 &&
-            !hasExpectedReceiverList &&
-            bsmMessageName(message) == "BasicSafetyMessage";
         const std::string wirePayloadB64 = bsmWireDataB64(message);
         const std::string wirePayloadError =
             bsmWirePayloadValidationError(message);
@@ -2523,35 +2443,16 @@ bool MetsrVeinsBridge::runSimu5gPc5Backend(
         if (explicitGroup.empty()) {
             explicitGroup = stringValue(message, "transmission_id");
         }
-        const bool groupable = legacyPair || !explicitGroup.empty();
+        const bool groupable = !explicitGroup.empty();
         const std::string groupingKey = groupable
-            ? (explicitGroup.empty()
-                    ? "derived|"
-                    : "explicit|" + explicitGroup + "|") +
-                signature.str()
+            ? "explicit|" + explicitGroup + "|" + signature.str()
             : "unique|" + std::to_string(work->requestId) + "|" +
                 std::to_string(messageSequence);
 
         std::size_t index = transmissions.size();
         auto existing = groupIndex.find(groupingKey);
-        bool overlapsDerivedGroup = false;
-        if (legacyPair && explicitGroup.empty() &&
-            existing != groupIndex.end()) {
-            for (const int receiverId : validReceivers) {
-                const int receiverIndex = vehicleIndexById.at(receiverId);
-                if (transmissions[existing->second]
-                        .expectedReceiverIndexes.count(receiverIndex) != 0) {
-                    overlapsDerivedGroup = true;
-                    break;
-                }
-            }
-        }
-        if (groupable && existing != groupIndex.end() &&
-            !overlapsDerivedGroup) {
+        if (groupable && existing != groupIndex.end()) {
             index = existing->second;
-            transmissions[index].metric["legacy_pairwise_consolidated"] =
-                transmissions[index].metric.value(
-                    "legacy_pairwise_consolidated", false) || legacyPair;
         }
         else {
             Simu5gPc5PendingTransmission pending;
@@ -2586,7 +2487,6 @@ bool MetsrVeinsBridge::runSimu5gPc5Backend(
                 {"simu5g_delivery_path", "simu5g_lte_d2d_pc5_multicast"},
                 {"pc5_resource_control", "network_scheduled"},
                 {"physical_transmission_count", 1},
-                {"legacy_pairwise_consolidated", false},
                 {"attacked", bsmAttackValue(
                     message, "attacked", "attacked", json(false))},
                 {"attack_id", bsmAttackString(
@@ -2609,7 +2509,6 @@ bool MetsrVeinsBridge::runSimu5gPc5Backend(
                 distanceM(
                     vehicleById.at(senderId),
                     vehicleById.at(receiverId));
-            receiverMessage["_pc5_legacy_pair"] = legacyPair;
             transmissions[index].expectedReceiverIndexes.insert(
                 receiverIndex);
             transmissions[index].receiverIdByIndex[receiverIndex] =
@@ -2682,19 +2581,8 @@ void MetsrVeinsBridge::markSimu5gPc5Drop(
 
     const int receiverId = receiverIdIt->second;
     const json& receiverMessage = receiverMessageIt->second;
-    const bool legacyPair =
-        receiverMessage.value("_pc5_legacy_pair", false);
     json metric = pending.metric;
-    metric["message_id"] = legacyPair
-        ? messageIdValue(
-              receiverMessage,
-              pending.work->tick,
-              bsmSenderId(receiverMessage),
-              receiverId)
-        : linkMessageId(pending.transmissionId, receiverId);
-    if (legacyPair) {
-        metric["source_message_id"] = metric["message_id"];
-    }
+    metric["message_id"] = linkMessageId(pending.transmissionId, receiverId);
     metric["receiver_id"] = receiverId;
     metric["receiver_index"] = receiverIndex;
     metric["distance_m"] =
@@ -2750,8 +2638,6 @@ void MetsrVeinsBridge::handleSimu5gReport(omnetpp::cMessage* message)
             pending.receiverIdByIndex.at(receiverIndex);
         json receiverMessage =
             pending.messageByReceiverIndex.at(receiverIndex);
-        const bool legacyPair =
-            receiverMessage.value("_pc5_legacy_pair", false);
         const std::string receivedWirePayloadB64 =
             message->hasPar("wire_payload_b64")
             ? message->par("wire_payload_b64").stringValue()
@@ -2787,18 +2673,7 @@ void MetsrVeinsBridge::handleSimu5gReport(omnetpp::cMessage* message)
 
         const double rxTimeS = omnetpp::simTime().dbl();
         json metric = pending.metric;
-        metric["message_id"] = legacyPair
-            ? messageIdValue(
-                  receiverMessage,
-                  pending.work->tick,
-                  bsmSenderId(receiverMessage),
-                  receiverId)
-            : linkMessageId(
-                  pending.transmissionId,
-                  receiverId);
-        if (legacyPair) {
-            metric["source_message_id"] = metric["message_id"];
-        }
+        metric["message_id"] = linkMessageId(pending.transmissionId, receiverId);
         metric["receiver_id"] = receiverId;
         metric["receiver_index"] = receiverIndex;
         metric["distance_m"] =
@@ -2850,7 +2725,6 @@ void MetsrVeinsBridge::handleSimu5gReport(omnetpp::cMessage* message)
         pending.work->metrics.push_back(metric);
 
         receiverMessage.erase("_bridge_distance_m");
-        receiverMessage.erase("_pc5_legacy_pair");
         receiverMessage["source_message_id"] =
             metric["source_message_id"];
         receiverMessage["message_id"] = metric["message_id"];

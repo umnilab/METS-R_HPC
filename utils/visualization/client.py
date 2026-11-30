@@ -348,7 +348,8 @@ class VisualizationMixin:
             include_charging_stations=False,
             link_batch_size=1000,
             facility_batch_size=1000,
-            startup_timeout=3):
+            startup_timeout=3,
+            step_size=None):
         """Start a live METS-R Vis WebSocket stream.
 
         This only opens the WebSocket server and sends the VIS binary manifest
@@ -359,6 +360,11 @@ class VisualizationMixin:
         `initial_y` are both 0 and `sim_folder` is available, they are read
         from `sim_folder/data/Data.properties`; otherwise the provided origin
         values are used as-is.
+
+        `step_size` is seconds per simulation tick, exposed as `stepSize` in
+        the manifest. If omitted, use the client's configured simulation step
+        size (including Data.properties), falling back to 0.1 when unavailable.
+        `tick_interval` is the number of simulation ticks between frames.
         """
         start_kwargs = locals().copy()  # Original arguments for restart.
         del start_kwargs["self"]
@@ -381,6 +387,12 @@ class VisualizationMixin:
         include_zones = bool(include_zones)
         include_charging_stations = bool(include_charging_stations)
         initial_x, initial_y = _viz_resolve_origin(self.sim_folder, initial_x, initial_y)
+        if step_size is None:
+            try:
+                step_size = self._configured_sim_step_size()
+            except RuntimeError:
+                # Config-less clients can connect to an already running server.
+                step_size = 0.1
 
         dictionaries = []
         for dictionary, enabled, query, key in (
@@ -404,6 +416,7 @@ class VisualizationMixin:
             link_snapshot_interval,
             zone_dictionary=zone_dictionary,
             charging_station_dictionary=charging_station_dictionary,
+            step_size=step_size,
         )
 
         if self.viz_stream_server is not None:

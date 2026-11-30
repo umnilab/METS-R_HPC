@@ -38,47 +38,6 @@ int parInt(cMessage* message, const char* name, int fallback = 0)
     return message->hasPar(name) ? static_cast<int>(message->par(name).longValue()) : fallback;
 }
 
-int hexNibble(char value)
-{
-    if (value >= '0' && value <= '9') {
-        return value - '0';
-    }
-    value = static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
-    if (value >= 'a' && value <= 'f') {
-        return value - 'a' + 10;
-    }
-    return -1;
-}
-
-std::vector<uint8_t> decodeHex(const std::string& text)
-{
-    std::string hex;
-    hex.reserve(text.size());
-    for (char value : text) {
-        if (!std::isspace(static_cast<unsigned char>(value))) {
-            hex.push_back(value);
-        }
-    }
-    if (hex.rfind("0x", 0) == 0 || hex.rfind("0X", 0) == 0) {
-        hex.erase(0, 2);
-    }
-    if (hex.size() % 2 != 0) {
-        throw std::invalid_argument("UPER payload hex must contain complete octets");
-    }
-
-    std::vector<uint8_t> bytes;
-    bytes.reserve(hex.size() / 2);
-    for (size_t offset = 0; offset < hex.size(); offset += 2) {
-        const int high = hexNibble(hex[offset]);
-        const int low = hexNibble(hex[offset + 1]);
-        if (high < 0 || low < 0) {
-            throw std::invalid_argument("UPER payload contains a non-hexadecimal character");
-        }
-        bytes.push_back(static_cast<uint8_t>((high << 4) | low));
-    }
-    return bytes;
-}
-
 int base64Value(char value)
 {
     if (value >= 'A' && value <= 'Z') {
@@ -259,11 +218,8 @@ void MetsrBsmPc5App::handleMessage(cMessage* request)
     }
     std::unique_ptr<cMessage> cleanup(request);
     const std::string messageId = parString(request, "message_id");
-    const bool hasPayloadBase64 = request->hasPar("wire_payload_b64") || request->hasPar("payload_b64");
-    const std::string payloadBase64 = request->hasPar("wire_payload_b64")
-        ? parString(request, "wire_payload_b64")
-        : parString(request, "payload_b64");
-    const std::string payloadHex = parString(request, "payload_hex");
+    const bool hasWirePayload = request->hasPar("wire_payload_b64");
+    const std::string payloadBase64 = parString(request, "wire_payload_b64");
     const int destPort = parInt(request, "dest_port", defaultDestPort);
     const int declaredPayloadBytes = std::max(0, parInt(request, "payload_bytes", 0));
 
@@ -276,13 +232,9 @@ void MetsrBsmPc5App::handleMessage(cMessage* request)
     }
 
     std::vector<uint8_t> wirePayload;
-    if (hasPayloadBase64) {
+    if (hasWirePayload) {
         wirePayload = decodeBase64(payloadBase64);
     }
-    else if (!payloadHex.empty()) {
-        wirePayload = decodeHex(payloadHex);
-    }
-    const bool hasWirePayload = hasPayloadBase64 || !payloadHex.empty();
 
     auto* packet = new Packet(
         ("MetsrPc5|" + std::string(hasWirePayload ? "wire|" : "size|") + messageId).c_str());
@@ -299,8 +251,8 @@ void MetsrBsmPc5App::handleMessage(cMessage* request)
             packet->insertAtBack(payload);
         }
         else {
-            // Backward-compatible size-only traffic. Supplying
-            // wire_payload_b64 switches this path to actual UPER octets.
+            // Synthetic load messages model packet size. Encoded BSMs use
+            // wire_payload_b64 and the BytesChunk path above.
             auto payload = makeShared<ByteCountChunk>(B(std::max(1, declaredPayloadBytes)));
             payload->addTag<CreationTimeTag>()->setCreationTime(simTime());
             packet->insertAtBack(payload);
