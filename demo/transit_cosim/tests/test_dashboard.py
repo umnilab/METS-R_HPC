@@ -58,6 +58,7 @@ class DashboardTests(unittest.TestCase):
                     self.assertIn(f'id="{element}"', html)
                 self.assertIn("co-E3T", html)
                 self.assertIn('id="carlaTab"', html)
+                self.assertIn('id="busCameraGrid"', html)
                 self.assertIn("function updatePreviewImage", request("/preview.js"))
                 self.assertFalse(json.loads(request("/api/carla"))["available"])
                 state = json.loads(request("/api/state"))
@@ -219,7 +220,7 @@ class DashboardTests(unittest.TestCase):
                      patch.object(simulation_launch, "ensure_launch_port_available", side_effect=record("port")) as check_port, \
                      patch.object(simulation_setup, "prepare_sim_dirs", side_effect=record("prepare")), \
                      patch.object(simulation_launch, "run_simulation_in_docker", side_effect=record("launch", handles)), \
-                     patch.object(transit_cosim, "connect_town12", side_effect=record("mirror", mirror)), \
+                     patch.object(transit_cosim, "connect_town12", side_effect=record("mirror", mirror)) as connect, \
                      patch.object(transit_cosim, "ScenicTransitDriver", side_effect=record("driver", driver)), \
                      patch.object(dashboard, "serve", side_effect=inspect), \
                      patch("sys.stdout", new_callable=io.StringIO):
@@ -227,7 +228,11 @@ class DashboardTests(unittest.TestCase):
                             "--metsr-host", "sim-host", "--metsr-port", "4040"]
                     if mode:
                         args.append(mode)
+                    if mode == "--attach":
+                        args.extend(["--camera-mode", "fixed"])
                     self.assertEqual(dashboard.main(args), 0)
+                self.assertEqual(connect.call_args.kwargs["camera_mode"],
+                                 "fixed" if mode == "--attach" else "follow")
                 expected = ["http", "config"] + (["clear", "port", "prepare", "launch"] if launch_requested else [])
                 self.assertEqual(events, expected + ["client", "mirror", "driver", "serve"])
                 if launch_requested:

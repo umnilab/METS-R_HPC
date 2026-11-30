@@ -551,6 +551,116 @@ class CarlaCameraFrame:
     timestamp: object = None
 
 
+def _carla_camera_frame(image):
+    """Copy CARLA's BGRA buffer into the immutable RGB preview format."""
+    array = np.frombuffer(image.raw_data, dtype=np.uint8)
+    array = array.reshape((image.height, image.width, 4))
+    pixels = array[:, :, :3][:, :, ::-1].copy()
+    pixels.setflags(write=False)
+    return CarlaCameraFrame(pixels, image.frame, getattr(image, "timestamp", None))
+
+
+class CarlaSurroundCameras:
+    """Own six RGB sensors on one vehicle, without ticking or moving a spectator.
+
+    Mounts sit just outside the vehicle's bounding box, so a bus body does not
+    obscure the views. CARLA's rigid attachments follow its pose automatically.
+    Only callbacks take the short frame lock; preview reads never wait for RPCs.
+    """
+
+    VIEWS = (
+        ("front_left", "Front left", 1, -1, -60),
+        ("front", "Front", 1, 0, 0),
+        ("front_right", "Front right", 1, 1, 60),
+        ("rear_left", "Rear left", -1, -1, -120),
+        ("rear", "Rear", -1, 0, 180),
+        ("rear_right", "Rear right", -1, 1, 120),
+    )
+
+    def __init__(self, world, carla_module, destroy_actor_func, *, camera_sensor_tick=0.0):
+        self.world, self.carla = world, carla_module
+        self.destroy_actor = destroy_actor_func
+        self.camera_sensor_tick = float(camera_sensor_tick)
+        if not np.isfinite(self.camera_sensor_tick) or self.camera_sensor_tick < 0:
+            raise ValueError("camera_sensor_tick must be finite and nonnegative")
+        self.sensors = {}
+        self._parent = None
+        self._vehicle_id = None
+        self._generation = 0
+        self._frames = {}
+        self._error = None
+        self._frame_lock = threading.Lock()
+
+    def snapshot(self):
+        """Return one coherent selection and its latest immutable camera frames."""
+        with self._frame_lock:
+            return self._generation, self._vehicle_id, dict(self._frames), self._error
+
+    def clear(self):
+        # Invalidate callbacks before destroying sensors: queued callbacks from
+        # a previous bus must never appear under the newly selected bus's label.
+        with self._frame_lock:
+            self._generation += 1
+            self._vehicle_id = None
+            self._frames = {}
+            self._error = None
+        self._parent = None
+        sensors, self.sensors = self.sensors, {}
+        for sensor in sensors.values():
+            self.destroy_actor(sensor)
+
+    def set_vehicle(self, actor, vehicle_id=None):
+        """Replace the rig only when its parent changes; None releases all six."""
+        if actor is self._parent:
+            return
+        self.clear()
+        if actor is None:
+            return
+        self._parent = actor
+        with self._frame_lock:
+            self._vehicle_id = vehicle_id
+            generation = self._generation
+        bounds = actor.bounding_box
+        center, extent = bounds.location, bounds.extent
+        try:
+            for key, _label, longitudinal, lateral, yaw in self.VIEWS:
+                blueprint = self.world.get_blueprint_library().find("sensor.camera.rgb")
+                for name, value in (("image_size_x", 480), ("image_size_y", 270),
+                                    ("fov", 100), ("sensor_tick", self.camera_sensor_tick)):
+                    blueprint.set_attribute(name, str(value))
+                transform = self.carla.Transform(
+                    self.carla.Location(
+                        x=center.x + longitudinal * (extent.x + 0.2),
+                        y=center.y + lateral * (extent.y + 0.2),
+                        z=center.z + extent.z + 0.2,
+                    ),
+                    self.carla.Rotation(pitch=-8.0, yaw=float(yaw), roll=0.0),
+                )
+                sensor = self.world.spawn_actor(
+                    blueprint, transform, attach_to=actor,
+                    attachment_type=self.carla.AttachmentType.Rigid,
+                )
+                self.sensors[key] = sensor
+                sensor.listen(lambda image, key=key: self._on_image(generation, key, image))
+        except RuntimeError as exc:
+            # A rendering failure must not stop native transit service. Release
+            # partial rigs and retry only after selecting a different parent.
+            self.clear()
+            self._parent = actor
+            with self._frame_lock:
+                self._vehicle_id = vehicle_id
+                self._error = str(exc)
+
+    def _on_image(self, generation, key, image):
+        frame = _carla_camera_frame(image)
+        with self._frame_lock:
+            if generation == self._generation:
+                self._frames[key] = frame
+
+    def close(self):
+        self.clear()
+
+
 @dataclass(frozen=True)
 class CarlaLidarFrame:
     '''One immutable CARLA LiDAR callback, kept coherent for rendering.'''
@@ -890,7 +1000,8 @@ class CarlaSensorPanel:
         self.target_actor_id = getattr(target, "id", None)
         return target
 
-    def track_target_actor(self, parent_actor):
+    def track_target_actor(self, parent_actor, *, move_spectator=True):
+        """Follow with the RGB sensor, optionally leaving map streaming anchored."""
         try:
             target_transform = parent_actor.get_transform()
         except RuntimeError:
@@ -909,10 +1020,11 @@ class CarlaSensorPanel:
             ),
         )
         actors = [self.camera_actor]
-        try:
-            actors.append(self.world.get_spectator())
-        except RuntimeError:
-            pass
+        if move_spectator:
+            try:
+                actors.append(self.world.get_spectator())
+            except RuntimeError:
+                pass
         for actor in actors:
             if actor is None:
                 continue
@@ -1030,12 +1142,7 @@ class CarlaSensorPanel:
         self.latest_camera_frame = self.latest_vehicle_camera_frame = None
 
     def _on_camera(self, image):
-        array = np.frombuffer(image.raw_data, dtype=np.uint8)
-        array = array.reshape((image.height, image.width, 4))
-        rgb = array[:, :, :3][:, :, ::-1]
-        pixels = rgb.copy()
-        pixels.setflags(write=False)
-        snapshot = CarlaCameraFrame(pixels, image.frame, getattr(image, "timestamp", None))
+        snapshot = _carla_camera_frame(image)
         # Publish one reference so asynchronous readers cannot combine pixels
         # from one callback with the ID of the following callback.
         self.latest_camera_snapshot = snapshot
@@ -1043,12 +1150,7 @@ class CarlaSensorPanel:
         self.latest_camera_frame = snapshot.frame
 
     def _on_vehicle_camera(self, image):
-        array = np.frombuffer(image.raw_data, dtype=np.uint8)
-        array = array.reshape((image.height, image.width, 4))
-        rgb = array[:, :, :3][:, :, ::-1]
-        pixels = rgb.copy()
-        pixels.setflags(write=False)
-        snapshot = CarlaCameraFrame(pixels, image.frame, getattr(image, "timestamp", None))
+        snapshot = _carla_camera_frame(image)
         self.latest_vehicle_camera_snapshot = snapshot
         self.latest_vehicle_camera = snapshot.pixels
         self.latest_vehicle_camera_frame = snapshot.frame

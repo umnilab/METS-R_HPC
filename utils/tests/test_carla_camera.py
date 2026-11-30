@@ -75,6 +75,15 @@ class OverheadCameraTests(unittest.TestCase):
         self.assertAlmostEqual(transform.location.z, self.location.z + 205.8)
         self.assertEqual(self.panel.target_actor_id, self.ego.id)
 
+    def test_rgb_tracking_can_leave_the_spectator_streaming_source_untouched(self):
+        self.panel.spawn_overhead_camera(z=85, target_actor=self.ego)
+        self.location.x += 100
+        self.panel.track_target_actor(self.ego, move_spectator=False)
+        transform = self.sensor.set_transform.call_args.args[0]
+        self.assertEqual(transform.location.x, self.location.x)
+        self.assertAlmostEqual(transform.location.z, self.location.z + 85)
+        self.world.get_spectator.assert_not_called()
+
     def test_world_pose_without_target_and_sensor_reuse_keep_configuration(self):
         self.panel.spawn_overhead_camera(x=12, y=13, z=85, yaw=20, pitch=-75)
         transform = self.world.spawn_actor.call_args.args[1]
@@ -230,6 +239,78 @@ class CameraEncodingTests(unittest.TestCase):
             self.assertEqual(image.size, (220, 110))
         with Image.open(io.BytesIO(other_size)) as image:
             self.assertEqual(image.size, (330, 110))
+
+
+class SurroundCameraTests(unittest.TestCase):
+    def setUp(self):
+        self.world = Mock()
+        self.sensors = [Mock(id=i) for i in range(6)]
+        self.world.spawn_actor.side_effect = self.sensors
+        self.carla = SimpleNamespace(
+            Location=lambda **values: SimpleNamespace(**values),
+            Rotation=lambda **values: SimpleNamespace(**values),
+            Transform=lambda location, rotation: SimpleNamespace(location=location, rotation=rotation),
+            AttachmentType=SimpleNamespace(Rigid="rigid"),
+        )
+        self.bus = Mock()
+        self.bus.bounding_box = SimpleNamespace(
+            location=SimpleNamespace(x=0.3, y=0., z=1.5),
+            extent=SimpleNamespace(x=5., y=1.3, z=1.5),
+        )
+        self.destroy = Mock()
+        self.rig = cosim_support.CarlaSurroundCameras(
+            self.world, self.carla, self.destroy, camera_sensor_tick=0.1,
+        )
+        self.addCleanup(self.rig.close)
+
+    def test_six_mounts_cover_the_bus_and_reuse_rigid_attachments(self):
+        self.rig.set_vehicle(self.bus, 7)
+        self.rig.set_vehicle(self.bus, 7)
+        calls = self.world.spawn_actor.call_args_list
+        self.assertEqual(len(calls), 6)
+        self.assertEqual([call.args[1].rotation.yaw for call in calls], [-60, 0, 60, -120, 180, 120])
+        for call in calls:
+            self.assertEqual(call.kwargs, {"attach_to": self.bus, "attachment_type": "rigid"})
+            location = call.args[1].location
+            self.assertGreater(abs(location.x - 0.3), 5)
+            self.assertGreater(location.z, 3)
+        blueprint = self.world.get_blueprint_library.return_value.find.return_value
+        blueprint.set_attribute.assert_any_call("sensor_tick", "0.1")
+        blueprint.set_attribute.assert_any_call("image_size_x", "480")
+        self.world.tick.assert_not_called()
+        self.world.get_spectator.assert_not_called()
+
+    def test_buffers_are_immutable_rgb_and_retired_callbacks_are_ignored(self):
+        self.rig.set_vehicle(self.bus, 7)
+        callback = self.sensors[0].listen.call_args.args[0]
+        data = bytearray([1, 2, 3, 255])
+        callback(SimpleNamespace(raw_data=data, height=1, width=1, frame=42, timestamp=4.2))
+        _, vehicle, frames, error = self.rig.snapshot()
+        self.assertEqual(vehicle, 7)
+        self.assertIsNone(error)
+        frame = frames["front_left"]
+        data[0] = 100
+        self.assertEqual(frame.pixels.tolist(), [[[3, 2, 1]]])
+        self.assertFalse(frame.pixels.flags.writeable)
+        self.rig.set_vehicle(None)
+        callback(SimpleNamespace(raw_data=data, height=1, width=1, frame=43))
+        self.assertEqual(self.rig.snapshot()[1:3], (None, {}))
+        self.rig.close()
+        self.assertEqual(self.destroy.call_count, 6)
+
+    def test_failed_spawn_releases_partial_rig_without_repeated_retries(self):
+        self.world.spawn_actor.side_effect = [self.sensors[0], RuntimeError("GPU unavailable")]
+        self.rig.set_vehicle(self.bus, 7)
+        self.destroy.assert_called_once_with(self.sensors[0])
+        self.assertFalse(self.rig.sensors)
+        self.assertEqual(self.rig.snapshot()[3], "GPU unavailable")
+        self.rig.set_vehicle(self.bus, 7)
+        self.assertEqual(self.world.spawn_actor.call_count, 2)
+        self.rig.set_vehicle(None)
+        self.world.spawn_actor.side_effect = self.sensors
+        self.rig.set_vehicle(self.bus, 7)
+        self.assertEqual(len(self.rig.sensors), 6)
+        self.assertIsNone(self.rig.snapshot()[3])
 
 
 if __name__ == "__main__":

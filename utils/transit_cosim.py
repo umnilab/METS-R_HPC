@@ -27,13 +27,16 @@ class TransitMirror:
 
     def __init__(self, client, world, *, carla_module=None, helpers=None,
                  timestep=0.1, waiting_passengers=False, max_passengers_per_stop=12,
-                 max_passengers=120, bus_blueprint=None, refresh_interval_seconds=5):
+                 max_passengers=120, bus_blueprint=None, refresh_interval_seconds=5,
+                 camera_mode="follow"):
         if not math.isfinite(timestep) or not 0 < timestep <= 0.1:
             raise ValueError("CARLA rendering timestep must be positive and at most 0.1 s")
         if not math.isfinite(refresh_interval_seconds) or refresh_interval_seconds < timestep:
             raise ValueError("Refresh interval must be finite and at least one simulator tick")
         if max_passengers_per_stop < 0 or max_passengers < 0:
             raise ValueError("Passenger display limits must be nonnegative")
+        if camera_mode not in {"follow", "fixed"}:
+            raise ValueError("Camera mode must be 'follow' or 'fixed'")
         if carla_module is None:
             import carla as carla_module
         if helpers is None:
@@ -49,15 +52,19 @@ class TransitMirror:
         self.actors, self.passengers = {}, {}
         self.available_bus_ids = set()
         self.selected_vehicle = None
+        self.camera_mode = camera_mode
         self.queue_spacing = 0.8
         self.bus_records, self.stops = [], []
         self.warnings = []
         self._closed = False
         self._overview_initialized = False
+        self._overview_transform = None
         self._lock = threading.RLock()
         self.sensor_panel = None
+        self.bus_cameras = None
         self._preview_lock = threading.Lock()
         self._preview_cache = None
+        self._bus_preview_cache = {}
         # CARLA returns a value object on each call; Boost WorldSettings objects
         # need not support Python copy/pickle protocols.
         self._old_settings = world.get_settings()
@@ -72,31 +79,67 @@ class TransitMirror:
 
     def enable_camera(self):
         """Use the same RGB sensor owner as TRACR Demo4/Demo5, without LiDAR."""
-        from utils.cosim_support import CarlaSensorPanel
+        from utils.cosim_support import CarlaSensorPanel, CarlaSurroundCameras
         self.sensor_panel = CarlaSensorPanel(
             self.world, self.carla,
             lambda actor: self.helpers.destroy_carla_actor(actor, disable_autopilot=False),
             vehicle_camera_enabled=False, lidar_enabled=False, camera_sensor_tick=self.timestep,
+        )
+        self.bus_cameras = CarlaSurroundCameras(
+            self.world, self.carla,
+            lambda actor: self.helpers.destroy_carla_actor(actor, disable_autopilot=False),
+            camera_sensor_tick=self.timestep,
         )
 
     def camera_preview(self, after=None):
         """Read the latest immutable callback; never tick or wait on service.lock.
 
         JPEG encoding and decoded-image replacement use Demo5's preview helpers.
-        Keep one encoded frame and skip retransmission when the browser has it.
+        Cache one encoded frame per view. The cursor also includes bus selection
+        and each sensor's frame, since GPU callbacks can arrive independently.
         """
         panel = self.sensor_panel
         snapshot = panel.latest_camera_snapshot if panel is not None else None
         result = {"available": panel is not None and not self._closed, "frame": None,
                   "selected_vehicle": self.selected_vehicle,
+                  "camera_mode": self.camera_mode,
+                  "bus_cameras": {"generation": 0, "vehicle_id": None, "views": []},
                   "message": "Apply the plan and advance the simulation to receive CARLA frames."}
-        if snapshot is None or self._closed:
+        if self._closed:
+            return result
+        generation, vehicle_id, frames, error = (
+            self.bus_cameras.snapshot() if self.bus_cameras else (0, None, {}, None)
+        )
+        views = [{"id": key, "label": label, "frame": frames[key].frame if key in frames else None}
+                 for key, label, *_ in self.bus_cameras.VIEWS] if vehicle_id is not None else []
+        cursor = (f"{snapshot.frame if snapshot else ''}|{generation}|" +
+                  ",".join(f"{view['id']}:{view['frame']}" for view in views))
+        result["cursor"] = cursor
+        result["bus_cameras"] = {"generation": generation, "vehicle_id": vehicle_id,
+                                 "views": views, "error": error}
+        from utils.dashboard.preview import encode_preview
+        with self._preview_lock:
+            if not views:
+                self._bus_preview_cache.clear()
+            if cursor != after:
+                for view in views:
+                    frame = frames.get(view["id"])
+                    if frame is None:
+                        continue
+                    cached = self._bus_preview_cache.get(view["id"])
+                    if cached is None or cached[0] is not frame:
+                        jpeg = encode_preview(frame.pixels)
+                        cached = (frame, "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"))
+                        self._bus_preview_cache[view["id"]] = cached
+                    view["image"] = cached[1]
+        if snapshot is None:
             return result
         result.update(frame=snapshot.frame, timestamp=snapshot.timestamp,
-                      message="CARLA camera; paused simulation keeps the last frame.")
-        if str(snapshot.frame) == after:
+                      message=("CARLA fixed overview; bus selection does not move this camera."
+                               if self.camera_mode == "fixed" else
+                               "CARLA camera; paused simulation keeps the last frame."))
+        if after is not None and str(snapshot.frame) == str(after).split("|", 1)[0]:
             return result
-        from utils.dashboard.preview import encode_preview
         with self._preview_lock:
             if self._preview_cache is None or self._preview_cache[0] is not snapshot:
                 jpeg = encode_preview(snapshot.pixels)
@@ -149,6 +192,8 @@ class TransitMirror:
         with self._lock:
             self.available_bus_ids = {int(identifier) for identifier in identifiers}
             for identifier in set(self.actors) - set(current):
+                if identifier == self.selected_vehicle and self.bus_cameras:
+                    self.bus_cameras.set_vehicle(None)
                 self.helpers.destroy_carla_actor(self.actors.pop(identifier))
             for identifier, pose in current.items():
                 actor = self.actors.get(identifier)
@@ -170,37 +215,38 @@ class TransitMirror:
 
     def _follow_selected(self):
         actor = self.actors.get(self.selected_vehicle)
-        if actor is None:
-            if self.selected_vehicle is None and (self.stops or self.actors) and not self._overview_initialized:
-                positions = ([self.helpers.metsr_to_carla_location(self.world, s["x"], s["y"])
-                              for s in self.stops] if self.sensor_panel and self.stops else
-                             [a.get_transform().location for a in self.actors.values()])
-                if not positions:
-                    return
-                x = sum(p.x for p in positions) / len(positions)
-                y = sum(p.y for p in positions) / len(positions)
-                span = max(max(p.x for p in positions) - min(p.x for p in positions),
-                           max(p.y for p in positions) - min(p.y for p in positions))
-                height = max(p.z for p in positions) + max(150, span * 1.2)
-                transform = self.helpers.set_custom_camera(self.world, x=x, y=y, z=height,
-                                               yaw=-90, pitch=-90)
-                if self.sensor_panel:
-                    camera = self.sensor_panel.spawn_overhead_camera(x=x, y=y, z=height)
-                    camera.set_transform(transform)
-                self._overview_initialized = True
+        if self.bus_cameras:
+            self.bus_cameras.set_vehicle(actor, self.selected_vehicle)
+        # Five seconds of native travel arrive in one CARLA display frame.
+        # Keep the spectator (a large-map streaming source) at the service area
+        # instead of teleporting it along with the selected bus at every batch.
+        if self._overview_transform is None:
+            positions = ([self.helpers.metsr_to_carla_location(self.world, s["x"], s["y"])
+                          for s in self.stops] if self.stops else
+                         [a.get_transform().location for a in self.actors.values()])
+            if not positions:
+                return
+            x = sum(p.x for p in positions) / len(positions)
+            y = sum(p.y for p in positions) / len(positions)
+            span = max(max(p.x for p in positions) - min(p.x for p in positions),
+                       max(p.y for p in positions) - min(p.y for p in positions))
+            height = max(p.z for p in positions) + max(150, span * 1.2)
+            self._overview_transform = self.helpers.set_custom_camera(
+                self.world, x=x, y=y, z=height, yaw=-90, pitch=-90,
+            )
+        if self.sensor_panel is None:
             return
-        if self.sensor_panel:
+        if actor is not None and self.camera_mode == "follow":
             self.sensor_panel.spawn_overhead_camera(z=90, target_actor=actor)
             self.sensor_panel.overhead_camera_z = 90
-            self.sensor_panel.track_target_actor(actor)
-            return
-        transform = actor.get_transform()
-        yaw = math.radians(transform.rotation.yaw)
-        self.helpers.set_custom_camera(
-            self.world, x=transform.location.x - 16 * math.cos(yaw),
-            y=transform.location.y - 16 * math.sin(yaw), z=transform.location.z + 9,
-            yaw=transform.rotation.yaw, pitch=-22,
-        )
+            self.sensor_panel.track_target_actor(actor, move_spectator=False)
+            self._overview_initialized = False
+        elif (self.selected_vehicle is None or self.camera_mode == "fixed") and not self._overview_initialized:
+            transform = self._overview_transform
+            location = transform.location
+            camera = self.sensor_panel.spawn_overhead_camera(x=location.x, y=location.y, z=location.z)
+            camera.set_transform(transform)
+            self._overview_initialized = True
 
     def select_vehicle(self, identifier):
         with self._lock:
@@ -209,7 +255,8 @@ class TransitMirror:
                 if identifier not in self.available_bus_ids:
                     raise ValueError(f"No METS-R transit bus with ID {identifier}")
             self.selected_vehicle = identifier
-            self._overview_initialized = False
+            if self.camera_mode == "follow":
+                self._overview_initialized = False
             self._follow_selected()
 
     def _passenger_transform(self, stop, index):
@@ -282,6 +329,7 @@ class TransitMirror:
             stops = list(state.get("stops", []))
             if [(s["x"], s["y"]) for s in stops] != [(s["x"], s["y"]) for s in self.stops]:
                 self._overview_initialized = False
+                self._overview_transform = None
             self.stops = stops
             if "buses" in state:
                 self.available_bus_ids = {int(bus["busId"]) for bus in state["buses"]
@@ -313,6 +361,7 @@ class TransitMirror:
                     "visible_buses": sorted(self.actors), "waiting_people": len(self.passengers),
                     "passenger_limit": self.max_passengers, "bus_blueprint": self.bus_blueprint,
                     "camera_enabled": self.sensor_panel is not None,
+                    "camera_mode": self.camera_mode,
                     "refresh_interval_seconds": self.refresh_interval_seconds,
                     "warnings": list(self.warnings)}
 
@@ -321,6 +370,9 @@ class TransitMirror:
             if self._closed:
                 return
             self._closed = True
+            if self.bus_cameras:
+                self.bus_cameras.close()
+                self._bus_preview_cache.clear()
             if self.sensor_panel:
                 self.sensor_panel.close()
                 self._preview_cache = None
@@ -492,7 +544,7 @@ class ScenicTransitDriver:
 
 def connect_town12(client, *, host="127.0.0.1", port=2000, load_world=False,
                    timestep=0.1, waiting_passengers=False, bus_blueprint=None,
-                   max_passengers=120, refresh_interval_seconds=5):
+                   max_passengers=120, refresh_interval_seconds=5, camera_mode="follow"):
     """Connect to an existing CARLA server; never launches or kills a process."""
     try:
         import carla
@@ -507,7 +559,7 @@ def connect_town12(client, *, host="127.0.0.1", port=2000, load_world=False,
     mirror = TransitMirror(client, world, carla_module=carla, timestep=timestep,
                          refresh_interval_seconds=refresh_interval_seconds,
                          waiting_passengers=waiting_passengers, bus_blueprint=bus_blueprint,
-                         max_passengers=max_passengers)
+                         max_passengers=max_passengers, camera_mode=camera_mode)
     try:
         mirror.enable_camera()
         return mirror

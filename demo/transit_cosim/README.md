@@ -6,8 +6,9 @@ The shared co-E3T interface includes Routes/Stops tabs, a scrollable stop order,
 aligned schedule controls, and a responsive map/editor layout. It also reuses
 the calculated demand totals, taxi dispatch, scores and export. METS-R owns all
 travel, boarding, waiting and service outcomes. CARLA mirrors native bus poses
-with physics and autopilot disabled. Selecting another bus changes the CARLA
-spectator without changing that bus's controller or restarting the simulation.
+with physics and autopilot disabled. Selecting another bus changes the RGB
+camera target without changing that bus's controller or restarting the simulation.
+The CARLA application spectator stays anchored over the service area.
 
 Run from the repository root:
 
@@ -75,18 +76,54 @@ ports; default launch clears other METS-R instances even on different ports.
 5. Switch between **Service network** and **CARLA visualization** in the Network
    overview panel. The CARLA tab shows a live RGB camera over the route. Choose
    a bus in **Follow bus** to track it from above, or select **Network overview**
-   to return to the downtown route. The CARLA application spectator follows too.
+   to return to the downtown route. The CARLA application spectator stays fixed;
+   following applies to the dashboard's RGB camera. The same tab also shows a
+   six-camera grid for the selected bus: **Front left / Front / Front right**
+   and **Rear left / Rear / Rear right**. Scroll inside the CARLA panel to see
+   all views. Advance after selecting a bus to receive its first frames.
 6. Export scores and demand/plan state. Stop with Ctrl+C to destroy the demo's
    display actors, restore CARLA world settings, and close owned connections.
 
-The camera follows the same implementation used by TRACR Demo5: sensor ownership
-and immutable RGB callbacks come from `utils.cosim_support.CarlaSensorPanel`;
-JPEG encoding and smooth image replacement use `utils.dashboard.preview`.
-The local dashboard serves the latest cached camera frame through `/api/carla`.
+The cameras reuse TRACR Demo5's shared infrastructure: the overhead sensor uses
+`utils.cosim_support.CarlaSensorPanel`, and the bus rig uses the adjacent
+`CarlaSurroundCameras` utility with the same immutable RGB frame format. The
+six rigidly attached cameras sit just outside the bus's bounding box, each at
+480 x 270 resolution with a 100-degree field of view. JPEG encoding and decoded
+image replacement use `utils.dashboard.preview`, as in Demo5's camera grid.
+See [CARLA's sensor attachment documentation](https://carla.readthedocs.io/en/0.9.16/core_sensors/#spawning).
+The local dashboard serves cached camera frames through `/api/carla`; its cursor
+includes every camera's frame so a late sensor callback still reaches the UI.
 Camera reads remain responsive during a simulation advance and never tick either
 simulator. Frames arrive after advancing the simulation; pausing keeps the last
-frame visible. Preview mode explains that a live session is required. Only the
-demo's camera and display actors are destroyed on exit.
+frame visible. Only the selected bus gets these six sensors. Switching buses
+releases the previous rig and clears its images; choosing **Network overview**
+releases all six. An off-road bus has no camera rig until it appears in CARLA.
+Preview mode explains that a live session is required. Only the demo's cameras
+and display actors are destroyed on exit.
+
+### Camera stability on Town12
+
+Native bus positions advance by up to five seconds between CARLA display frames.
+The RGB camera follows these sampled positions, but the spectator remains over
+the service area and only moves when the stop layout changes. CARLA can use the
+spectator as a large-map streaming source when no ego actor is present; keeping
+it fixed avoids repeatedly moving that source with the selected bus. See
+[CARLA WorldSettings](https://carla.readthedocs.io/en/0.9.16/python_api/#carla.WorldSettings).
+
+If following still causes rendering instability, use a fixed RGB overview too:
+
+```powershell
+python -m demo.transit_cosim --camera-mode fixed
+```
+
+This fixes the overhead RGB camera; the selected bus's six attached views still
+follow the bus. Choose **Network overview** to release the six-camera rig when
+diagnosing rendering instability. The default is `--camera-mode follow`. Both modes retain the
+five-second refresh interval and one CARLA tick per native batch; they do not
+add render ticks or alter METS-R demand, dispatch, or vehicle movement.
+If CARLA still exits, inspect its fatal log entry: a renderer/GPU error needs
+different diagnosis from a client timeout. Camera anchoring alone does not
+establish or rule out the cause of an Unreal Engine crash.
 
 The **Advance by** field defaults to 5 seconds in this demo. Longer advances
 still refresh native snapshots, taxi dispatch and CARLA at most five simulation

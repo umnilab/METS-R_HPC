@@ -337,6 +337,12 @@ main {
   flex: 1;
   min-height: 0;
   background: #121e22;
+  overflow: auto;
+  container-type: inline-size;
+}
+.carla-overhead {
+  position: relative;
+  height: clamp(210px, 28vw, 330px);
 }
 #carlaImage {
   position: absolute;
@@ -357,6 +363,69 @@ main {
   margin: 0.25rem 0 0;
   font-size: 0.8rem;
   color: #d5e4e0;
+}
+.bus-cameras {
+  padding: 1rem;
+  border-top: 1px solid #34464a;
+  color: #eef7f4;
+}
+.bus-camera-heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.bus-camera-heading span,
+#busCameraMessage {
+  font-size: 0.78rem;
+  color: #b4ccc4;
+}
+#busCameraMessage {
+  margin: 0.45rem 0 0.9rem;
+}
+.bus-camera-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.bus-camera-card {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid #34464a;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #0b1417;
+}
+.bus-camera-screen {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  color: #a6beb7;
+  font-size: 0.75rem;
+}
+.bus-camera-screen img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.bus-camera-card figcaption {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.75rem;
+}
+.bus-camera-card figcaption span {
+  color: #aac2b9;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 560px) {
+  .bus-camera-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .map-wrap {
   position: relative;

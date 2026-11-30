@@ -28,7 +28,8 @@ class Transform:
 
 
 CARLA = types.SimpleNamespace(Location=Vector, Vector3D=Vector, Transform=Transform,
-                              Rotation=Rotation, LaneType=types.SimpleNamespace(Sidewalk=1))
+                              Rotation=Rotation, LaneType=types.SimpleNamespace(Sidewalk=1),
+                              AttachmentType=types.SimpleNamespace(Rigid=0))
 
 
 class Actor:
@@ -37,8 +38,10 @@ class Actor:
         self.autopilot = None
         self.physics = True
         self.destroyed = 0
+        self.transforms = []
+        self.bounding_box = types.SimpleNamespace(location=Vector(0, 0, 1.5), extent=Vector(5, 1.3, 1.5))
 
-    def set_transform(self, transform): self.transform = transform
+    def set_transform(self, transform): self.transform = transform; self.transforms.append(transform)
     def get_transform(self): return self.transform
     def set_autopilot(self, enabled): self.autopilot = enabled
     def set_simulate_physics(self, enabled): self.physics = enabled
@@ -64,15 +67,18 @@ class World:
                                               no_rendering_mode=True)
         self.spawned, self.cameras, self.ticks = [], [], 0
         self.sidewalk = True
+        self.spectator = Actor()
 
     def get_settings(self): return copy.copy(self.settings)
-    def get_spectator(self): return Actor()
+    def get_spectator(self): return self.spectator
     def apply_settings(self, settings): self.settings = copy.copy(settings)
     def get_blueprint_library(self): return self
     def find(self, name): return Blueprint(name)
     def get_snapshot(self): return types.SimpleNamespace(frame=self.ticks)
-    def spawn_actor(self, blueprint, transform):
+    def spawn_actor(self, blueprint, transform, **kwargs):
         actor = Sensor(transform)
+        actor.id = 100 + len(self.spawned)
+        actor.parent = kwargs.get("attach_to")
         self.spawned.append(actor)
         return actor
     def filter(self, pattern):
@@ -121,7 +127,12 @@ class Helpers:
     def metsr_to_carla_location(world, x, y, **kwargs): return Vector(x, -y)
 
     @staticmethod
-    def set_custom_camera(world, **kwargs): world.cameras.append(kwargs)
+    def set_custom_camera(world, **kwargs):
+        world.cameras.append(kwargs)
+        transform = Transform(Vector(kwargs["x"], kwargs["y"], kwargs["z"]),
+                              Rotation(kwargs["yaw"], kwargs["pitch"]))
+        world.get_spectator().set_transform(transform)
+        return transform
 
 
 class TransitMirrorTests(unittest.TestCase):
@@ -144,12 +155,13 @@ class TransitMirrorTests(unittest.TestCase):
         self.assertNotIn(7, self.mirror.actors)
         self.assertEqual(actor.destroyed, 1)
 
-    def test_selection_changes_camera_and_rejects_unknown_bus(self):
+    def test_selection_without_rgb_camera_keeps_spectator_anchored_and_rejects_unknown_bus(self):
         self.mirror.refresh_buses()
         self.mirror.select_vehicle(7)
         previous = self.world.cameras[-1]
         self.mirror.select_vehicle(9)
-        self.assertNotEqual(previous["x"], self.world.cameras[-1]["x"])
+        self.assertEqual(previous, self.world.cameras[-1])
+        self.assertEqual(len(self.world.spectator.transforms), 1)
         self.assertEqual(self.mirror.selected_vehicle, 9)
         with self.assertRaises(ValueError): self.mirror.select_vehicle(100)
         self.assertEqual(self.client.current_tick, 0)
@@ -342,7 +354,7 @@ class CameraPreviewTests(unittest.TestCase):
         helpers = types.SimpleNamespace(**{name: getattr(Helpers, name) for name in
             ("spawn_carla_vehicle", "update_carla_vehicle_from_metsr", "destroy_carla_actor")})
         def set_camera(world, **pose):
-            return Transform(Vector(pose["x"], pose["y"], pose["z"]), Rotation(pose["yaw"], pose["pitch"]))
+            return Helpers.set_custom_camera(world, **pose)
         helpers.set_custom_camera = set_camera
         helpers.metsr_to_carla_location = lambda world, x, y: Vector(x, -y, 3)
         mirror = TransitMirror(client, world, carla_module=CARLA, helpers=helpers)
@@ -356,8 +368,130 @@ class CameraPreviewTests(unittest.TestCase):
         self.assertEqual(camera.transform.location.x, mirror.actors[7].transform.location.x)
         mirror.select_vehicle(None)
         self.assertEqual(camera.transform.location.x, 400)
-        self.assertEqual(len([actor for actor in world.spawned if isinstance(actor, Sensor)]), 1)
+        self.assertEqual(len([actor for actor in world.spawned
+                              if isinstance(actor, Sensor) and not actor.destroyed]), 1)
         self.assertEqual((client.current_tick, world.ticks), (0, 0))
+
+    def test_following_batched_bus_poses_and_switching_views_never_moves_streaming_spectator(self):
+        client, world = Client(), World()
+        mirror = TransitMirror(client, world, carla_module=CARLA, helpers=Helpers)
+        self.addCleanup(mirror.close)
+        mirror.enable_camera()
+        snapshot = {"stops": [{"x": 0, "y": 0}, {"x": 200, "y": 0}]}
+        mirror.on_snapshot(snapshot)
+        anchor = world.spectator.get_transform()
+        mirror.refresh_buses()
+        mirror.select_vehicle(7)
+        camera = mirror.sensor_panel.camera_actor
+        for x in (120, 180):
+            client.poses[0]["x"] = x
+            mirror.advance_ticks(50)
+            mirror.on_snapshot(snapshot)
+            self.assertEqual(camera.get_transform().location.x, x)
+        mirror.select_vehicle(9)
+        self.assertEqual(camera.get_transform().location.x, 90)
+        mirror.select_vehicle(None)
+        self.assertEqual(camera.get_transform().location.x, 100)
+        self.assertIs(world.spectator.get_transform(), anchor)
+        self.assertEqual(len(world.spectator.transforms), 1)
+        self.assertEqual((client.current_tick, world.ticks), (100, 2))
+        self.assertEqual(len([a for a in world.spawned if isinstance(a, Sensor) and not a.destroyed]), 1)
+
+    def test_six_bus_views_are_cached_and_late_callbacks_change_the_cursor(self):
+        client, world = Client(), World()
+        mirror = TransitMirror(client, world, carla_module=CARLA, helpers=Helpers, camera_mode="fixed")
+        self.addCleanup(mirror.close)
+        mirror.enable_camera()
+        mirror.refresh_buses()
+        mirror.select_vehicle(7)
+        rig = mirror.bus_cameras
+        sensors = list(rig.sensors.values())
+        self.assertEqual(len(sensors), 6)
+        self.assertTrue(all(sensor.parent is mirror.actors[7] for sensor in sensors))
+        image = types.SimpleNamespace(raw_data=bytes([1, 2, 3, 255] * 4),
+                                      width=2, height=2, frame=12, timestamp=1.2)
+        with patch("utils.dashboard.preview.encode_preview", return_value=b"jpeg") as encode:
+            sensors[0].callback(image)
+            first = mirror.camera_preview()
+            self.assertEqual(first["bus_cameras"]["vehicle_id"], 7)
+            self.assertEqual(len(first["bus_cameras"]["views"]), 6)
+            self.assertIn("image", first["bus_cameras"]["views"][0])
+            cached = mirror.camera_preview(first["cursor"])
+            self.assertTrue(all("image" not in view for view in cached["bus_cameras"]["views"]))
+            for sensor in sensors[1:]:
+                sensor.callback(image)
+            complete = mirror.camera_preview(first["cursor"])
+            self.assertNotEqual(complete["cursor"], first["cursor"])
+            self.assertTrue(all("image" in view for view in complete["bus_cameras"]["views"]))
+            mirror.camera_preview()
+            self.assertEqual(encode.call_count, 6)
+        # Selection, preview reads, and callbacks do not advance either clock.
+        self.assertEqual((client.current_tick, world.ticks), (0, 0))
+        mirror.select_vehicle(9)
+        self.assertTrue(all(sensor.destroyed == 1 for sensor in sensors))
+        sensors[0].callback(image)  # Delayed frame from the retired bus.
+        preview = mirror.camera_preview()
+        self.assertEqual(preview["bus_cameras"]["vehicle_id"], 9)
+        self.assertTrue(all("image" not in view for view in preview["bus_cameras"]["views"]))
+        mirror.select_vehicle(None)
+        self.assertEqual(mirror.camera_preview()["bus_cameras"]["views"], [])
+        self.assertFalse(rig.sensors)
+
+    def test_bus_cameras_retire_before_their_parent_and_respawn_on_return(self):
+        client, world = Client(), World()
+        mirror = TransitMirror(client, world, carla_module=CARLA, helpers=Helpers)
+        self.addCleanup(mirror.close)
+        mirror.enable_camera()
+        mirror.refresh_buses()
+        mirror.select_vehicle(7)
+        sensors = list(mirror.bus_cameras.sensors.values())
+        actor = mirror.actors[7]
+        destroy = actor.destroy
+        def destroy_parent():
+            self.assertTrue(all(sensor.destroyed == 1 for sensor in sensors))
+            return destroy()
+        actor.destroy = destroy_parent
+        client.poses[0]["onRoad"] = False
+        mirror.advance_ticks(50)
+        self.assertFalse(mirror.bus_cameras.sensors)
+        self.assertEqual(mirror.camera_preview()["bus_cameras"]["views"], [])
+        client.poses[0]["onRoad"] = True
+        mirror.advance_ticks(50)
+        new_sensors = list(mirror.bus_cameras.sensors.values())
+        self.assertEqual(len(new_sensors), 6)
+        mirror.close()
+        self.assertTrue(all(sensor.destroyed == 1 for sensor in new_sensors))
+        self.assertEqual((client.current_tick, world.ticks), (100, 2))
+
+    def test_fixed_camera_ignores_selection_and_bus_movement_until_plan_changes(self):
+        client, world = Client(), World()
+        mirror = TransitMirror(client, world, carla_module=CARLA, helpers=Helpers, camera_mode="fixed")
+        self.addCleanup(mirror.close)
+        mirror.enable_camera()
+        snapshot = {"stops": [{"x": 0, "y": 0}, {"x": 200, "y": 0}]}
+        mirror.on_snapshot(snapshot)
+        camera = mirror.sensor_panel.camera_actor
+        original = camera.get_transform()
+        mirror.refresh_buses()
+        mirror.select_vehicle(7)
+        client.poses[0]["x"] = 180
+        mirror.advance_ticks(50)
+        mirror.on_snapshot(snapshot)
+        mirror.select_vehicle(None)
+        self.assertIs(camera.get_transform(), original)
+        self.assertEqual(len(camera.transforms), 1)
+        self.assertEqual(len(world.spectator.transforms), 1)
+        self.assertEqual(mirror.state()["camera_mode"], "fixed")
+        self.assertEqual((client.current_tick, world.ticks), (50, 1))
+        mirror.on_snapshot({"stops": [{"x": 400, "y": 0}]})
+        self.assertEqual(camera.get_transform().location.x, 400)
+        self.assertEqual(world.spectator.get_transform().location.x, 400)
+
+    def test_invalid_camera_mode_is_rejected_before_changing_world_settings(self):
+        world = World()
+        with self.assertRaisesRegex(ValueError, "Camera mode"):
+            TransitMirror(Client(), world, carla_module=CARLA, helpers=Helpers, camera_mode="unknown")
+        self.assertFalse(world.settings.synchronous_mode)
 
 
 if __name__ == "__main__":

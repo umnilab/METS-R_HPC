@@ -541,7 +541,67 @@ $("demandFile").onchange = (event) =>
 let workspaceTab = "network",
   carlaTimer = null,
   carlaInFlight = false,
-  carlaFrame = null;
+  carlaFrame = null,
+  carlaSelectionRevision = 0,
+  busCameraGeneration = null;
+const busCameraNodes = new Map();
+
+// Like Demo5, each sensor gets a labeled card and uses preview.js for decoded
+// image replacement. Rebuild on selection changes to discard pending decodes
+// from the previous bus, even if that bus emitted the same CARLA frame number.
+function renderBusCameras(preview) {
+  const rig = preview.bus_cameras || {};
+  const generation = `${rig.vehicle_id ?? ""}:${rig.generation ?? ""}`;
+  const views = rig.views || [];
+  if (generation !== busCameraGeneration) {
+    $("busCameraGrid").replaceChildren();
+    busCameraNodes.clear();
+    busCameraGeneration = generation;
+  }
+  $("busCameraTitle").textContent =
+    rig.vehicle_id == null
+      ? "Bus surround cameras"
+      : `Bus ${rig.vehicle_id} · Surround cameras`;
+  $("busCameraMessage").textContent = rig.error
+    ? `Cameras unavailable: ${rig.error}. Select Network overview and reselect the bus to retry.`
+    : !preview.available
+      ? "Six camera views require a live CARLA session."
+      : preview.selected_vehicle == null
+        ? "Select a bus in Follow bus to see its six camera views."
+        : rig.vehicle_id == null
+          ? "Waiting for the selected bus to appear in CARLA."
+          : "Advance the simulation to refresh all views. Pausing keeps the last frames.";
+  for (const view of views) {
+    let nodes = busCameraNodes.get(view.id);
+    if (!nodes) {
+      const card = document.createElement("figure");
+      card.className = "bus-camera-card";
+      const screen = document.createElement("div");
+      screen.className = "bus-camera-screen";
+      const waiting = document.createElement("span");
+      waiting.textContent = "Awaiting frame";
+      const image = document.createElement("img");
+      image.alt = `Bus ${rig.vehicle_id}: ${view.label}`;
+      image.hidden = true;
+      screen.append(waiting, image);
+      const caption = document.createElement("figcaption");
+      const label = document.createElement("strong");
+      label.textContent = view.label;
+      const frame = document.createElement("span");
+      caption.append(label, frame);
+      card.append(screen, caption);
+      $("busCameraGrid").append(card);
+      nodes = { image, frame, waiting };
+      busCameraNodes.set(view.id, nodes);
+    }
+    nodes.frame.textContent = view.frame == null ? "Pending" : `Frame ${view.frame}`;
+    if (view.image) {
+      updatePreviewImage(nodes.image, view.image);
+      nodes.image.hidden = false;
+      nodes.waiting.hidden = true;
+    }
+  }
+}
 
 function hasCarlaView() {
   return (
@@ -566,21 +626,23 @@ function setWorkspaceTab(name) {
 async function refreshCarlaPreview() {
   if (workspaceTab !== "carla" || document.hidden || carlaInFlight) return;
   carlaInFlight = true;
+  const selectionRevision = carlaSelectionRevision;
   try {
     const suffix =
       carlaFrame === null ? "" : `?after=${encodeURIComponent(carlaFrame)}`;
     const preview = await api("/api/carla" + suffix);
-    if (workspaceTab !== "carla") return;
+    if (workspaceTab !== "carla" || selectionRevision !== carlaSelectionRevision) return;
     $("carlaMessage").textContent = preview.message;
     $("carlaFrame").textContent =
       preview.frame == null
         ? "CARLA camera"
-        : `CARLA frame ${preview.frame} \u00b7 ${preview.selected_vehicle == null ? "Route overview" : "Following bus " + preview.selected_vehicle}`;
+        : `CARLA frame ${preview.frame} \u00b7 ${preview.camera_mode === "fixed" || preview.selected_vehicle == null ? "Route overview" : "Following bus " + preview.selected_vehicle}`;
+    renderBusCameras(preview);
     if (preview.image) {
       updatePreviewImage($("carlaImage"), preview.image);
       $("carlaImage").hidden = false;
-      carlaFrame = preview.frame;
     }
+    carlaFrame = preview.cursor ?? preview.frame ?? null;
   } catch (error) {
     $("carlaMessage").textContent = `Camera unavailable: ${error.message}`;
   } finally {
@@ -678,12 +740,20 @@ $("refresh").onclick = () =>
 // Selection can remain responsive during a step: the backend uses its cached
 // fleet snapshot and forwards selection to an optional external visualizer.
 $("vehicle").onchange = async () => {
+  const revision = ++carlaSelectionRevision;
+  const vehicleId = $("vehicle").value === "" ? null : Number($("vehicle").value);
+  carlaFrame = null;
+  renderBusCameras({available: true, selected_vehicle: vehicleId});
   try {
     const result = await api("/api/select_vehicle", {
-      vehicle_id: $("vehicle").value === "" ? null : Number($("vehicle").value),
+      vehicle_id: vehicleId,
     });
+    if (revision !== carlaSelectionRevision) return;
+    ++carlaSelectionRevision;
     state.selected_vehicle = result.selected_vehicle;
     draw();
+    clearTimeout(carlaTimer);
+    if (workspaceTab === "carla") await refreshCarlaPreview();
   } catch (error) {
     notice(error.message, true);
   }

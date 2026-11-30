@@ -418,6 +418,50 @@ test("startup uses the demo refresh interval without overwriting later step edit
   }
 });
 
+test("six bus cameras retain paused frames and discard images when selection changes", () => {
+  const run = dashboard(roads);
+  run(`preview = {available:true, selected_vehicle:7, bus_cameras:{vehicle_id:7, generation:1,
+    views:["front_left", "front", "front_right", "rear_left", "rear", "rear_right"].map(id =>
+      ({id, label:id.replaceAll("_", " "), frame:12, image:"data:image/jpeg;base64," + id}))}};
+    renderBusCameras(preview);`);
+  assert.equal(run('$("busCameraGrid").children.length'), 6);
+  assert.equal(run('busCameraNodes.get("rear").image.alt'), "Bus 7: rear");
+  run(`previousImage = busCameraNodes.get("front").image;
+    preview.bus_cameras.views.forEach(view => delete view.image);
+    renderBusCameras(preview);`);
+  assert.equal(run('busCameraNodes.get("front").image === previousImage'), true);
+  assert.equal(run('busCameraNodes.get("front").image.src'), "data:image/jpeg;base64,front");
+  run(`preview.selected_vehicle = 9; preview.bus_cameras.vehicle_id = 9;
+    preview.bus_cameras.generation = 2;
+    preview.bus_cameras.views.forEach(view => view.frame = null);
+    renderBusCameras(preview);`);
+  assert.equal(run('busCameraNodes.get("front").image === previousImage'), false);
+  assert.equal(run('busCameraNodes.get("front").image.hidden'), true);
+  assert.match(run('$("busCameraTitle").textContent'), /Bus 9/);
+  run('renderBusCameras({available:true, selected_vehicle:null})');
+  assert.equal(run('$("busCameraGrid").children.length'), 0);
+  assert.match(run('$("busCameraMessage").textContent'), /Select a bus/);
+});
+
+test("CARLA polling forwards the multi-camera cursor and ignores a retired selection", async () => {
+  const run = dashboard(roads);
+  run(`state.city="Town12"; workspaceTab="carla"; cameraCalls=[];
+    api=async path => {cameraCalls.push(path); return {available:true,frame:12,
+      cursor:"12|1|front:12,rear:11",bus_cameras:{vehicle_id:7,generation:1,views:[]}};};`);
+  await run("refreshCarlaPreview()");
+  await run("refreshCarlaPreview()");
+  assert.equal(run("cameraCalls[1]"), "/api/carla?after=12%7C1%7Cfront%3A12%2Crear%3A11");
+  run(`api=()=>new Promise(resolve=>finishCamera=resolve);
+    pendingCamera=refreshCarlaPreview();
+    ++carlaSelectionRevision;
+    renderBusCameras({available:true, selected_vehicle:9});
+    finishCamera({available:true,selected_vehicle:7,
+      bus_cameras:{vehicle_id:7,generation:1,views:[{id:"front", label:"Front", frame:12,image:"old"}]}});`);
+  await run("pendingCamera");
+  assert.equal(run('$("busCameraGrid").children.length'), 0);
+  assert.doesNotMatch(run('$("busCameraTitle").textContent'), /Bus 7/);
+});
+
 test("completed CARLA advances fetch a new frame immediately", async () => {
   const run = dashboard(roads);
   eighteenStops(run);

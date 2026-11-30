@@ -33,6 +33,8 @@ def parser():
     result.add_argument("--metsr-port", type=int, default=4000)
     result.add_argument("--carla-host", default="127.0.0.1")
     result.add_argument("--carla-port", type=int, default=2000)
+    result.add_argument("--camera-mode", choices=("follow", "fixed"), default="follow",
+                        help="Overhead RGB camera: follow the selected bus, or keep a fixed route overview")
     result.add_argument("--load-world", action="store_true", help="Explicitly reload Town12 in CARLA")
     result.add_argument("--waiting-passengers", action="store_true", help="Draw capped waiting queues on sidewalks")
     result.add_argument("--max-passengers", type=int, default=120)
@@ -108,7 +110,8 @@ def main(argv=None):
                                     load_world=arguments.load_world,
                                     waiting_passengers=arguments.waiting_passengers,
                                     max_passengers=arguments.max_passengers,
-                                    bus_blueprint=arguments.bus_blueprint)
+                                    bus_blueprint=arguments.bus_blueprint,
+                                    camera_mode=arguments.camera_mode)
             driver = ScenicTransitDriver(mirror, arguments.scenic, seed=arguments.seed)
         service = TransitService(client=client, city="Town12", step_size=0.1,
                                  visualizer=driver, network_file=arguments.network,
@@ -123,7 +126,9 @@ def main(argv=None):
             service.set_demand(demand)
         if driver:
             driver.on_snapshot(service.state())
-            print("Use the CARLA visualization tab for the live camera. Select a bus to follow it.")
+            print("Use the CARLA visualization tab for the fixed route overview."
+                  if arguments.camera_mode == "fixed" else
+                  "Use the CARLA visualization tab for the live camera. Select a bus to follow it.")
         serve(service, host=arguments.host, server=server)
         return 0
     except KeyboardInterrupt:

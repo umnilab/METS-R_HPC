@@ -89,18 +89,30 @@
             aria-labelledby="carlaTab"
             hidden
           >
-            <img
-              id="carlaImage"
-              alt="Live CARLA camera showing the transit service"
-              hidden
-            />
-            <div class="camera-caption">
-              <strong id="carlaFrame">CARLA camera</strong>
-              <p id="carlaMessage" role="status">
-                Connect to CARLA and advance the simulation to receive camera
-                frames.
+            <section class="carla-overhead" aria-label="Overhead camera">
+              <img
+                id="carlaImage"
+                alt="Live CARLA camera showing the transit service"
+                hidden
+              />
+              <div class="camera-caption">
+                <strong id="carlaFrame">CARLA camera</strong>
+                <p id="carlaMessage" role="status">
+                  Connect to CARLA and advance the simulation to receive camera
+                  frames.
+                </p>
+              </div>
+            </section>
+            <section class="bus-cameras" aria-labelledby="busCameraTitle">
+              <div class="bus-camera-heading">
+                <strong id="busCameraTitle">Bus surround cameras</strong>
+                <span>6 views &middot; 360&deg;</span>
+              </div>
+              <p id="busCameraMessage" role="status">
+                Select a bus in Follow bus to see its six camera views.
               </p>
-            </div>
+              <div id="busCameraGrid" class="bus-camera-grid"></div>
+            </section>
           </div>
           <div class="map-footer">
             <div class="selection">
