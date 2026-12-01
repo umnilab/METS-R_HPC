@@ -449,7 +449,7 @@ def install_policy_diagnostics(pcla, selector, emit):
     def finish_record(control, error):
         active["requested_control"] = _control(control) if control is not None else None
         active["agent_step"] = _number(getattr(agent, "step", None))
-        contract = getattr(pcla, "_demo5_input_contract", {})
+        contract = getattr(pcla, "_pcla_input_contract", {})
         active["carla_frame"] = _number(contract.get("last_carla_frame")) if isinstance(contract, Mapping) else None
         if family == "minddrive" and isinstance(contract, Mapping):
             pose_audit = contract.get("minddrive_pose")

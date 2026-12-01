@@ -78,7 +78,7 @@ class TransitMirror:
         world.apply_settings(settings)
 
     def enable_camera(self):
-        """Use the same RGB sensor owner as TRACR Demo4/Demo5, without LiDAR."""
+        """Use the same RGB sensor owner as TRACR Demo4/Scenic dashboard, without LiDAR."""
         from utils.cosim_support import CarlaSensorPanel, CarlaSurroundCameras
         self.sensor_panel = CarlaSensorPanel(
             self.world, self.carla,
@@ -94,7 +94,7 @@ class TransitMirror:
     def camera_preview(self, after=None):
         """Read the latest immutable callback; never tick or wait on service.lock.
 
-        JPEG encoding and decoded-image replacement use Demo5's preview helpers.
+        JPEG encoding and decoded-image replacement use Scenic dashboard's preview helpers.
         Cache one encoded frame per view. The cursor also includes bus selection
         and each sensor's frame, since GPU callbacks can arrive independently.
         """
@@ -544,22 +544,62 @@ class ScenicTransitDriver:
 
 def connect_town12(client, *, host="127.0.0.1", port=2000, load_world=False,
                    timestep=0.1, waiting_passengers=False, bus_blueprint=None,
-                   max_passengers=120, refresh_interval_seconds=5, camera_mode="follow"):
+                   max_passengers=120, refresh_interval_seconds=5, camera_mode="follow",
+                   load_timeout=300, log=print):
     """Connect to an existing CARLA server; never launches or kills a process."""
+    if not math.isfinite(load_timeout) or load_timeout <= 0:
+        raise ValueError("CARLA load timeout must be finite and positive")
     try:
         import carla
     except ImportError as exc:
         raise RuntimeError("Install the CARLA Python package matching your CARLA server") from exc
     connection = carla.Client(host, int(port))
     connection.set_timeout(30.0)
-    world = connection.load_world("Town12") if load_world else connection.get_world()
-    town = world.get_map().name.rsplit("/", 1)[-1]
+    endpoint = f"{host}:{port}"
+    # The earlier "Connection established!" message belongs to METS-R. Probe
+    # CARLA separately so a network failure is distinct from a slow map reload.
+    try:
+        version = connection.get_server_version()
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"CARLA connection check failed at {endpoint} (30 s RPC timeout). "
+            f"Check that CARLA is running and this host/port is reachable. {exc}"
+        ) from exc
+    log(f"CARLA {version} responded at {endpoint}.")
+    stage = "loading Town12" if load_world else "reading the existing world"
+    try:
+        if load_world:
+            log(f"Reloading Town12; allowing {load_timeout:g} seconds. "
+                "Omit --load-world to reuse an already loaded Town12.")
+            # Large map loads need more time than normal RPCs. Never retry a
+            # reload automatically: the first request can still be loading.
+            connection.set_timeout(float(load_timeout))
+            try:
+                world = connection.load_world("Town12")
+            finally:
+                connection.set_timeout(30.0)
+        else:
+            log("Reading the existing CARLA world without reloading it.")
+            world = connection.get_world()
+        stage = "reading the map metadata"
+        town = world.get_map().name.rsplit("/", 1)[-1]
+    except RuntimeError as exc:
+        hint = (f"The map-load timeout is {load_timeout:g} s; increase --carla-load-timeout "
+                "if needed. If Town12 has finished loading, retry without --load-world."
+                if stage == "loading Town12" else
+                "CARLA answered the version query, but its world is not ready; "
+                "check the CARLA window/log and its streaming connection.")
+        raise RuntimeError(f"CARLA at {endpoint} failed while {stage}. {hint} {exc}") from exc
     if town not in {"Town12", "Town12_Opt"}:
         raise ValueError(f"CARLA is running {town}; load Town12 or pass --load-world")
-    mirror = TransitMirror(client, world, carla_module=carla, timestep=timestep,
-                         refresh_interval_seconds=refresh_interval_seconds,
-                         waiting_passengers=waiting_passengers, bus_blueprint=bus_blueprint,
-                         max_passengers=max_passengers, camera_mode=camera_mode)
+    log(f"CARLA map {town} is ready; configuring the transit renderer.")
+    try:
+        mirror = TransitMirror(client, world, carla_module=carla, timestep=timestep,
+                             refresh_interval_seconds=refresh_interval_seconds,
+                             waiting_passengers=waiting_passengers, bus_blueprint=bus_blueprint,
+                             max_passengers=max_passengers, camera_mode=camera_mode)
+    except RuntimeError as exc:
+        raise RuntimeError(f"CARLA at {endpoint} failed while configuring the transit renderer: {exc}") from exc
     try:
         mirror.enable_camera()
         return mirror

@@ -1,0 +1,788 @@
+{
+  "schema_version": 1,
+  "session": "20260913_174359_1789335839086850722",
+  "source_directory": "configs/scenic_config/data_logs/CARLA_06/constant_flow/benchmarks/20260913_174359_1789335839086850722",
+  "analysis_summary": "output/demo2_analysis/20260913_174359_1789335839086850722/controller_summary.csv",
+  "metric": "sum(simulation_steps) / sum(loop_wall_s); finished matching runs only",
+  "cohort": {
+    "scenario": "configs/scenic_config/scenarios/constant_flow_n_bubble_n_attack.scenic",
+    "town": "Town06",
+    "num_commuters": 5,
+    "requested_seconds": 10,
+    "timestep_s": 0.1,
+    "runs": [
+      1,
+      2,
+      3
+    ],
+    "seeds": [
+      33,
+      34,
+      35
+    ],
+    "dashboard": false
+  },
+  "agents": {
+    "carl_carl_0": {
+      "source_csv": "carl_carl_0.csv",
+      "source_sha256": "fc662abee5a7c42e76bdeffa6ac2f5d874054a67847c077a7d51c7f2f8042b7c",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 21.57547964702826,
+      "loop_wall_s": [
+        11.602484405040741,
+        4.903886668966152,
+        5.069108573021367
+      ]
+    },
+    "carl_carl_1": {
+      "source_csv": "carl_carl_1.csv",
+      "source_sha256": "4ca749bd63d8d513da21bd68e64773dd2f5e068e21c617185b6855399cb3672c",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 20.37503736105282,
+      "loop_wall_s": [
+        9.63168960402254,
+        5.530015875003301,
+        5.213331882026978
+      ]
+    },
+    "carl_carlv11": {
+      "source_csv": "carl_carlv11.csv",
+      "source_sha256": "a3a96d6e9f3c0417d0641b74a13b5e016abd98f8aecc155e4d9c7f6bab279e10",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 27.982341618044302,
+      "loop_wall_s": [
+        12.17498748190701,
+        8.131953883101232,
+        7.675400253036059
+      ]
+    },
+    "carl_plant_0": {
+      "source_csv": "carl_plant_0.csv",
+      "source_sha256": "0327311eeedeb70aa5fef6746edf364da19a985ea88c0ef51333335ebc45a082",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 30.736624465091154,
+      "loop_wall_s": [
+        11.705497756018303,
+        8.734907448058948,
+        10.296219261013903
+      ]
+    },
+    "carl_plant_1": {
+      "source_csv": "carl_plant_1.csv",
+      "source_sha256": "3482b67c65a5aece717e831f6237896a0d56484b06eabb948c04571366d303ba",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 30.68205519102048,
+      "loop_wall_s": [
+        11.561431978014298,
+        8.868524621939287,
+        10.252098591066897
+      ]
+    },
+    "carl_plant_2": {
+      "source_csv": "carl_plant_2.csv",
+      "source_sha256": "86a2aa0e41717fbbab15cf15120849758341d5bb90fb055b739d616642bd921a",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 30.453051459044218,
+      "loop_wall_s": [
+        11.235553696053103,
+        8.79142330295872,
+        10.426074460032396
+      ]
+    },
+    "carl_plant_3": {
+      "source_csv": "carl_plant_3.csv",
+      "source_sha256": "26df437fa845d6cf0c6da275bfea71671bb6c2f783fbda836eae8baf62f1c541",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 30.311406458960846,
+      "loop_wall_s": [
+        11.194179034908302,
+        9.014057646039873,
+        10.10316977801267
+      ]
+    },
+    "carl_plant_4": {
+      "source_csv": "carl_plant_4.csv",
+      "source_sha256": "40267e8cb5771e5dec6bbb4ea96695ffacc544424ecc7f16fd824580d30cccb8",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 30.764024617965333,
+      "loop_wall_s": [
+        11.326437492039986,
+        9.034976630937308,
+        10.40261049498804
+      ]
+    },
+    "carl_roach_0": {
+      "source_csv": "carl_roach_0.csv",
+      "source_sha256": "5cdb065f2e3f5bc01c6290ddb3f34c7f370267e3416bbf63fcfbaa842722588c",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 20.017598822014406,
+      "loop_wall_s": [
+        10.112796213012189,
+        4.783476384007372,
+        5.121326224994846
+      ]
+    },
+    "carl_roach_1": {
+      "source_csv": "carl_roach_1.csv",
+      "source_sha256": "9e4f8c6a397451eff872a00a2b8b1c21403f828be78ce2bbc8db365ba1a958da",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 19.667786658043042,
+      "loop_wall_s": [
+        9.94168940500822,
+        4.855880325078033,
+        4.87021692795679
+      ]
+    },
+    "carl_roach_2": {
+      "source_csv": "carl_roach_2.csv",
+      "source_sha256": "f20b523cc79bac1dedc9002a0e06dcf583f5edc68cd0909bf399016e29062d76",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 19.124077082029544,
+      "loop_wall_s": [
+        9.58834828005638,
+        4.641091019031592,
+        4.894637782941572
+      ]
+    },
+    "carl_roach_3": {
+      "source_csv": "carl_roach_3.csv",
+      "source_sha256": "4fe8853544ca779816bba028648595d1b19fb250ee28abfd99a43cd91672b5de",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 18.933223085012287,
+      "loop_wall_s": [
+        9.540660238009878,
+        4.390341254067607,
+        5.002221592934802
+      ]
+    },
+    "carl_roach_4": {
+      "source_csv": "carl_roach_4.csv",
+      "source_sha256": "ac14b667993cd294cad122aff638c6ec45021ca4670aaa89bb71c85eb4cd82d6",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 19.047616124036722,
+      "loop_wall_s": [
+        9.39259134803433,
+        4.692645116942003,
+        4.962379659060389
+      ]
+    },
+    "if_if": {
+      "source_csv": "if_if.csv",
+      "source_sha256": "f482e7ed231f4eede99e8e13a8332e3282f9dcf9af073361f3fca9d14eed0897",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 64.39526698505506,
+      "loop_wall_s": [
+        29.300653323996812,
+        17.781787276035175,
+        17.312826385023072
+      ]
+    },
+    "lav_fast": {
+      "source_csv": "lav_fast.csv",
+      "source_sha256": "76f3a4a015cfe2e8a5805c68833dab819d1f3ceacf0bd716dbb8228580cfc0e6",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 54.13632598693948,
+      "loop_wall_s": [
+        20.087098074960522,
+        16.5755982339615,
+        17.47362967801746
+      ]
+    },
+    "lav_lav": {
+      "source_csv": "lav_lav.csv",
+      "source_sha256": "8bd31fb882247be8f1275e62fb76001522961b1e2b12a1c35712fbafff02d370",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 51.323513926006854,
+      "loop_wall_s": [
+        16.97590899199713,
+        16.438632293022238,
+        17.908972640987486
+      ]
+    },
+    "lbc_lb": {
+      "source_csv": "lbc_lb.csv",
+      "source_sha256": "efc219142ff5223e3c46285fbe8ac83ab3480ea68594dc6f864a1f24fabc616c",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 18.601920887012966,
+      "loop_wall_s": [
+        6.4145929189398885,
+        5.896208783029579,
+        6.291119185043499
+      ]
+    },
+    "lbc_nc": {
+      "source_csv": "lbc_nc.csv",
+      "source_sha256": "785b21081d9b5996b5f3432b4f51951ad6b1eeef9de12d4eaa5b1f90b220b16b",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 19.61171204515267,
+      "loop_wall_s": [
+        6.219931186060421,
+        6.0197179990354925,
+        7.372062860056758
+      ]
+    },
+    "lmdrive_llama": {
+      "source_csv": "lmdrive_llama.csv",
+      "source_sha256": "aaca7503f9ab467e2f0e9183ed0153ab604a07449d43ef0ca72c4cbcc5bab38a",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 196.66661004698835,
+      "loop_wall_s": [
+        79.28372428298462,
+        57.20196900004521,
+        60.18091676395852
+      ]
+    },
+    "lmdrive_llava": {
+      "source_csv": "lmdrive_llava.csv",
+      "source_sha256": "26de139be4fc19dda9dcb0cbc1b546359d0b8855c20939d959bd5dbbe7bf9a8a",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 186.8714484591037,
+      "loop_wall_s": [
+        68.1087553750258,
+        63.2083135220455,
+        55.55437956203241
+      ]
+    },
+    "lmdrive_vicuna": {
+      "source_csv": "lmdrive_vicuna.csv",
+      "source_sha256": "7adb76f896267c3a724274f93df7c1c4f4e2686a8151718377e7fa22d108bc8e",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 407.7645278800046,
+      "loop_wall_s": [
+        296.02742176200263,
+        54.58529979898594,
+        57.15180631901603
+      ]
+    },
+    "minddrive_05b": {
+      "source_csv": "minddrive_05b.csv",
+      "source_sha256": "48b660a6cec4e706b83dafdb14e2001b26f661c915aab92aff3b04aaacda3856",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 413.1238773490768,
+      "loop_wall_s": [
+        143.36094637506176,
+        134.43490741797723,
+        135.3280235560378
+      ]
+    },
+    "minddrive_3b": {
+      "source_csv": "minddrive_3b.csv",
+      "source_sha256": "dfd0017713059a69433ea4e41521a1add792a8c86e58c32d474435e3d050e674",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 943.468281344045,
+      "loop_wall_s": [
+        307.6631594329374,
+        306.2411775790388,
+        329.5639443320688
+      ]
+    },
+    "neat_aim2ddepth": {
+      "source_csv": "neat_aim2ddepth.csv",
+      "source_sha256": "7c85efc098567e5e2a35e9de7dc47300d623d345f0d9985477ac3f0a95a8646e",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 24.45832500385586,
+      "loop_wall_s": [
+        9.598254181910306,
+        7.297472630976699,
+        7.562598190968856
+      ]
+    },
+    "neat_aim2dsem": {
+      "source_csv": "neat_aim2dsem.csv",
+      "source_sha256": "98a9ba0ac67888604d6f86165815d3a4cc2811c62d1878cbc4093a8a3c87ee77",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 21.04834733705502,
+      "loop_wall_s": [
+        7.908677355968393,
+        6.405571128008887,
+        6.7340988530777395
+      ]
+    },
+    "neat_aimbev": {
+      "source_csv": "neat_aimbev.csv",
+      "source_sha256": "3e625f453b149bf7c3db6d82882ab7f1f9f411b15567f7cc0c25541d1c94e70a",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 20.673063508118503,
+      "loop_wall_s": [
+        7.832172326045111,
+        6.264563541975804,
+        6.576327640097588
+      ]
+    },
+    "neat_neat": {
+      "source_csv": "neat_neat.csv",
+      "source_sha256": "9093a1acb9d3e5c9cd30c161540cc5cdde653e6f7c3956504e927bb88a00e8f0",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 31.816606286913157,
+      "loop_wall_s": [
+        11.603554745903239,
+        10.07230001501739,
+        10.140751525992528
+      ]
+    },
+    "orion_base": {
+      "source_csv": "orion_base.csv",
+      "source_sha256": "2e8f2c09ef6add97c2b93784b08d461e3a155ff1527a1ab35720d4875fd22c7a",
+      "status": "failed",
+      "n_runs": 0,
+      "error": "Worker exited with code -9; see orion_base.log"
+    },
+    "plant2_plant2_0": {
+      "source_csv": "plant2_plant2_0.csv",
+      "source_sha256": "8c41811c015c8e5b7bc71e2dd84ce2f8755b0ee7904c954a2dc4c71b5d7d1bbd",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 46.89345693204086,
+      "loop_wall_s": [
+        21.810132922953926,
+        11.897978825028986,
+        13.185345184057951
+      ]
+    },
+    "plant2_plant2_1": {
+      "source_csv": "plant2_plant2_1.csv",
+      "source_sha256": "47abb6f580ce2add64cf74afcb081860ecca6ff084edb51e6c48aa71a16b909b",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 43.73304994695354,
+      "loop_wall_s": [
+        19.136907067033462,
+        11.285824866965413,
+        13.310318012954667
+      ]
+    },
+    "plant2_plant2_2": {
+      "source_csv": "plant2_plant2_2.csv",
+      "source_sha256": "2c48c50ebacfd3a8e9b9f6fee6d844e45153adcae74e6511ab53b4e9d95870d7",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 43.09840189514216,
+      "loop_wall_s": [
+        18.929060622001998,
+        11.31616222904995,
+        12.853179044090211
+      ]
+    },
+    "simlingo_simlingo": {
+      "source_csv": "simlingo_simlingo.csv",
+      "source_sha256": "798dc643f2197d23854f2f6e95ad5c91f55ef822c62c362a97bbd734ff8b0027",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 364.4945677969372,
+      "loop_wall_s": [
+        123.88447698997334,
+        129.8476951799821,
+        110.76239562698174
+      ]
+    },
+    "tfv3_gf": {
+      "source_csv": "tfv3_gf.csv",
+      "source_sha256": "2e347f542d618545d6b09bde8bd8cb5fd178a2b89ee8f913c5e17d504b87c155",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 63.75093056203332,
+      "loop_wall_s": [
+        26.61305668996647,
+        18.6212660940364,
+        18.516607778030448
+      ]
+    },
+    "tfv3_lf": {
+      "source_csv": "tfv3_lf.csv",
+      "source_sha256": "7ccdc0c89b02af737c3f4df4b5e513fa21e7b7948f25ad1b98e839d19cbdd5bf",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 50.067566219950095,
+      "loop_wall_s": [
+        20.94152182189282,
+        14.61052217904944,
+        14.515522219007835
+      ]
+    },
+    "tfv3_ltf": {
+      "source_csv": "tfv3_ltf.csv",
+      "source_sha256": "d1b4f583140d28eccf987e0b04933b06eec7126ae363b9ae47b351392b59ccd3",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 82.25570861098822,
+      "loop_wall_s": [
+        33.78298331901897,
+        24.80804197501857,
+        23.664683316950686
+      ]
+    },
+    "tfv3_tf": {
+      "source_csv": "tfv3_tf.csv",
+      "source_sha256": "6cc75c8809321371e9b30b6f34c215d7c5ece8e34205b75e75ef2e77b14701cd",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 82.49683219892904,
+      "loop_wall_s": [
+        35.56563489791006,
+        23.274305005092174,
+        23.65689229592681
+      ]
+    },
+    "tfv4_aim_0": {
+      "source_csv": "tfv4_aim_0.csv",
+      "source_sha256": "47271eba1e6bc1a3c9219f2c2a5c000d1af02e6f6688db5cf09c963f38a47990",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 24.61232671199832,
+      "loop_wall_s": [
+        11.333630801993422,
+        6.569359152927063,
+        6.7093367570778355
+      ]
+    },
+    "tfv4_aim_1": {
+      "source_csv": "tfv4_aim_1.csv",
+      "source_sha256": "4c477ff39b534cc0bf01b6d58a6ebfb6ad63aa29262bf2749dc0cd4319a9d0be",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 23.9326991540147,
+      "loop_wall_s": [
+        11.058270386070944,
+        6.140119521995075,
+        6.73430924594868
+      ]
+    },
+    "tfv4_aim_2": {
+      "source_csv": "tfv4_aim_2.csv",
+      "source_sha256": "3b24492bf731cd6d2892e06b88aa1a904dbeb88139af9b48d20c50e9b6e348c7",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 24.706352533889003,
+      "loop_wall_s": [
+        11.335002759937197,
+        6.434395140968263,
+        6.936954632983543
+      ]
+    },
+    "tfv4_l6_0": {
+      "source_csv": "tfv4_l6_0.csv",
+      "source_sha256": "4be777290098e2f658dc1447d4c979fc5a4f46f4b04876f24674a1c03c621ec3",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 48.143938252935186,
+      "loop_wall_s": [
+        21.721937028924003,
+        13.272402110043913,
+        13.14959911396727
+      ]
+    },
+    "tfv4_l6_1": {
+      "source_csv": "tfv4_l6_1.csv",
+      "source_sha256": "e9b5a6b0517bba5b3db0a74a918008b50659e01f8838d6c31cb62c7aa9a84c3a",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 47.92058206500951,
+      "loop_wall_s": [
+        21.50542011205107,
+        13.317017141962424,
+        13.098144810996018
+      ]
+    },
+    "tfv4_l6_2": {
+      "source_csv": "tfv4_l6_2.csv",
+      "source_sha256": "de932bb8b0abc00310aa04878a0b4000057240f34b02351ae7c03e28f487493f",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 48.6999203680316,
+      "loop_wall_s": [
+        22.44987728400156,
+        13.064759901957586,
+        13.185283182072453
+      ]
+    },
+    "tfv4_lav_0": {
+      "source_csv": "tfv4_lav_0.csv",
+      "source_sha256": "9a7762f9dfb4aa4c413ba6b3c9b8c0672f2c9d9ef4542c73d5962fb43fce9b87",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 47.9464073429117,
+      "loop_wall_s": [
+        21.531865210970864,
+        13.095137559925206,
+        13.319404572015628
+      ]
+    },
+    "tfv4_lav_1": {
+      "source_csv": "tfv4_lav_1.csv",
+      "source_sha256": "d0e87cbe1e95eb42606eb69a2fd37ba8b048c5b0b276fb8718cec92d5fc88c98",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 49.69066073407885,
+      "loop_wall_s": [
+        22.65036174200941,
+        13.59354254801292,
+        13.446756444056518
+      ]
+    },
+    "tfv4_lav_2": {
+      "source_csv": "tfv4_lav_2.csv",
+      "source_sha256": "fc2a939f0943d28140fa1b8e87a8c569b54d8c17693f36a8272434b72175810b",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 49.85821162594948,
+      "loop_wall_s": [
+        22.866045463946648,
+        13.123906246037222,
+        13.86825991596561
+      ]
+    },
+    "tfv4_wp_0": {
+      "source_csv": "tfv4_wp_0.csv",
+      "source_sha256": "dddb66a9b3cfd6de4b45df9811cdb29f0f7d607e522208c0a0cd82d564cffd67",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 48.34584680595435,
+      "loop_wall_s": [
+        21.87718995194882,
+        13.266964299953543,
+        13.201692554051988
+      ]
+    },
+    "tfv4_wp_1": {
+      "source_csv": "tfv4_wp_1.csv",
+      "source_sha256": "19583022297682b940a3d435b88a1bbc725fa8e2998664759292cbbce85f997d",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 48.39655413106084,
+      "loop_wall_s": [
+        22.25696645595599,
+        12.899252267088741,
+        13.240335408016108
+      ]
+    },
+    "tfv4_wp_2": {
+      "source_csv": "tfv4_wp_2.csv",
+      "source_sha256": "9c6c4c18c17f18347092b81034a6291a87425c6417c9a5846e31a92414197af0",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 54.035244888975285,
+      "loop_wall_s": [
+        25.14135453104973,
+        14.74982269492466,
+        14.144067663000897
+      ]
+    },
+    "tfv5_alltowns": {
+      "source_csv": "tfv5_alltowns.csv",
+      "source_sha256": "560f82bec369369adec5d3011f7d3f7c9ae3b724ffeed3df598b3f7690fe6126",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 107.58682551502716,
+      "loop_wall_s": [
+        45.720812363084406,
+        30.926107136998326,
+        30.939906014944427
+      ]
+    },
+    "tfv5_notown13": {
+      "source_csv": "tfv5_notown13.csv",
+      "source_sha256": "dc47a9d2b0a4d18e7bf542998c6df2ef172268fc4ce66fa487951db66cc8bf1c",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 109.54418744891882,
+      "loop_wall_s": [
+        41.34147852403112,
+        38.49070676090196,
+        29.712002163985744
+      ]
+    },
+    "tfv6_4cameras": {
+      "source_csv": "tfv6_4cameras.csv",
+      "source_sha256": "22a7fa1b236d27b4ff09a84be4703ae6ed655696c3fc96ea163e64c8022ac2d4",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 124.52576651005074,
+      "loop_wall_s": [
+        49.19828926608898,
+        36.96038430801127,
+        38.367092935950495
+      ]
+    },
+    "tfv6_noradar": {
+      "source_csv": "tfv6_noradar.csv",
+      "source_sha256": "a1c40633f78a02f80a66005bfc6f7cb41c34c399cda5a1234ed71d45f3c650a8",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 101.85546998400241,
+      "loop_wall_s": [
+        43.446326732984744,
+        29.633533991058357,
+        28.77560925995931
+      ]
+    },
+    "tfv6_notown13": {
+      "source_csv": "tfv6_notown13.csv",
+      "source_sha256": "9032ec5b955665e4c4109205dd1d6bc6692045ce91b2098d61611eef6a0a14aa",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 114.2298387180781,
+      "loop_wall_s": [
+        46.34358299802989,
+        34.191412096028216,
+        33.694843624019995
+      ]
+    },
+    "tfv6_regnet": {
+      "source_csv": "tfv6_regnet.csv",
+      "source_sha256": "36efcc553ba45705a78dd1e830d51572daab0d903dbccdaee567a6fd78703066",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 150.81086006597616,
+      "loop_wall_s": [
+        59.856723682023585,
+        44.00754248700105,
+        46.946593896951526
+      ]
+    },
+    "tfv6_resnet": {
+      "source_csv": "tfv6_resnet.csv",
+      "source_sha256": "47e0c84cb981367ea769e48e6a48664d021b3a89c60c9b0839ff4e4592c79d04",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 120.25657606800087,
+      "loop_wall_s": [
+        50.81036054901779,
+        34.077331896987744,
+        35.36888362199534
+      ]
+    },
+    "tfv6_visiononly": {
+      "source_csv": "tfv6_visiononly.csv",
+      "source_sha256": "0f5507df050d90abccffc7c800f778c26018a43860fbd267d42306fc68e634ba",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 123.3785269879736,
+      "loop_wall_s": [
+        52.352888967026956,
+        35.46999909100123,
+        35.55563892994542
+      ]
+    },
+    "tt_tt": {
+      "source_csv": "tt_tt.csv",
+      "source_sha256": "329ae023385777094c3bad37e4d09adb318999cf53ea276d0703010ca8238017",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 143.28074895206373,
+      "loop_wall_s": [
+        54.789754567085765,
+        43.87381358304992,
+        44.61718080192804
+      ]
+    },
+    "wor_lb": {
+      "source_csv": "wor_lb.csv",
+      "source_sha256": "78568c8011f10e46bf0d7ec8666bed4dad7d269365faeb4239b2e3fa5dbb52fd",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 24.488645945093594,
+      "loop_wall_s": [
+        8.909481771057472,
+        7.55656668310985,
+        8.022597490926273
+      ]
+    },
+    "wor_nc": {
+      "source_csv": "wor_nc.csv",
+      "source_sha256": "9892c131659e501e6570f2f8fec105948e8b945b2611165fa967a52c3ddacc28",
+      "status": "finished",
+      "n_runs": 3,
+      "total_steps": 300,
+      "total_loop_s": 22.391170292976312,
+      "loop_wall_s": [
+        8.07983775390312,
+        6.976107440073974,
+        7.335225098999217
+      ]
+    }
+  }
+}

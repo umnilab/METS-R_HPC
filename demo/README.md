@@ -8,6 +8,7 @@ configuration, preparation, launch, and cleanup helpers in `utils/`.
 | --- | --- | --- |
 | Birmingham transit | `python -m demo.transit_dashboard --preview` | [Stop/line editing, demand JSON, simulation and scores](transit_dashboard/README.md) |
 | Town12 transit + Scenic/CARLA | `python -m demo.transit_cosim --preview` | [Visualization, vehicle switching and waiting passengers](transit_cosim/README.md) |
+| Scenic experiment dashboard | `python demo/scenic_dashboard/main.py --pcla-dir /path/to/PCLA` | [Startup guide](scenic_dashboard/README.md) |
 
 The Birmingham dashboard opens at <http://127.0.0.1:8090> and Town12 at
 <http://127.0.0.1:8091>. Preview mode supports planning and demand inspection;
@@ -41,8 +42,9 @@ python -m unittest discover -s demo/transit_dashboard/tests
 python -m unittest discover -s demo/transit_cosim/tests
 ```
 
-The TRACR dashboard suite has moved to local-only
-`demo/tracr_demos/`, including its assets and tests. `/demo/tracr_demos/` is
-ignored by Git. Shared dashboard utilities and the Scenic runtime remain available
-in their existing locations. Other examples, including the
+The METS-R Scenic dashboard, its assets, examples, and tests live in
+[`demo/scenic_dashboard/`](scenic_dashboard/README.md). Its shared Demo2/Demo4
+simulation runtime remains in local-only `demo/tracr_demos/`, which is ignored
+by Git. Shared dashboard utilities and the Scenic runtime remain available in
+their existing locations. Other examples, including the
 [security teaching suite](security_demos/README.md), remain in `demo/`.

@@ -158,7 +158,7 @@ class MinddriveCheckpointTests(unittest.TestCase):
         self.assertIs(module.load_checkpoint, wrapped)
         self.assertIs(module.load_checkpoint(model, "native.pth", map_location="cpu", strict=False), result)
         self.assert_loaded(expected)
-        self.assertEqual(model._demo5_minddrive_checkpoint_guard["status"], "applied")
+        self.assertEqual(model._pcla_minddrive_checkpoint_guard["status"], "applied")
         self.assertNotIn("_load_from_state_dict", vars(model.pts_bbox_head))
         self.assertIs(module.load_checkpoint, original)
         failure = RuntimeError("native load failed")
@@ -198,7 +198,7 @@ class MinddriveCheckpointTests(unittest.TestCase):
         setup = importlib.import_module("scenic_integration.agent_setup")
 
         audit = {"profile": "minddrive-head-prefix-v1", "status": "applied", "heads": []}
-        model = SimpleNamespace(_demo5_minddrive_checkpoint_guard=audit)
+        model = SimpleNamespace(_pcla_minddrive_checkpoint_guard=audit)
         host = SimpleNamespace(agent_instance=SimpleNamespace(model=model))
         # The metadata-only host deliberately has no camera constructor.
         with patch.dict(os.environ, {"METSR_MINDDRIVE_CAMERA_PROFILE": "native_pcla"}), \
@@ -206,7 +206,7 @@ class MinddriveCheckpointTests(unittest.TestCase):
                 patch.object(setup, "native_agent_imports", return_value=contextlib.nullcontext()):
             result = controllers._construct_pcla(lambda *args: host, "minddrive_3b", None, "route.xml", None)
         self.assertIs(result, host)
-        self.assertEqual(result._demo5_input_contract["checkpoint_compatibility"], audit)
+        self.assertEqual(result._pcla_input_contract["checkpoint_compatibility"], audit)
 
 
 _NATIVE_ROOTS = [Path(value) for value in (os.environ.get("PCLA_HOME"),
@@ -336,7 +336,7 @@ class MemoryMappedCheckpointTests(unittest.TestCase):
             actual = model.state_dict()[key]
             self.assertEqual(actual.dtype, value.dtype, key)
             self.assertTrue(self.torch.equal(actual, value), key)
-        self.assertEqual(model._demo5_minddrive_checkpoint_guard["memory_mapping"]["status"], "applied")
+        self.assertEqual(model._pcla_minddrive_checkpoint_guard["memory_mapping"]["status"], "applied")
         self.assertIs(module.load_checkpoint, original)
         self.assertIs(registry._schemes[""], local)
         self.assertIs(self.torch.load, self.original_torch_load)
@@ -354,7 +354,7 @@ class MemoryMappedCheckpointTests(unittest.TestCase):
         with self.assertWarnsRegex(RuntimeWarning, "non-ZIP"):
             module.load_checkpoint(model, str(self.path), map_location="cpu", strict=True)
         self.assertEqual(self.calls[0]["mmap"], None)
-        self.assertEqual(model._demo5_minddrive_checkpoint_guard["memory_mapping"]["status"], "native_fallback")
+        self.assertEqual(model._pcla_minddrive_checkpoint_guard["memory_mapping"]["status"], "native_fallback")
 
     def test_private_loader_maps_only_the_selected_main_checkpoint(self):
         model, payload = self.fixture()

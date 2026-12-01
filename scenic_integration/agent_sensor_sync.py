@@ -16,7 +16,7 @@ import time
 
 
 _MISSING = object()
-_MARKER = "_demo5_sensor_alignment"
+_MARKER = "_pcla_sensor_alignment"
 _MAX_SENSORS = 64
 _MAX_PENDING_FRAMES = 4
 _PERIODIC_TYPES = ("sensor.camera.", "sensor.lidar.", "sensor.other.radar",

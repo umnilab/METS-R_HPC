@@ -1,4 +1,4 @@
-"""Optional regression for the three Demo5 stop approaches; no servers needed."""
+"""Optional regression for the three Scenic dashboard stop approaches; no servers needed."""
 from dataclasses import replace
 import importlib.util
 from pathlib import Path

@@ -7,7 +7,7 @@ import weakref
 
 _MAX_TEXT = 8192
 _TRUNCATED = "\n\n[Output truncated for display.]"
-_HOOK_ATTRIBUTE = "_demo5_generated_text_hook"
+_HOOK_ATTRIBUTE = "_pcla_generated_text_hook"
 _MISSING = object()
 _SOURCES = {"simlingo": "SimLingo response", "minddrive": "MindDrive response"}
 

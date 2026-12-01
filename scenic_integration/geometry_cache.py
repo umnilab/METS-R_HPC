@@ -1,4 +1,4 @@
-"""Reuse deterministic map operations during one fixed-template Demo5 batch.
+"""Reuse deterministic map operations during one fixed-template Scenic dashboard batch.
 
 Scenic recompiles its driving model for every trial. The network cache retains
 the road objects, but the model still rebuilds the road/shoulder polygon union

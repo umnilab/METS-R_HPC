@@ -536,7 +536,7 @@ $("demandFile").onchange = (event) =>
 
 // CARLA view ----------------------------------------------------------------
 // The camera endpoint reads the shared sensor's latest callback independently
-// of long simulation advances. Demo5's preview.js keeps the old image visible
+// of long simulation advances. Scenic dashboard's preview.js keeps the old image visible
 // until its replacement decodes. Opening this tab never ticks either simulator.
 let workspaceTab = "network",
   carlaTimer = null,
@@ -546,7 +546,7 @@ let workspaceTab = "network",
   busCameraGeneration = null;
 const busCameraNodes = new Map();
 
-// Like Demo5, each sensor gets a labeled card and uses preview.js for decoded
+// Like Scenic dashboard, each sensor gets a labeled card and uses preview.js for decoded
 // image replacement. Rebuild on selection changes to discard pending decodes
 // from the previous bus, even if that bus emitted the same CARLA frame number.
 function renderBusCameras(preview) {

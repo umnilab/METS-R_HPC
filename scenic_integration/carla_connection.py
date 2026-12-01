@@ -1,4 +1,4 @@
-"""Reuse Demo5's verified CARLA connection without reloading a clean town.
+"""Reuse Scenic dashboard's verified CARLA connection without reloading a clean town.
 
 The adapter is scoped to the Scenic co-simulation module during construction.
 It never replaces the global CARLA module or wraps native World objects.
@@ -28,6 +28,24 @@ def _canonical_map(value: Any) -> str:
     return value.replace("\\", "/").strip("/").removeprefix("Game/")
 
 
+def _matches_map(requested: str, current: str, available_maps: Any) -> bool:
+    """Match full paths exactly, or resolve a unique installed short name.
+
+    Some servers list ``Town12`` while Map.name reports its full asset path.
+    Only accept that alias when the preflight map catalogue confirms it; two
+    different full asset paths must never match just because their names do.
+    """
+    if not requested or not current:
+        return False
+    if "/" in requested:
+        return requested == current
+    if current.rsplit("/", 1)[-1] != requested:
+        return False
+    installed = {_canonical_map(name) for name in available_maps}
+    candidates = {name for name in installed if name.rsplit("/", 1)[-1] == requested}
+    return candidates == {requested} or candidates == {current}
+
+
 def _endpoint(args: tuple, kwargs: dict) -> tuple | None:
     if len(args) > 2 or set(kwargs) - {"host", "port"}:
         return None
@@ -47,8 +65,8 @@ def _inspect_world(native_client: Any, connection: dict, map_name: str,
                    carla_module: Any) -> tuple:
     requested = _canonical_map(map_name)
     cached_map = _canonical_map(getattr(connection.get("world_map"), "name", None))
-    if "/" not in requested or requested != cached_map:
-        return None, None, "the loaded map does not match the requested full map path"
+    if not _matches_map(requested, cached_map, connection.get("available_maps", ())):
+        return None, None, "the loaded map does not uniquely match the requested installed map"
     previous = connection.get("world")
     episode = getattr(previous, "id", None)
     if isinstance(episode, bool) or not isinstance(episode, int) or episode < 0:
@@ -100,7 +118,8 @@ def reuse_carla_connection(cosim_module: Any, connection: dict, *,
                           ) -> Iterator[None]:
     """Time connection setup and reuse the preflight client and a clean world.
 
-    ``connection`` supplies client, world, world_map, host and port. JSON-safe
+    ``connection`` supplies client, world, world_map, host and port, plus the
+    preflight's available_maps catalogue to resolve short map names. JSON-safe
     outcomes/timings are written to its ``startup`` dictionary. Missing or
     unsupported reuse inputs preserve Scenic's ordinary connection/loading.
     Use ``unwrap_carla_client`` on the constructed simulator's client before

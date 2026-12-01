@@ -45,7 +45,7 @@ def resolve_lbc_checkpoint(config_file: str | Path, pcla_root: str | Path) -> Pa
 def load_lbc_checkpoint(agent, checkpoint: str | Path) -> dict[str, str]:
     """Strictly load the preflighted state dictionary into this agent instance."""
     checkpoint = Path(checkpoint).resolve()
-    previous = getattr(agent, "_demo5_lbc_checkpoint", None)
+    previous = getattr(agent, "_pcla_lbc_checkpoint", None)
     if previous == str(checkpoint):
         return {"lbc_checkpoint": previous}
     model = getattr(agent, "rgb_model", None)
@@ -69,5 +69,5 @@ def load_lbc_checkpoint(agent, checkpoint: str | Path) -> dict[str, str]:
             f"Cannot load trained LBC RGBPointModel weights from {checkpoint}: {exc}. "
             "The agent will not run with partial or random weights."
         ) from exc
-    agent._demo5_lbc_checkpoint = str(checkpoint)
+    agent._pcla_lbc_checkpoint = str(checkpoint)
     return {"lbc_checkpoint": str(checkpoint)}

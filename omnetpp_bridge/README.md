@@ -183,7 +183,7 @@ command -v opp_run opp_makemake
 
 Source this file in every terminal that builds or starts the Simu5G bridge.
 If OMNeT++ activates its build virtual environment, activate your usual
-simulation environment afterward when launching Demo5 or the Python smoke
+simulation environment afterward when launching Scenic dashboard or the Python smoke
 test; the exported simulator paths remain available to child processes.
 
 ### Optional: install Veins for the 802.11p backend
@@ -345,9 +345,9 @@ because of coverage or network initialization; an open socket alone does not
 validate radio delivery. Restart the sidecar after this test to clear its
 clock and vehicle-ID mapping before beginning an experiment.
 
-### Use the built sidecar from Demo5
+### Use the built sidecar from Scenic dashboard
 
-Launch Demo5 from a Linux/WSL shell with `metsr-sim5g-env.sh` sourced and your
+Launch Scenic dashboard from a Linux/WSL shell with `metsr-sim5g-env.sh` sourced and your
 simulation Python environment activated. In **V2X & recording**, enable
 **Collect V2X**, choose `sim5g_uu` or `sim5g_pc5`, and leave process management
 on **Automatic**. Point `v2x.bridge_dir` (or `METSR_BRIDGE_DIR`) to the built
@@ -357,10 +357,10 @@ on **Automatic**. Point `v2x.bridge_dir` (or `METSR_BRIDGE_DIR`) to the built
 export METSR_BRIDGE_DIR="$HOME/src/METS-R_HPC/omnetpp_bridge"
 ```
 
-Demo5 starts a fresh owned process on a private loopback port for each trial
+Scenic dashboard starts a fresh owned process on a private loopback port for each trial
 and stops it afterward; a manually started runner is unnecessary in this
 mode. Select **External** only when using a runner you started yourself.
-See the [Demo5 V2X guide](../demo/tracr_demo/README.md#collection-and-chai-demo-setups)
+See the [Scenic dashboard V2X guide](../demo/tracr_demo/README.md#collection-and-chai-demo-setups)
 for configuration, lifecycle details, and per-trial native logs.
 
 ### Simu5G setup troubleshooting
@@ -374,7 +374,7 @@ for configuration, lifecycle details, and per-trial native logs.
 | `simu5g/...` headers or `filterGate`/D2D APIs missing | Verify the exact `v1.4.4` source and run `check_sim5g_env.sh`; do not bypass a version failure. |
 | `libINET.so`/`libsimu5g.so` not found or undefined symbols | Build both dependencies in release mode against the same OMNeT++/compiler, load their environment, then rebuild the bridge. A `_dbg.so` file is not the release library. |
 | Compiler process killed during dependency builds | Reduce `make -j` parallelism to fit available host RAM. |
-| Port `9099` already in use | Stop the earlier manually owned runner or use Demo5 Automatic mode; do not run Uu and PC5 on the same port. |
+| Port `9099` already in use | Stop the earlier manually owned runner or use Scenic dashboard Automatic mode; do not run Uu and PC5 on the same port. |
 | Connection closes, UE capacity exhausted, or Town12 range/altitude error | Read the native sidecar log first, then follow the [capacity](#simu5g-generated-files-and-ue-capacity) and [PC5 coverage](#network-controlled-pc5-packet-path) notes below. |
 
 ## Validate with the Python Town 05 Example
@@ -643,7 +643,7 @@ overrides as signed decimal meters (without a unit suffix). Only explicitly
 supplied coordinates override the INI, including when using `GENERATED_INI`.
 The bridge does not move infrastructure with the ego.
 
-For the Demo5 Town12 road area around `(280, -4733, 371)`, an example fixed
+For the Scenic dashboard Town12 road area around `(280, -4733, 371)`, an example fixed
 placement is `(450, -4500, 395)`:
 
 ```bash

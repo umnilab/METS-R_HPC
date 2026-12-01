@@ -132,7 +132,7 @@ class Simu5GScriptsTests(unittest.TestCase):
                 self.assertEqual(args[-1], "custom scenario.ini")
 
     def test_generated_mobility_bounds_accept_recorded_town12_position(self):
-        # First mobility-only update from a real failed Demo5 PC5 session.
+        # First mobility-only update from a real failed Scenic dashboard PC5 session.
         # INET checkPosition() terminates the sidecar if any axis is outside.
         position = {"X": 674.3098144531249, "Y": -4511.88427734375, "Z": 369.2991638183594}
         subprocess.run(

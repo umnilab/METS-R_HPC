@@ -1,4 +1,4 @@
-"""Reuse CARLA's static route graph within one Demo5 worker batch.
+"""Reuse CARLA's static route graph within one Scenic dashboard worker batch.
 
 Only the co-simulation adapter's planner binding is changed. CARLA worlds are
 still loaded/reset normally; an episode ID change invalidates the old graph.
@@ -26,7 +26,7 @@ def install_route_planner_cache(cosim_module: Any = None, *, max_entries: int = 
 
     Map names alone are insufficient: reloading the same town creates a new
     world. Missing/invalid episode IDs and planner calls outside ``setup`` are
-    left uncached. The cache is deliberately scoped to Demo5's known Scenic
+    left uncached. The cache is deliberately scoped to Scenic dashboard's known Scenic
     adapter, whose routing code does not mutate its prepared graph structures.
     Call the returned hook in the batch's ``finally`` block.
     """
@@ -47,21 +47,21 @@ def install_route_planner_cache(cosim_module: Any = None, *, max_entries: int = 
         return lambda: None
     missing = object()
     original_setup_attribute = vars(simulation_class).get("setup", missing)
-    context: ContextVar[Any] = ContextVar("demo5_route_planner_world", default=None)
+    context: ContextVar[Any] = ContextVar("scenic_route_planner_world", default=None)
     cache: OrderedDict[Any, Any] = OrderedDict()
 
     class PreparedPlanner(original_planner):
         def __init__(self, wmap, sampling_resolution, prepared):
-            self._demo5_prepared_graph = prepared
+            self._pcla_prepared_graph = prepared
             try:
                 # Keep the real constructor: it initializes fresh per-route
                 # state (including turn decisions), even on a graph cache hit.
                 super().__init__(wmap, sampling_resolution)
             finally:
-                del self._demo5_prepared_graph
+                del self._pcla_prepared_graph
 
         def _build_topology(self):
-            for name, value in self._demo5_prepared_graph.items():
+            for name, value in self._pcla_prepared_graph.items():
                 setattr(self, name, value)
 
         def _build_graph(self):

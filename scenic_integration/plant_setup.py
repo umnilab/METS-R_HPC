@@ -16,7 +16,7 @@ def configure_plant_world_route(agent) -> dict[str, str]:
     remains the native agent's responsibility.
     """
     profile = {"plant_target_route_frame": "carla_world"}
-    if getattr(agent, "_demo5_plant_world_route", False):
+    if getattr(agent, "_pcla_plant_world_route", False):
         return profile
     original = getattr(agent, "_init", None)
     if not callable(original):
@@ -51,5 +51,5 @@ def configure_plant_world_route(agent) -> dict[str, str]:
         return result
 
     agent._init = MethodType(initialize, agent)
-    agent._demo5_plant_world_route = True
+    agent._pcla_plant_world_route = True
     return profile

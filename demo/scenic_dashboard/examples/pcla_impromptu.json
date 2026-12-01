@@ -1,0 +1,19 @@
+{
+  "scenic": {
+    "ego_controller": "pcla",
+    "pcla_agent": "impromptu_vla",
+    "security_scenario": "none"
+  },
+  "experiment": {
+    "paired": false
+  },
+  "impromptu_vla": {
+    "endpoint": "http://127.0.0.1:8010/v1",
+    "model": "impromptu-vla-3b",
+    "request_timeout_s": 120.0,
+    "inference_interval_s": 0.5,
+    "max_new_tokens": 768,
+    "cruise_speed_mps": 5.0,
+    "max_speed_mps": 13.4
+  }
+}

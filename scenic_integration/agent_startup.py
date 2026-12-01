@@ -68,7 +68,7 @@ def install_agent_startup(pcla_module, client, *, progress=None, max_entries=2):
     changes = []
     cache = OrderedDict()
     references = OrderedDict()
-    active = ContextVar("demo5_pcla_route_world", default=None)
+    active = ContextVar("pcla_route_world", default=None)
     latest_episode = None
     missing = object()
 
@@ -187,10 +187,10 @@ def install_agent_startup(pcla_module, client, *, progress=None, max_entries=2):
                 try:
                     return original(self, *args, **kwargs)
                 finally:
-                    records = getattr(self, "_demo5_startup_timings", None)
+                    records = getattr(self, "_pcla_startup_timings", None)
                     if records is None:
                         records = {}
-                        self._demo5_startup_timings = records
+                        self._pcla_startup_timings = records
                     records[method] = perf_counter() - started
             return measured
 

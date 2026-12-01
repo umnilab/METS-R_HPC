@@ -51,7 +51,7 @@ class PolicyDiagnosticsTests(unittest.TestCase):
         result = control()
         original = Mock(return_value=result)
         host = SimpleNamespace(get_action=original, agent_instance=SimpleNamespace(step=3),
-                               _demo5_input_contract={"last_carla_frame": 127})
+                               _pcla_input_contract={"last_carla_frame": 127})
         records = []
         restore = install_policy_diagnostics(host, "custom_agent", records.append)
         self.assertIs(host.get_action("argument", flag=True), result)
@@ -164,7 +164,7 @@ class PolicyDiagnosticsTests(unittest.TestCase):
         positional = False
         host = SimpleNamespace(agent_instance=SimpleNamespace(closed_loop_inference=inference),
                                get_action=lambda: inference.forward(data) if positional else inference.forward(data=data),
-                               _demo5_input_contract={"last_carla_frame": 42})
+                               _pcla_input_contract={"last_carla_frame": 42})
         records = []
         restore = install_policy_diagnostics(host, "tfv6_visiononly", records.append)
         try:
@@ -471,7 +471,7 @@ class PolicyDiagnosticsTests(unittest.TestCase):
                 raise failure
             return control()
         host = SimpleNamespace(agent_instance=agent, get_action=action,
-                               _demo5_input_contract={"minddrive_pose": audit})
+                               _pcla_input_contract={"minddrive_pose": audit})
         records = []
         restore = install_policy_diagnostics(host, "minddrive_3b", records.append)
         try:

@@ -190,9 +190,9 @@ class CarlaDataProvider:
         self.assertEqual(instance.setup_route(), "route")
         with self.assertRaisesRegex(RuntimeError, "sensor timeout"):
             instance.setup_sensors()
-        self.assertEqual(set(instance._demo5_startup_timings),
+        self.assertEqual(set(instance._pcla_startup_timings),
                          {"setup_agent", "setup_route", "setup_sensors"})
-        self.assertTrue(all(value >= 0 for value in instance._demo5_startup_timings.values()))
+        self.assertTrue(all(value >= 0 for value in instance._pcla_startup_timings.values()))
         self.assertEqual(len(self.progress), 3)
         self.assertIn("model", self.progress[0])
         self.assertIn("route", self.progress[1])

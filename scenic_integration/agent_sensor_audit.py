@@ -12,7 +12,7 @@ _MAX_SENSORS = 64
 _MAX_KEYS = 16
 _MAX_STARTUP_BATCHES = 32
 _MAX_MOTION_SENSORS = 8
-_STATE_ATTRIBUTE = "_demo5_sensor_frame_audit_state"
+_STATE_ATTRIBUTE = "_pcla_sensor_frame_audit_state"
 
 
 def _frame(value):

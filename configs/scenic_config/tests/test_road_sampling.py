@@ -300,12 +300,12 @@ class RoadSpawnTemplateTests(unittest.TestCase):
                     self.assertEqual(tuple(car.demand_destination_roads), ("destination",))
 
     @unittest.skipUnless(
-        (Path(__file__).resolve().parents[3] / "demo/tracr_demos/support/experiment_runner.py").is_file(),
-        "Optional local TRACR demo is excluded from Git",
+        (Path(__file__).resolve().parents[3] / "demo/scenic_dashboard/support/experiment_runner.py").is_file(),
+        "Scenic dashboard is unavailable",
     )
     def test_runner_retains_other_scoped_hooks(self):
         root = Path(__file__).resolve().parents[3]
-        runner = (root / "demo/tracr_demos/support/experiment_runner.py").read_text(encoding="utf-8")
+        runner = (root / "demo/scenic_dashboard/support/experiment_runner.py").read_text(encoding="utf-8")
         self.assertNotIn("spawn_lookup", runner)
         for name in ("bubble_index", "bubble_mapping", "network_cache", "geometry_cache",
                      "carla_map_cache", "agent_startup", "route_planner_cache",

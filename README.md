@@ -199,16 +199,18 @@ tutorials/          # basic_tutorial.ipynb and advanced_commands.ipynb
 demo/               # Versioned application demos and examples
   transit_dashboard/ # Birmingham stop/line/demand planning dashboard
   transit_cosim/    # Town12 Scenic + CARLA visualization extension
+  scenic_dashboard/ # METS-R Scenic co-simulation integration
 utils/dashboard/    # Reusable dashboard components and profiling requirements
 ```
 
 For another experiment or application, import the reusable components from
 `utils.dashboard`; see the [component guide](utils/dashboard/README.md) for an
 independent example and configuration contracts. The shared package does not
-import demo launchers. The TRACR dashboard suite and its assets, orchestration,
-and tests are retained locally in `demo/tracr_demos/`; that directory
-is excluded from Git. Core clients, shared utilities, and the Scenic runtime
-remain available to all demos.
+import demo launchers. The Scenic experiment dashboard, assets, orchestration,
+and tests live in [`demo/scenic_dashboard/`](demo/scenic_dashboard/README.md).
+The shared Demo2/Demo4 runtime remains locally in `demo/tracr_demos/`, which is
+excluded from Git. Core clients, shared utilities, and the Scenic runtime remain
+available to all demos.
 
 ## Tutorials and demos
 

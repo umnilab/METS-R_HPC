@@ -1,4 +1,4 @@
-"""Reuse CARLA's immutable map for one Demo5 client and world episode.
+"""Reuse CARLA's immutable map for one Scenic dashboard client and world episode.
 
 Worlds and actors remain native objects and are queried normally. Only get_map
 on worlds returned by the designated client can use the cached native Map.

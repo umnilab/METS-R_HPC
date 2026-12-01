@@ -126,7 +126,7 @@ def _construct_pcla(pcla_class, agent_type, actor, route, client):
         calibration = getattr(getattr(pcla, "agent_instance", None), "input_calibration", None)
         if isinstance(calibration, dict):
             contract["input_calibration"] = calibration
-        pcla._demo5_input_contract = contract
+        pcla._pcla_input_contract = contract
         return pcla
     from .agent_setup import native_agent_imports
 
@@ -156,7 +156,7 @@ def _construct_pcla(pcla_class, agent_type, actor, route, client):
         if agent_type.split("_", 1)[0] == "minddrive":
             contract["camera_profile"] = camera_audit
             model = getattr(getattr(pcla, "agent_instance", None), "model", None)
-            checkpoint_guard = getattr(model, "_demo5_minddrive_checkpoint_guard", None)
+            checkpoint_guard = getattr(model, "_pcla_minddrive_checkpoint_guard", None)
             if isinstance(checkpoint_guard, dict):
                 contract["checkpoint_compatibility"] = checkpoint_guard
         if lbc_checkpoint is not None:
@@ -173,7 +173,7 @@ def _construct_pcla(pcla_class, agent_type, actor, route, client):
         # Some custom hosts return immutable handles. Their contract remains
         # unverified; ordinary PCLA instances always expose an instance dict.
         if hasattr(pcla, "__dict__"):
-            pcla._demo5_input_contract = contract
+            pcla._pcla_input_contract = contract
         install_generated_text_hook(pcla, agent_type)
         return pcla
     finally:

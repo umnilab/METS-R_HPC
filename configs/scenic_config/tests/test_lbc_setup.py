@@ -60,7 +60,7 @@ class LBCSetupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "will not run with partial or random weights"):
                 load_lbc_checkpoint(agent, self.checkpoint)
         agent.rgb_model.eval.assert_not_called()
-        self.assertFalse(hasattr(agent, "_demo5_lbc_checkpoint"))
+        self.assertFalse(hasattr(agent, "_pcla_lbc_checkpoint"))
 
     def test_empty_checkpoint_never_marks_agent_ready(self):
         agent = SimpleNamespace(rgb_model=SimpleNamespace(load_state_dict=Mock(), eval=Mock()))

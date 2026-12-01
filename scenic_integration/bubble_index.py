@@ -77,7 +77,7 @@ class _TopologyIndex:
 def install_bubble_index(bubble_module: Any = None) -> Callable[[], None]:
     """Install exact spatial prefilters and return an idempotent restore hook.
 
-    Intended for one demo5 worker batch. Indexes are private to this installation
+    Intended for one scenic worker batch. Indexes are private to this installation
     and released when each simulation's topology is collected or the hook is
     restored. ``bubble_module`` permits testing without importing CARLA/Scenic.
     """

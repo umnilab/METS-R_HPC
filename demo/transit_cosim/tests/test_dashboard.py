@@ -229,10 +229,12 @@ class DashboardTests(unittest.TestCase):
                     if mode:
                         args.append(mode)
                     if mode == "--attach":
-                        args.extend(["--camera-mode", "fixed"])
+                        args.extend(["--camera-mode", "fixed", "--carla-load-timeout", "600"])
                     self.assertEqual(dashboard.main(args), 0)
                 self.assertEqual(connect.call_args.kwargs["camera_mode"],
                                  "fixed" if mode == "--attach" else "follow")
+                self.assertEqual(connect.call_args.kwargs["load_timeout"],
+                                 600 if mode == "--attach" else 300)
                 expected = ["http", "config"] + (["clear", "port", "prepare", "launch"] if launch_requested else [])
                 self.assertEqual(events, expected + ["client", "mirror", "driver", "serve"])
                 if launch_requested:
@@ -290,6 +292,15 @@ class DashboardTests(unittest.TestCase):
                  patch("sys.stderr", new_callable=io.StringIO):
                 with self.assertRaises(SystemExit) as error:
                     dashboard.main(["--taxi-count", count])
+                self.assertEqual(error.exception.code, 2)
+                bind.assert_not_called()
+
+    def test_invalid_carla_load_timeout_fails_before_reserving_port(self):
+        for value in ("0", "-1", "nan", "inf"):
+            with self.subTest(value=value), patch.object(dashboard, "make_server") as bind, \
+                 patch("sys.stderr", new_callable=io.StringIO):
+                with self.assertRaises(SystemExit) as error:
+                    dashboard.main(["--carla-load-timeout", value])
                 self.assertEqual(error.exception.code, 2)
                 bind.assert_not_called()
 

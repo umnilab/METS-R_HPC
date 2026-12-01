@@ -126,7 +126,7 @@ class AgentTextTests(unittest.TestCase):
         def unavailable(_instance):
             raise RuntimeError("custom handle unavailable")
 
-        for attribute in ("agent_instance", "cleanup", "_demo5_generated_text_hook"):
+        for attribute in ("agent_instance", "cleanup", "_pcla_generated_text_hook"):
             host_type = type("CustomHost", (), {attribute: property(unavailable)})
             host = host_type()
             if attribute != "agent_instance":

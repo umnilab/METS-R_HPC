@@ -1,4 +1,4 @@
-"""Spatial prefilters for the fixed road orientation fields used by Demo5.
+"""Spatial prefilters for the fixed road orientation fields used by Scenic dashboard.
 
 The map's roads/lanes are static for one worker batch, as required by the network
 cache. Only large fields made entirely from native network elements qualify.

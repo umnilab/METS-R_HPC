@@ -81,8 +81,49 @@ class CarlaConnectionTests(unittest.TestCase):
         self.assertIs(self.load(), self.world)
         self.native.load_world.assert_not_called()
 
-    def test_short_map_name_cannot_reuse_full_asset_path(self):
+    def test_unverified_short_map_name_cannot_reuse_full_asset_path(self):
         self.assertIs(self.load("Town12"), self.loaded_world)
+
+    def test_unique_installed_alias_reuses_clean_world(self):
+        self.connection["world_map"].name = "Carla/Maps/Town12/Town12"
+        for installed in (["Town01", "Town12"], [TOWN]):
+            with self.subTest(installed=installed):
+                self.connection["available_maps"] = installed
+                self.assertIs(self.load("Town12"), self.world)
+                self.native.load_world.assert_not_called()
+                self.assertTrue(self.connection["startup"]["carla_world_reused"])
+
+    def test_short_alias_does_not_match_other_towns_or_variants(self):
+        self.connection["available_maps"] = ["Town12"]
+        for name in ("Carla/Maps/Town10HD_Opt", "Carla/Maps/Town120/Town120",
+                     "Carla/Maps/Town12/Town12_Opt"):
+            with self.subTest(current_map=name):
+                self.connection["world_map"].name = name
+                self.assertIs(self.load("Town12"), self.loaded_world)
+                self.world.get_actors.assert_not_called()
+                self.world.apply_settings.assert_not_called()
+
+    def test_ambiguous_or_different_installed_asset_reloads(self):
+        other = "/Game/AnotherPackage/Town12"
+        for installed in ([TOWN, other], ["Town12", other], [other], []):
+            with self.subTest(installed=installed):
+                self.connection["available_maps"] = installed
+                self.assertIs(self.load("Town12"), self.loaded_world)
+                self.world.apply_settings.assert_not_called()
+
+    def test_short_alias_with_changed_episode_reloads(self):
+        self.connection["available_maps"] = ["Town12"]
+        self.native.get_world.return_value = SimpleNamespace(id=18)
+        self.assertIs(self.load("Town12"), self.loaded_world)
+        self.world.apply_settings.assert_not_called()
+        self.assertIn("changed", self.connection["startup"]["carla_reload_reason"])
+
+    def test_short_alias_with_leftover_actor_reloads(self):
+        self.connection["available_maps"] = ["Town12"]
+        self.world.get_actors.return_value = [SimpleNamespace(type_id="sensor.camera.rgb")]
+        self.assertIs(self.load("Town12"), self.loaded_world)
+        self.world.apply_settings.assert_not_called()
+        self.assertIn("actor to clear", self.connection["startup"]["carla_reload_reason"])
 
     def test_unknown_or_dynamic_actor_triggers_reload(self):
         for kind in ("vehicle.lincoln.mkz_2020", "walker.pedestrian.0001",

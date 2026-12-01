@@ -1,4 +1,4 @@
-"""Demo5 compatibility adapters without models, CARLA, or simulator ticks."""
+"""Scenic dashboard compatibility adapters without models, CARLA, or simulator ticks."""
 
 import json
 from types import SimpleNamespace

@@ -1,0 +1,47 @@
+{
+  "scenic": {
+    "ego_controller": "pcla",
+    "pcla_agent": "impromptu_vla",
+    "length": 20.0,
+    "timestep": 0.05,
+    "mobility_demand_rate": 0,
+    "weather": "ClearNoon",
+    "seed": 33,
+    "safety_scenario": "none",
+    "security_scenario": "stop_sign_patch",
+    "attack_behavior": "none",
+    "test_parameters": {
+      "stop_sign": {
+        "enabled": false
+      }
+    }
+  },
+  "experiment": {
+    "rounds": 1,
+    "paired": false,
+    "stop_sign_indices": [
+      98
+    ],
+    "candidate_limit": 1,
+    "local_commuters": 0
+  },
+  "diagnostics": {
+    "enabled": true,
+    "sample_hz": 5.0
+  },
+  "recording": {
+    "enabled": false
+  },
+  "profiling": {
+    "enabled": false
+  },
+  "dashboard": {
+    "live_analysis": false,
+    "network_traffic": false,
+    "live_v2x": false
+  },
+  "connection": {
+    "metsr_port": 4001,
+    "metsr_client_timestep": 0.05
+  }
+}

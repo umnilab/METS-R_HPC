@@ -32,6 +32,31 @@ simulator clocks exclusively to this dashboard.
 python -m demo.transit_cosim --waiting-passengers
 ```
 
+For CARLA running on Windows and the dashboard in WSL, use the Windows address
+reachable from WSL. If Town12 is already loaded, omit `--load-world`, for example:
+
+```bash
+python -m demo.transit_cosim --launch --carla-host 192.168.176.1 --carla-port 2000
+```
+
+`--load-world` forces a map reload even when Town12 is already loaded; CARLA
+destroys existing actors during that reload. See
+[CARLA Client.load_world](https://carla.readthedocs.io/en/0.9.16/python_api/#carla.Client).
+The demo allows **300 seconds** for this operation, then restores the ordinary
+30-second RPC timeout. To explicitly reload with a different loading budget:
+
+```bash
+python -m demo.transit_cosim --launch --carla-host 192.168.176.1 --carla-port 2000 --load-world --carla-load-timeout 600
+```
+
+The initial `Connection established!` message comes from METS-R. CARLA startup
+now separately reports the server version, map loading, map metadata, and renderer
+setup. A **connection check** failure means CARLA did not answer its version RPC;
+increasing the map-load timeout does not fix that. A **loading Town12** timeout
+can leave CARLA still loading: wait for it to finish, then retry without
+`--load-world` to avoid restarting the load. Startup errors retain CARLA's
+original error text. Camera polling and simulation refresh intervals are unchanged.
+
 The default live mode (also selected by `--launch`) first calls the shared
 `clear_all()` utility, stopping all running METS-R Docker containers and
 process-local helper servers, just like `transit_dashboard`. It waits for the
@@ -84,12 +109,12 @@ ports; default launch clears other METS-R instances even on different ports.
 6. Export scores and demand/plan state. Stop with Ctrl+C to destroy the demo's
    display actors, restore CARLA world settings, and close owned connections.
 
-The cameras reuse TRACR Demo5's shared infrastructure: the overhead sensor uses
+The cameras reuse TRACR Scenic dashboard's shared infrastructure: the overhead sensor uses
 `utils.cosim_support.CarlaSensorPanel`, and the bus rig uses the adjacent
 `CarlaSurroundCameras` utility with the same immutable RGB frame format. The
 six rigidly attached cameras sit just outside the bus's bounding box, each at
 480 x 270 resolution with a 100-degree field of view. JPEG encoding and decoded
-image replacement use `utils.dashboard.preview`, as in Demo5's camera grid.
+image replacement use `utils.dashboard.preview`, as in Scenic dashboard's camera grid.
 See [CARLA's sensor attachment documentation](https://carla.readthedocs.io/en/0.9.16/core_sensors/#spawning).
 The local dashboard serves cached camera frames through `/api/carla`; its cursor
 includes every camera's frame so a late sensor callback still reaches the UI.

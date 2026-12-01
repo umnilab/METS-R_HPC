@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 from demo.transit_dashboard.server import make_server, serve
@@ -36,6 +37,8 @@ def parser():
     result.add_argument("--camera-mode", choices=("follow", "fixed"), default="follow",
                         help="Overhead RGB camera: follow the selected bus, or keep a fixed route overview")
     result.add_argument("--load-world", action="store_true", help="Explicitly reload Town12 in CARLA")
+    result.add_argument("--carla-load-timeout", type=float, default=300,
+                        help="Seconds allowed for --load-world (default: 300; ordinary CARLA RPCs use 30)")
     result.add_argument("--waiting-passengers", action="store_true", help="Draw capped waiting queues on sidewalks")
     result.add_argument("--max-passengers", type=int, default=120)
     result.add_argument("--bus-blueprint", default=None, help="CARLA vehicle blueprint; defaults to bus/van if available")
@@ -52,6 +55,8 @@ def main(argv=None):
         argument_parser.error("--max-passengers must be nonnegative")
     if not 0 <= arguments.taxi_count <= 1000:
         argument_parser.error("--taxi-count must be between 0 and 1000")
+    if not math.isfinite(arguments.carla_load_timeout) or arguments.carla_load_timeout <= 0:
+        argument_parser.error("--carla-load-timeout must be finite and positive")
     service = client = launches = mirror = driver = server = None
     try:
         # Keep the actual HTTP socket reserved while the simulators initialize.
@@ -108,6 +113,7 @@ def main(argv=None):
             mirror = connect_town12(client, host=arguments.carla_host, port=arguments.carla_port,
                                     refresh_interval_seconds=REFRESH_INTERVAL_SECONDS,
                                     load_world=arguments.load_world,
+                                    load_timeout=arguments.carla_load_timeout,
                                     waiting_passengers=arguments.waiting_passengers,
                                     max_passengers=arguments.max_passengers,
                                     bus_blueprint=arguments.bus_blueprint,

@@ -1,0 +1,2144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>METS-R Scenic co-simulation integration</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color: #e8edf5; background: #0b0d10; font-size: 14px; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input, select, textarea { font: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button { border: 1px solid #45536a; border-radius: 6px; padding: 9px 14px; background: #202938; color: #f4f7fc; cursor: pointer; }
+    button:hover:enabled { background: #2d3b50; }
+    button:disabled { opacity: .48; cursor: not-allowed; }
+    button.primary { background: #2563eb; border-color: #3b82f6; font-weight: 650; }
+    button.primary:hover:enabled { background: #3475f6; }
+    button.danger { background: #49202a; border-color: #a14b60; }
+    a { color: #93c5fd; }
+    :focus-visible { outline: 2px solid #93c5fd; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    .topbar { padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 15px; border-bottom: 1px solid #303641; background: #11151b; }
+    .brand { min-width: 0; }
+    .brand-title { min-width: 0; }
+    h1 { margin: 0 0 5px; font-size: 21px; font-weight: 650; letter-spacing: -.3px; }
+    h2 { margin: 0; font-size: 15px; font-weight: 650; }
+    h3 { margin: 18px 0 10px; font-size: 13px; color: #bfdbfe; }
+    p { margin: 0; line-height: 1.5; }
+    .muted, .help { color: #9ba9bd; }
+    .help { font-size: 12px; line-height: 1.5; margin-top: 10px; }
+    .badge { white-space: nowrap; font-size: 12px; padding: 6px 10px; border-radius: 5px; background: #192b43; color: #bfdbfe; border: 1px solid #304b6c; }
+    main { display: grid; grid-template-columns: minmax(325px, 390px) minmax(0, 1fr); align-items: start; gap: 14px; padding: 12px; max-width: 2400px; margin: auto; }
+    .sidebar, .workspace { min-width: 0; }
+    .sidebar { position: sticky; top: 12px; }
+    .card { background: #11151b; border: 1px solid #303641; border-radius: 8px; margin-bottom: 14px; overflow: hidden; }
+    .card-body { padding: 16px; }
+    .card-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #2b3039; background: #171b22; }
+    .panel-toggle, .configuration-toggle { border: 0; padding: 2px 0; background: transparent; font: inherit; display: inline-flex; align-items: center; gap: 9px; text-align: left; }
+    .panel-toggle::before, .configuration-toggle::before { content: "▾"; color: #93c5fd; width: 12px; }
+    .panel-toggle[aria-expanded="false"]::before, .configuration-toggle[aria-expanded="false"]::before { content: "▸"; }
+    .panel-toggle:hover:enabled, .configuration-toggle:hover:enabled { background: transparent; color: #bfdbfe; }
+    .card[data-collapsed="true"] > .card-title { border-bottom: 0; }
+    #profiling-artifacts { margin: 0 16px 16px; padding-top: 12px; border-top: 1px solid #303641; }
+    details > summary { cursor: pointer; padding: 14px 16px; font-weight: 600; background: #171b22; }
+    details[open] > summary { border-bottom: 1px solid #2b3039; }
+    fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+    .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .field { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    .field.wide { grid-column: 1 / -1; }
+    .field > span, .field-label { color: #cbd5e1; font-size: 12px; font-weight: 500; }
+    input:not([type="checkbox"]):not([type="range"]), select, textarea { width: 100%; min-width: 0; color: #f1f5f9; background: #0b1017; border: 1px solid #3b4658; padding: 8px 9px; border-radius: 5px; }
+    input:disabled, select:disabled, textarea:disabled { opacity: .65; }
+    #config-fields[data-view-only="true"] :is(input, select, textarea):disabled { opacity: 1; cursor: default; }
+    input[type="checkbox"] { accent-color: #3b82f6; width: 16px; height: 16px; margin: 0; flex: 0 0 auto; }
+    .check { display: flex; align-items: flex-start; flex-direction: row; gap: 9px; line-height: 1.35; }
+    .check > span { color: #cbd5e1; font-size: 13px; }
+    .field-heading { display: flex; align-items: center; gap: 6px; min-height: 20px; }
+    .field-heading label { flex: 1; }
+    .help-button { flex: 0 0 auto; width: 19px; height: 19px; padding: 0; border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 17px; color: #bfdbfe; background: #182538; border-color: #526581; }
+    .field-description { color: #a9b9ce; font-size: 12px; line-height: 1.5; margin: 1px 0 0; }
+    #camera-compatibility-note { color: #fbbf24; }
+    .network-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .network-chart { min-width: 0; margin: 0; }
+    .chart-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .chart-heading h3 { margin: 0; }
+    .chart-value { font-size: 20px; font-variant-numeric: tabular-nums; color: #eff6ff; }
+    .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 13px; }
+    .chart-legend > span { display: inline-flex; align-items: baseline; gap: 7px; }
+    .chart-legend > span::before { content: ""; width: 16px; border-top: 3px solid var(--series-color); align-self: center; }
+    .chart-legend .chart-value { font-size: 15px; }
+    .network-chart svg { display: block; width: 100%; height: auto; min-height: 140px; margin-top: 8px; }
+    .chart-note { min-height: 36px; font-size: 12px; line-height: 1.5; color: #a9b9ce; }
+    #network-metrics-label { margin-bottom: 16px; }
+    #gpu-requirements { margin-top: 16px; }
+    #gpu-requirements table { white-space: normal; }
+    #gpu-requirements td { vertical-align: top; }
+    #recordings-list { margin: 0; padding: 16px 16px 16px 34px; overflow-wrap: anywhere; }
+    #recordings-list li + li { margin-top: 10px; }
+    #recordings-empty { padding: 16px; }
+    .v2x-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
+    .v2x-stat { padding: 10px; background: #0b1017; border: 1px solid #2b3544; border-radius: 6px; }
+    .v2x-stat span { display: block; color: #a9b9ce; font-size: 11px; }
+    .v2x-stat output { display: block; margin-top: 5px; font-size: 19px; font-variant-numeric: tabular-nums; }
+    .v2x-live-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(220px, 1fr); gap: 16px; }
+    #v2x-map { width: 100%; height: auto; display: block; background: #0b1017; border: 1px solid #2b3544; border-radius: 6px; }
+    .v2x-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 10px 0; font-size: 12px; color: #a9b9ce; }
+    .v2x-delivered { color: #34d399; } .v2x-dropped { color: #f87171; } .v2x-pending { color: #cbd5e1; }
+    #v2x-live-controls .actions { margin-top: 12px; }
+    #v2x-command-feedback { min-height: 36px; overflow-wrap: anywhere; }
+    #v2x-log-tools { margin: 18px 0 12px; align-items: end; }
+    #v2x-log-tools .field { min-width: 135px; }
+    #v2x-events-body button { border: 0; background: transparent; padding: 0; color: #93c5fd; text-align: left; }
+    #v2x-events-body tr[data-selected="true"] { background: #19304a; }
+    #v2x-events-empty { margin-top: 10px; }
+    #v2x-inspector { margin-top: 16px; padding-top: 16px; border-top: 1px solid #303641; }
+    .v2x-payloads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .v2x-payloads pre { max-height: 230px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; padding: 12px; background: #0b1017; border-radius: 5px; font: 12px/1.5 Consolas, monospace; }
+    .v2x-link-new { animation: v2x-message-pulse .65s ease-out 1; }
+    @keyframes v2x-message-pulse { from { opacity: .3; } to { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .v2x-link-new { animation: none; } }
+    .range-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px; align-items: center; gap: 10px; }
+    input[type="range"] { width: 100%; min-width: 0; accent-color: #60a5fa; margin: 0; cursor: pointer; }
+    .parameter-group + .parameter-group { margin-top: 18px; border-top: 1px solid #2b3544; padding-top: 2px; }
+    .parameter-group > .help { margin: -2px 0 12px; }
+    .small-button { padding: 6px 9px; font-size: 12px; justify-self: start; }
+    .settings-launch { grid-column: 1 / -1; width: 100%; text-align: left; }
+    .settings-launch::after { content: " ↗"; float: right; color: #93c5fd; }
+    #configuration { margin-bottom: 0; }
+    #configuration > .card-title { padding: 10px 12px; }
+    #config-fields > .card-body { padding: 12px; }
+    #experiment-fields { gap: 10px; }
+    #experiment-fields > .field { gap: 4px; }
+    #experiment-fields select { padding: 7px 8px; font-size: 13px; }
+    #experiment-fields .field-description:not(#camera-compatibility-note):not(#agent-behavior-note) { display: none; }
+    #agent-behavior-note { color: #fbbf24; font-size: 11px; }
+    #camera-compatibility-note { font-size: 11px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    #quick-options { margin-top: 12px; gap: 8px 10px; }
+    #quick-options > .field { grid-column: auto; }
+    #quick-options .field-heading { gap: 5px; }
+    #quick-options .field-label, #quick-options .check > span { font-size: 12px; line-height: 1.3; }
+    #quick-options .check { align-items: center; gap: 6px; }
+    #configuration-summary { margin: 12px 0; font-size: 12px; line-height: 1.5; color: #a9b9ce; }
+    .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    #parameter-fields { display: contents; }
+    #configuration-settings > .fields, #configuration-settings > fieldset, #parameter-fields > fieldset { min-width: 0; }
+    #configuration-settings .settings-launch { height: 100%; min-height: 40px; padding: 8px; font-size: 12px; }
+    #configuration > .launch { position: static; margin: 0; border: 0; border-top: 1px solid #344259; border-radius: 0; padding: 10px 12px; }
+    #configuration > .launch .help { margin-top: 6px; }
+    .workspace > .launch { position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; padding: 10px 12px; border: 1px solid #344259; border-radius: 8px; }
+    .workspace > .launch .help { margin: 0; }
+    #ego-centered-toggle[aria-pressed="true"] { background: #193d67; border-color: #60a5fa; }
+    #field-tooltip { position: fixed; z-index: 1000; width: min(350px, calc(100vw - 24px)); max-height: min(420px, 65vh); overflow: auto; padding: 12px 14px; border: 1px solid #607491; border-radius: 7px; background: #202c3e; box-shadow: 0 8px 30px #0009; color: #eff6ff; font-size: 13px; line-height: 1.6; white-space: pre-line; }
+    textarea { resize: vertical; min-height: 120px; font: 12px/1.55 Consolas, monospace; tab-size: 2; }
+    #test-json { min-height: 440px; }
+    input[type="color"] { height: 42px; padding: 4px !important; cursor: pointer; }
+    #scenic-test_parameters-stop_sign-text { min-height: 90px; font: inherit; }
+    #patch-preview-panel { margin: 16px 0 0; padding: 12px; border: 1px solid #344259; border-radius: 6px; background: #0b1017; }
+    #patch-preview { display: block; width: 100%; max-width: 320px; height: auto; margin: auto; }
+    .actions { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
+    .launch { position: sticky; bottom: 0; padding: 14px 16px; background: #171e2b; border-top: 1px solid #344259; }
+    .launch .primary { flex: 1; }
+    .error { color: #fecaca; background: #3c1922; border: 1px solid #7f3344; border-radius: 6px; padding: 11px 13px; line-height: 1.5; overflow-wrap: anywhere; margin-bottom: 14px; }
+    .state { font-size: 12px; text-transform: uppercase; letter-spacing: .7px; border-radius: 20px; background: #273244; color: #d2dcec; padding: 5px 10px; }
+    .state[data-state="running"], .state[data-state="cancelling"] { background: #153565; color: #bfdbfe; }
+    .state[data-state="active"] { background: #163b2e; color: #a7f3d0; }
+    .state[data-state="completed"] { background: #163b2e; color: #a7f3d0; }
+    .state[data-state="failed"] { background: #4b212b; color: #fecaca; }
+    .progress-row { display: flex; justify-content: space-between; gap: 15px; margin-bottom: 10px; align-items: baseline; }
+    #progress-label { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #status-message { overflow-wrap: anywhere; }
+    progress { display: block; width: 100%; height: 8px; border: 0; border-radius: 10px; overflow: hidden; background: #273244; accent-color: #60a5fa; }
+    progress::-webkit-progress-bar { background: #273244; }
+    progress::-webkit-progress-value { background: #60a5fa; }
+    progress::-moz-progress-bar { background: #60a5fa; }
+    #session-label { margin-top: 9px; font: 11px/1.5 Consolas, monospace; color: #8997aa; overflow-wrap: anywhere; }
+    .analysis-shell { min-height: 640px; position: relative; background: #090b0e; }
+    #analysis-frame { display: block; width: 100%; height: min(77vh, 1020px); min-height: 640px; border: 0; }
+    #analysis-content.analysis-fitted, #analysis-frame[data-content-fit] { min-height: 0; }
+    .empty-analysis { min-height: 640px; display: flex; align-items: center; justify-content: center; padding: 40px; text-align: center; }
+    .empty-analysis > div { max-width: 430px; }
+    .empty-icon { width: 54px; height: 54px; margin: 0 auto 18px; border-radius: 12px; border: 1px solid #3b4f6b; background: #152238; display: grid; place-items: center; color: #93c5fd; font-size: 26px; }
+    .empty-analysis h2 { margin-bottom: 10px; }
+    .table-wrap { overflow: auto; max-height: 330px; }
+    table { border-collapse: collapse; width: 100%; font-size: 12px; white-space: nowrap; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #252e3c; text-align: left; }
+    th { position: sticky; top: 0; background: #171e29; font-weight: 600; color: #aabbd0; }
+    td { font-variant-numeric: tabular-nums; }
+    #results-empty { padding: 18px 16px; }
+    #results-table-wrap { max-height: 520px; }
+    #results-table-wrap table { min-width: 1260px; }
+    #results-table-wrap thead th { z-index: 2; white-space: normal; vertical-align: bottom; }
+    #results-table-wrap th .help-button { margin-left: 5px; vertical-align: middle; }
+    #results-table-wrap th .metric-unit { display: block; margin-top: 4px; color: #94a3b8; font-weight: 400; }
+    #results-body td, #results-body th { vertical-align: top; }
+    #results-body th { position: sticky; left: 0; top: auto; z-index: 1; background: #11151b; min-width: 135px; color: #e8edf5; }
+    #results-table-wrap thead th:first-child { left: 0; z-index: 3; }
+    .result-main { display: block; font-size: 14px; line-height: 1.5; color: #e8edf5; }
+    .result-detail { display: block; margin-top: 4px; font-size: 11px; line-height: 1.5; color: #a9b9ce; font-weight: 400; }
+    .result-quality { display: block; margin-top: 5px; font-size: 11px; line-height: 1.4; white-space: normal; max-width: 160px; }
+    .result-quality[data-quality="complete"] { color: #a7f3d0; }
+    .result-quality:not([data-quality="complete"]) { color: #fbbf24; }
+    .metric-errors { max-width: 220px; margin-top: 6px; white-space: normal; }
+    .metric-errors > summary { padding: 0; background: transparent; font-size: 11px; font-weight: 400; color: #bfdbfe; }
+    .metric-errors[open] > summary { border: 0; }
+    .metric-errors ul { margin: 7px 0 0; padding-left: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+    #trial-metrics-note { padding: 12px 16px 14px; margin: 0; }
+    #log { margin: 0; max-height: 290px; min-height: 100px; overflow: auto; padding: 14px 16px; font: 12px/1.65 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: #0a0e14; color: #acb9cc; }
+    dialog { max-width: 520px; width: calc(100% - 32px); color: #e8edf5; background: #151c27; border: 1px solid #526581; border-radius: 10px; padding: 24px; box-shadow: 0 24px 100px #0009; }
+    dialog::backdrop { background: #000a; }
+    dialog h2 { font-size: 20px; margin-bottom: 12px; }
+    dialog .actions { justify-content: flex-end; margin-top: 24px; }
+    dialog.settings-dialog { max-width: 660px; max-height: calc(100dvh - 32px); overflow: auto; }
+    .settings-dialog > .help { margin: 0 0 18px; }
+    .settings-dialog .actions { position: sticky; bottom: -24px; padding: 14px 0; background: #151c27; border-top: 1px solid #344259; }
+    #confirmation-summary { white-space: pre-line; line-height: 1.75; padding: 13px 15px; background: #0c121d; border: 1px solid #2d3e54; border-radius: 6px; margin: 14px 0; }
+    @media (min-width: 1600px) { main { grid-template-columns: 420px minmax(0, 1fr); } }
+    @media (max-width: 1000px) { main { grid-template-columns: 330px minmax(0, 1fr); gap: 12px; padding: 12px; } .analysis-shell, #analysis-frame, .empty-analysis { min-height: 530px; } }
+    @media (min-width: 761px) {
+      .configuration-toggle::before { content: "◂"; }
+      main[data-configuration-collapsed="true"] { grid-template-columns: 52px minmax(0, 1fr); }
+      main[data-configuration-collapsed="true"] #configuration > .card-title { padding: 0; }
+      main[data-configuration-collapsed="true"] #configuration > .card-title h2 { width: 100%; }
+      main[data-configuration-collapsed="true"] #configuration > .card-title .badge { display: none; }
+      main[data-configuration-collapsed="true"] .configuration-toggle { writing-mode: vertical-rl; width: 100%; min-height: 230px; padding: 16px 10px; font-size: 13px; }
+      main[data-configuration-collapsed="true"] .configuration-toggle::before { writing-mode: horizontal-tb; }
+      main[data-configuration-collapsed="true"] .configuration-toggle:focus-visible { outline-offset: -4px; }
+    }
+    @media (max-width: 760px) { .topbar { padding: 12px; align-items: flex-start; } .topbar .badge { display: none; } main { display: flex; flex-direction: column; } .sidebar, .workspace { width: 100%; } .sidebar { position: static; } .analysis-shell, #analysis-frame, .empty-analysis { min-height: 480px; } .progress-row { flex-direction: column; gap: 6px; } }
+    @media (max-width: 1100px) { .network-charts { grid-template-columns: 1fr; } }
+    @media (max-width: 1150px) { .v2x-live-grid { grid-template-columns: 1fr; } .v2x-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .v2x-payloads { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-title"><h1>METS-R Scenic dashboard</h1><p class="muted">METS-R Scenic co-simulation integration with CARLA and PCLA.</p></div>
+    </div>
+    <span class="badge">Town12 · Scenic / PCLA</span>
+  </header>
+  <main id="dashboard-layout">
+    <aside class="sidebar" aria-label="Experiment configuration">
+      <form id="configuration" class="card">
+        <div class="card-title"><h2><button id="configuration-toggle" class="configuration-toggle" type="button" aria-expanded="true" aria-controls="config-fields">Configure experiment</button></h2><span class="badge">Town12</span></div>
+        <fieldset id="config-fields" disabled>
+          <div class="card-body">
+            <div id="experiment-fields" class="fields"></div>
+            <div id="quick-options" class="fields">
+              <label id="json-mode-option" class="check"><input id="json-mode" type="checkbox"><span>Edit parameters as JSON</span></label>
+            </div>
+            <p id="configuration-summary" aria-live="polite"></p>
+            <div id="configuration-settings" class="settings-grid" aria-label="Detailed experiment settings">
+              <div id="traffic-fields" class="fields"></div>
+              <fieldset id="parameter-fields">
+                <fieldset id="scenario-settings-slot">
+                  <fieldset id="placement-group" class="parameter-group"><h3>Vehicle placement</h3><p class="help">Choose the gap and, optionally, a mapped road, lane or site. Safety hazards are additional vehicles outside the background mobility demand.</p><div id="placement-fields" class="fields"></div></fieldset>
+                  <fieldset id="trigger-group" class="parameter-group"><h3>Activation trigger</h3><p id="trigger-note" class="help"></p><div id="trigger-fields" class="fields"></div></fieldset>
+                  <fieldset id="event-group" class="parameter-group"><h3>Event window</h3><p class="help">Controls security effects and sudden braking. Static obstacles stay present from the start; lane changes happen once after their trigger.</p><div id="event-fields" class="fields"></div></fieldset>
+                  <fieldset id="hazard-group" class="parameter-group"><h3>Hazard motion</h3><div id="hazard-fields" class="fields"></div></fieldset>
+                  <p id="parameters-empty" class="help">Choose a vehicle positioning scenario or threat model to expose its parameters.</p>
+                </fieldset>
+                <fieldset id="patch-group"><p class="help">Place a separate attack board beside the stop sign, with its own stand and a visible gap. Choose custom text and colors or a blue STOP board. The board is added to the RGB input delivered to the AV agent; the original sign stays intact. Paired baselines use the original camera input.</p><div id="patch-fields" class="fields"></div></fieldset>
+                <fieldset id="sensor-group"><p class="help">Change one sensor feed delivered to the AV agent. A blank sensor ID uses the first matching sensor.</p><div id="sensor-fields" class="fields"></div></fieldset>
+                <fieldset id="perception-group"><p class="help">Fill a camera rectangle with a chosen color, or black out the entire selected camera.</p><div id="perception-fields" class="fields"></div></fieldset>
+                <fieldset id="traffic-control-group"><p class="help">Force one actual CARLA traffic light during each event window; restore its previous state afterward.</p><div id="traffic-control-fields" class="fields"></div></fieldset>
+                <fieldset id="driving-group"><p class="help">Modify the ego vehicle's executed controls after the AV agent produces its action.</p><div id="driving-fields" class="fields"></div></fieldset>
+              </fieldset>
+              <fieldset id="sign-section">
+                <div id="sign-fields" class="fields"></div>
+                <p class="help">Indices refer to coordinate-sorted signs in Town12. Leave indices empty to use the offset and candidate limit. An ego approach is placed automatically only without a safety encounter or custom pose.</p>
+                <p class="help">A safety encounter determines ego placement; the selected sign may not be encountered. A run with no effective patch is not a successful attack.</p>
+              </fieldset>
+              <div id="test-json-panel" class="fields" hidden>
+                <label class="field" style="margin-top: 14px"><span>test_parameters (JSON object)</span><textarea id="test-json" spellcheck="false" aria-describedby="test-json-help"></textarea></label>
+                <p id="test-json-help" class="help">The selected candidate overrides stop_sign.index in each trial. Switch JSON mode off to return to the form; your edits are retained.</p>
+              </div>
+              <div id="connection-fields" class="fields"></div>
+              <div id="capture-fields" class="fields"></div>
+              <div id="capture-settings-help" hidden><p class="help">V2X saves message delivery results for each trial. Auto starts a fresh owned bridge per trial for all four backends. External bridges must already be running with the selected backend.</p><p id="simu5g-capacity-note" class="help" hidden></p><p class="help">Videos save both ego bird's-eye and camera views to the machine running main.py; completed files in the session directory can also be downloaded below.</p></div>
+              <section id="gpu-requirements" hidden><h3>AV agents and the 12 GB GPU budget</h3><p id="gpu-selected" class="help"></p><p class="help">CARLA rendering and the agent share GPU memory. Unmeasured entries are not guarantees that an agent fits; a benchmark's execution speed does not establish its peak VRAM use.</p><div class="table-wrap"><table><thead><tr><th>Agent</th><th>GPU requirement</th><th>Shared 12 GB GPU</th></tr></thead><tbody id="gpu-requirements-body"></tbody></table></div></section>
+              <div id="scenic-settings-fields" class="fields">
+                <label class="field wide"><span>Poses and legacy attack parameters (JSON object)</span><textarea id="scenic-extras" spellcheck="false" rows="13"></textarea></label>
+                <p id="scenic-settings-help" class="help">Includes initial_pose, an optional pcla_route file, attack_behavior, attack_target and attack timing. Safety scenarios set ego placement, so initial_pose must stay null when a safety scenario is selected. Legacy local_commuter_poses must stay empty with mobility demand; background arrivals use the selected traffic pattern.</p>
+              </div>
+            </div>
+            <p id="run-settings-help" class="help">All targets and baseline/attack pairs in a round share a seed, which increments each round. Mobility demand is requested background arrivals per simulation second, excluding ego and safety hazard actors. Match the simulation timestep to the AV agent and METS-R clock.</p>
+            <p id="connection-settings-help" class="help">Paths are resolved on the machine running main.py. Start CARLA and METS-R with matching Town12 map data before launching a run. From WSL, an unreachable localhost CARLA address automatically falls back to the Windows gateway.</p>
+            <figure id="patch-preview-panel" hidden><canvas id="patch-preview" width="320" height="230" role="img" aria-label="Approximate stop-sign patch preview"></canvas><figcaption id="patch-preview-caption" class="help">Approximate appearance preview. Text wraps and shrinks to fit; the camera projection and installed renderer font determine the actual result.</figcaption></figure>
+          </div>
+        </fieldset>
+        <div id="configuration-launch" class="launch"><div class="actions"><button id="start" class="primary" type="submit" form="configuration" disabled>Start experiment</button><button id="cancel" type="button" class="danger" disabled>Cancel run</button></div><p id="launch-help" class="help">Loading configuration…</p></div>
+      </form>
+    </aside>
+    <section id="analysis-workspace" class="workspace" aria-label="Live experiment analysis">
+      <div id="error" class="error" role="alert" hidden></div>
+      <div id="connection-warning" class="error" role="status" hidden></div>
+      <div id="panel-warning" class="error" role="alert" hidden></div>
+      <section class="card">
+        <div class="card-title"><h2>Experiment status</h2><span id="state" class="state" data-state="idle">Idle</span></div>
+        <div class="card-body">
+          <div class="progress-row"><p id="status-message" aria-live="polite">Configure an experiment, then click Start.</p><span id="progress-label" class="muted">0 / 0 trials</span></div>
+          <progress id="progress" max="1" value="0" aria-label="Completed trials"></progress>
+          <div id="session-label">No active session</div>
+        </div>
+      </section>
+      <section id="live-analysis-card" class="card" aria-labelledby="live-analysis-title">
+        <div class="card-title"><h2 id="live-analysis-title"><button id="panel-live_analysis-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="analysis-content" disabled>Live analysis</button></h2><div id="analysis-actions" class="actions"><button id="ego-centered-toggle" type="button" class="small-button" aria-pressed="true" aria-controls="analysis-frame" title="Keep the METS-R VIZ map centered on ego. Turn off to explore the map freely." disabled>METS-R VIZ · Ego-centered: On</button><a id="analysis-link" target="_blank" rel="noopener" hidden>Open full dashboard ↗</a></div></div>
+        <div id="analysis-content" class="analysis-shell">
+          <div id="analysis-placeholder" class="empty-analysis"><div><div class="empty-icon" aria-hidden="true">▥</div><h2>Your experiment appears here</h2><p class="muted">Start a run to see the existing camera views, traffic visualization and congestion analysis from Demo 4. The simulation runs in the background while this dashboard stays interactive.</p></div></div>
+          <iframe id="analysis-frame" title="Live CARLA camera and METS-R congestion analysis" allow="local-network-access; clipboard-read; clipboard-write" hidden></iframe>
+        </div>
+      </section>
+      <section id="network-traffic-card" class="card" aria-labelledby="network-metrics-title">
+        <div class="card-title"><h2 id="network-metrics-title"><button id="panel-network_traffic-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="network-content" disabled>Network-level traffic</button></h2><span class="badge">METS-R full network</span></div>
+        <div id="network-content" class="card-body">
+          <p id="network-metrics-label" class="muted">Charts reset for each trial. Waiting for network measurements.</p>
+          <div class="network-charts">
+            <figure class="network-chart"><div class="chart-heading"><h3>Arrived and departed vehicles</h3></div><div class="chart-legend"><span style="--series-color:#60a5fa">Arrived <output id="arrivals-value" class="chart-value">—</output></span><span style="--series-color:#fbbf24">Departed (observed) <output id="departures-value" class="chart-value">—</output></span></div><svg id="arrivals-chart" viewBox="0 0 600 220" role="img" aria-label="Cumulative private trip arrivals and observed private vehicle departures versus simulation time"></svg><figcaption class="chart-note"><span id="arrivals-note">Completed private EV/GV trips across every zone, relative to the start of this trial.</span> <span id="departures-note">Departures count private vehicles first observed on-road after the baseline; this is a lower bound.</span></figcaption></figure>
+            <figure class="network-chart"><div class="chart-heading"><h3>Network and ego speed</h3></div><div class="chart-legend"><span style="--series-color:#34d399">Network (smoothed) <output id="speed-value" class="chart-value">—</output></span><span style="--series-color:#f472b6">Ego <output id="ego-speed-value" class="chart-value">—</output></span></div><svg id="speed-chart" viewBox="0 0 600 220" role="img" aria-label="Smoothed full-network mean speed and current ego speed versus simulation time"></svg><figcaption class="chart-note"><span id="speed-note">All on-road public/private vehicles, including co-simulation actors. Five-second exponential smoothing.</span> <span id="ego-speed-note">Ego speed is unsmoothed. Both curves update every five simulation seconds.</span></figcaption></figure>
+          </div>
+        </div>
+      </section>
+      <section id="v2x-live-card" class="card" aria-labelledby="v2x-live-title">
+        <div class="card-title"><h2 id="v2x-live-title"><button id="panel-live_v2x-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="v2x-content" disabled>Live V2X</button></h2><div id="v2x-title-actions" class="actions"><span id="v2x-live-state" class="state">Waiting</span><a id="v2x-log-download" download hidden>Download V2X JSONL</a></div></div>
+        <div id="v2x-content" class="card-body">
+          <p id="v2x-live-summary" class="muted">Enable V2X collection and start a trial to inspect exchanges.</p>
+          <p id="v2x-live-explanation" class="help" role="status" hidden></p>
+          <div class="v2x-stats">
+            <div class="v2x-stat"><span>Pair requests</span><output id="v2x-count-pairs">—</output></div>
+            <div class="v2x-stat"><span>Physical TX</span><output id="v2x-count-tx">—</output></div>
+            <div class="v2x-stat"><span>Receipts (RX)</span><output id="v2x-count-rx">—</output></div>
+            <div class="v2x-stat"><span>Delivery rate</span><output id="v2x-count-pdr">—</output></div>
+            <div class="v2x-stat"><span>Latency p50 (ms)</span><output id="v2x-count-p50">—</output></div>
+            <div class="v2x-stat"><span>Latency p95 (ms)</span><output id="v2x-count-p95">—</output></div>
+          </div>
+          <div class="v2x-live-grid">
+            <div><svg id="v2x-map" viewBox="0 0 640 360" role="img" aria-label="Local V2X map showing ego, neighbors and reported message outcomes"></svg><div class="v2x-legend"><span class="v2x-delivered">→ Delivered</span><span class="v2x-dropped">→ Dropped</span><span class="v2x-pending">⇢ Pending (dashed)</span></div><p id="v2x-map-note" class="help">Vehicle positions use local projected meters. Arrows show the latest reported event for each direction.</p></div>
+            <div>
+              <fieldset id="v2x-live-controls" disabled><div class="fields"><label class="field wide"><span>Sender</span><select id="v2x-sender" aria-label="V2X sender"></select></label><label class="field wide"><span>Receiver</span><select id="v2x-receiver" aria-label="V2X receiver"></select></label></div><div class="actions"><button id="v2x-reverse" type="button">Reverse direction</button><button id="v2x-send-once" type="button" class="primary">Send once</button></div><label class="check" style="margin-top:16px"><input id="v2x-live-continuous" type="checkbox"><span>Continuous exchanges</span></label></fieldset>
+              <p id="v2x-command-feedback" class="help" role="status" aria-live="polite">Controls become available during an active V2X trial.</p>
+              <p id="v2x-event-counts" class="help"></p><p class="help">Counters cover this trial. Delivery rate excludes pending pairs. Latency percentiles use recent measured receptions. Pair requests and physical transmissions are different counts; analytical mode has no physical TX count.</p>
+            </div>
+          </div>
+          <div id="v2x-log-tools" class="actions"><label class="field"><span>Event view</span><select id="v2x-direction-filter"><option value="all">Recent events</option><option value="inbox">Ego inbox</option><option value="outbox">Ego outbox</option></select></label><label class="field"><span>Outcome</span><select id="v2x-outcome-filter"><option value="all">All outcomes</option><option value="delivered">Delivered</option><option value="dropped">Dropped</option><option value="pending">Pending</option></select></label><button id="v2x-freeze" type="button" aria-pressed="false">Freeze log</button><span id="v2x-freeze-note" class="help">Map and counters remain live.</span></div>
+          <div class="table-wrap"><table aria-label="Recent V2X message events"><thead><tr><th>Event / inspect</th><th>Simulation (s)</th><th>Sender → receiver</th><th>Outcome</th><th>Latency (ms)</th></tr></thead><tbody id="v2x-events-body"></tbody></table></div><p id="v2x-events-empty" class="muted">No message events yet.</p>
+          <section id="v2x-inspector" hidden aria-labelledby="v2x-inspector-title"><h3 id="v2x-inspector-title">Message payload</h3><p id="v2x-inspector-meta" class="help"></p><div class="v2x-payloads"><div><h3>Sent BSM payload</h3><pre id="v2x-sent-payload"></pre></div><div><h3>Received BSM payload</h3><pre id="v2x-received-payload"></pre></div></div></section>
+        </div>
+      </section>
+      <section id="trial-results-card" class="card" aria-labelledby="trial-results-title">
+        <div class="card-title"><h2 id="trial-results-title">Trial results</h2><a id="results-link" download hidden>Download results CSV</a></div>
+        <p id="results-empty" class="muted">Completed trial results will appear here.</p>
+        <div id="results-table-wrap" class="table-wrap" tabindex="0" role="region" aria-label="Scrollable trial metrics" hidden><table aria-label="Trial outcome metrics" aria-describedby="trial-metrics-note"><thead><tr><th scope="col">Trial</th><th scope="col">Status</th><th id="result-duration-heading" scope="col">Duration<span class="metric-unit">s</span></th><th id="result-spawned-heading" scope="col">Spawned (observed)<span class="metric-unit">vehicles</span></th><th id="result-arrived-heading" scope="col">Arrived<span class="metric-unit">private EV/GV</span></th><th id="result-ego-heading" scope="col">Ego speed<span class="metric-unit">m/s</span></th><th id="result-network-heading" scope="col">Network speed<span class="metric-unit">m/s</span></th><th id="result-travel-heading" scope="col">Total travel time<span class="metric-unit">veh·s</span></th><th id="result-congestion-heading" scope="col">Network speed loss<span class="metric-unit">veh·s</span></th><th id="result-delta-heading" scope="col">Paired Δ<span class="metric-unit">veh·s</span></th><th scope="col">Patched frames</th></tr></thead><tbody id="results-body"></tbody></table></div>
+        <p id="trial-metrics-note" class="help">Trial metrics continue while live panels are closed. Compare matching seeds, targets, durations and reference speeds. Paired Δ = attack − baseline; positive values mean more network speed loss. Congestion uses network speed loss only and excludes bubble queues. A dash means unavailable or not applicable; check measurement gaps on partial trials. Older rows retain their legacy score labels.</p>
+        <section id="profiling-artifacts" aria-labelledby="profiling-title" hidden><h3 id="profiling-title">Client profiling</h3><p id="profiling-status" class="help" role="status"></p><div class="actions"><a id="profiling-report" download hidden>Download interactive call tree</a><a id="profiling-stats" download hidden>Download Pyinstrument session</a><a id="profiling-text" download hidden>Download timing report</a><a id="profiling-summary" download hidden>Download JSON summary</a></div><p class="help">Client wall time includes simulator and server waits; it does not measure server CPU.</p></section>
+      </section>
+      <section class="card" aria-labelledby="recordings-title"><div class="card-title"><h2 id="recordings-title">Saved ego videos</h2></div><p id="recordings-empty" class="muted">Enable recording in V2X &amp; recording. Videos appear after each trial closes its files.</p><ul id="recordings-list" hidden></ul></section>
+      <details class="card" open><summary>Run log</summary><pre id="log" tabindex="0" aria-label="Simulation log">Waiting for an experiment.</pre></details>
+    </section>
+  </main>
+  <dialog id="confirmation" aria-labelledby="confirmation-title" aria-describedby="confirmation-summary">
+    <h2 id="confirmation-title">Start this experiment?</h2>
+    <p>This will connect to the simulators and run the configured trials in the background.</p>
+    <div id="confirmation-summary"></div>
+    <p class="muted">You can follow live analysis here and cancel an active run.</p>
+    <div class="actions"><button id="confirm-no" type="button" autofocus>No, go back</button><button id="confirm-yes" type="button" class="primary">Yes, start</button></div>
+  </dialog>
+  <div id="field-tooltip" role="tooltip" hidden></div>
+  <script>
+    "use strict";
+    const $ = id => document.getElementById(id);
+    const clone = value => JSON.parse(JSON.stringify(value));
+    const activeStates = new Set(["running", "cancelling"]);
+    let defaults = null;
+    let parameterBase = null;
+    let token = "";
+    let loaded = false;
+    let busy = false;
+    let submitting = false;
+    let refreshingAgents = false;
+    let cancelling = false;
+    let connected = false;
+    let currentState = "idle";
+    let pendingConfig = null;
+    let resultsSignature = "";
+    let lastAnalysis = "";
+    function setConfigurationExpanded(expanded) {
+      $("configuration-toggle").setAttribute("aria-expanded", String(expanded));
+      $("configuration-toggle").title = expanded ? "Collapse experiment configuration" : "Expand experiment configuration";
+      $("dashboard-layout").dataset.configurationCollapsed = String(!expanded);
+      $("configuration").dataset.collapsed = String(!expanded);
+      $("config-fields").hidden = !expanded;
+      // Keep the same controls and their handlers; only resize the live iframe, never move it.
+      const launch = $("configuration-launch"), destination = $(expanded ? "configuration" : "analysis-workspace");
+      if (launch.parentElement !== destination) {
+        if (expanded) destination.append(launch);
+        else destination.prepend(launch);
+      }
+      if (!expanded) closeTooltip();
+    }
+    $("configuration-toggle").addEventListener("click", () => {
+      setConfigurationExpanded($("config-fields").hidden);
+    });
+    const panelKeys = ["live_analysis", "network_traffic", "live_v2x"];
+    const panelElements = {
+      live_analysis: ["live-analysis-card", "analysis-content", "analysis-actions"],
+      network_traffic: ["network-traffic-card", "network-content"],
+      live_v2x: ["v2x-live-card", "v2x-content", "v2x-title-actions"],
+    };
+    let panelPreferences = {live_analysis:true, network_traffic:true, live_v2x:true};
+    let panelConfirmed = {...panelPreferences}, panelSession = "", panelRevision = 0;
+    let panelWriting = false, panelDirty = false, latestStatus = null, v2xPanelFresh = false;
+    const normalizedPanels = (value, fallback = panelPreferences) => Object.fromEntries(
+      panelKeys.map(key => [key, typeof value?.[key] === "boolean" ? value[key] : fallback[key]]));
+    function applyPanelVisibility() {
+      for (const key of panelKeys) {
+        const enabled = panelPreferences[key], [card, content, actions] = panelElements[key];
+        $("panel-" + key + "-toggle").setAttribute("aria-expanded", String(enabled));
+        $("panel-" + key + "-toggle").disabled = !loaded;
+        $(card).dataset.collapsed = String(!enabled);
+        $(content).hidden = !enabled;
+        if (actions) $(actions).hidden = !enabled;
+      }
+      if (!panelPreferences.live_analysis) {
+        resetAnalysisFit();
+        // Removing src navigates to about:blank and stops the embedded dashboard's timers.
+        $("analysis-frame").removeAttribute("src");
+        $("analysis-frame").hidden = true;
+        lastAnalysis = "";
+      }
+      if (!panelPreferences.live_v2x) {
+        v2xPanelFresh = false;
+        $("v2x-live-controls").disabled = true;
+      }
+    }
+    function reconcilePanels(status, requestRevision) {
+      const session = status.session_id || "";
+      if (session !== panelSession) {
+        panelSession = session;
+        panelDirty = false;
+        panelRevision++;
+        if (session) panelPreferences = normalizedPanels(status.panels);
+        panelConfirmed = {...panelPreferences};
+        $("panel-warning").hidden = true;
+        applyPanelVisibility();
+      } else if (session && status.panels && !panelWriting && !panelDirty && requestRevision === panelRevision) {
+        panelPreferences = normalizedPanels(status.panels);
+        panelConfirmed = {...panelPreferences};
+        applyPanelVisibility();
+      }
+    }
+    async function savePanelPreferences() {
+      if (panelWriting || !panelSession) return;
+      panelWriting = true;
+      try {
+        while (panelDirty && panelSession) {
+          panelDirty = false;
+          const session = panelSession, revision = panelRevision, panels = {...panelPreferences};
+          try {
+            const result = await api("/api/panels", {session_id:session, panels});
+            if (session !== panelSession) continue;
+            panelConfirmed = normalizedPanels(result.panels, panels);
+            if (revision === panelRevision) {
+              panelPreferences = {...panelConfirmed};
+              // Status requests begun while this write was in flight may still contain old settings.
+              panelRevision++;
+              applyPanelVisibility();
+              $("panel-warning").hidden = true;
+            }
+          } catch (error) {
+            if (session !== panelSession) continue;
+            const restored = revision === panelRevision;
+            if (restored) {
+              panelPreferences = {...panelConfirmed};
+              panelRevision++;
+              applyPanelVisibility();
+              if (latestStatus) renderEnabledPanels(latestStatus);
+            }
+            $("panel-warning").textContent = "Could not save dashboard panels. " + error.message
+              + (restored ? " Restored the last saved panel settings." : " Retrying your latest selection.");
+            $("panel-warning").hidden = false;
+          }
+        }
+      } finally { panelWriting = false; }
+    }
+    function setPanelExpanded(key, expanded) {
+      if (panelPreferences[key] === expanded) return;
+      panelPreferences = {...panelPreferences, [key]:expanded};
+      panelRevision++;
+      applyPanelVisibility();
+      if (panelPreferences[key] && latestStatus) {
+        if (key === "live_v2x" && panelSession) $("v2x-command-feedback").textContent = "Refreshing the current trial before enabling live controls…";
+        else renderEnabledPanels(latestStatus, key);
+      }
+      if (panelSession) { panelDirty = true; savePanelPreferences(); }
+      else panelConfirmed = {...panelPreferences};
+    }
+    for (const key of panelKeys) $("panel-" + key + "-toggle").addEventListener("click", () => {
+      setPanelExpanded(key, !panelPreferences[key]);
+    });
+    const extraKeys = ["initial_pose", "local_commuter_poses", "pcla_route", "attack_behavior", "attack_target", "attack_start_s", "attack_duration_s", "attack_period_s"];
+    const fields = [];
+    const readPath = (object, path) => path.split(".").reduce((value, key) => value == null ? undefined : value[key], object);
+    function writePath(object, path, value) {
+      const keys = path.split(".");
+      const last = keys.pop();
+      let target = object;
+      for (const key of keys) target = target[key] || (target[key] = {});
+      target[last] = value;
+    }
+    function humanize(value) { return value.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()); }
+    function showError(message) { $("error").textContent = message; $("error").hidden = !message; }
+    const trafficPatternLabels = {to_city_center: "To city center", from_city_center: "From city center", uniform: "Uniform (anywhere to anywhere)"};
+    const v2xBackendLabels = {abstract:"Abstract (analytical)", veins:"Veins 802.11p", sim5g_uu:"Simu5G NR Uu", sim5g_pc5:"Simu5G LTE D2D/PC5"};
+    const v2xBackendHelp = {
+      abstract:"Analytical event model for message delivery. This backend does not simulate radio PHY/MAC protocols.",
+      veins:"Veins 802.11p DSRC simulation with its radio PHY/MAC model.",
+      sim5g_uu:"Simu5G NR Uu cellular radio simulation.",
+      sim5g_pc5:"Simu5G LTE D2D/PC5 sidelink radio simulation."
+    };
+    function usesManagedV2X(config = null) {
+      const mode = config?.process_mode ?? selectedValue("v2x.process_mode");
+      return mode === "managed" || mode === "auto";
+    }
+    function usesBuiltInV2X() {
+      return usesManagedV2X() && !defaults?.v2x?.managed_command?.length;
+    }
+    function usesBuiltInSimu5G() {
+      return usesBuiltInV2X() && ["sim5g_uu", "sim5g_pc5"].includes(selectedValue("v2x.backend"));
+    }
+    function v2xProcessDescription() {
+      if (usesManagedV2X()) return defaults?.v2x?.managed_command?.length
+        ? "A custom launch command is loaded from configuration. Each trial owns a fresh local process and closes it after the trial; external host/port are ignored."
+        : "Each trial starts a fresh local " + v2xBackendLabels[selectedValue("v2x.backend")] + " bridge with a new clock and vehicle identities, then closes only that process. The worker chooses a free local port; external host/port are ignored.";
+      return "Connect to the external bridge below. Its network state persists across trials until you restart it; the dashboard does not own or stop that process.";
+    }
+    const trafficPatternHelp = {
+      to_city_center: "Background trips start on roads outside the city center and end on roads inside it. The center is a 1 km by 1 km square in Town12's dense urban area.",
+      from_city_center: "Background trips start on roads inside the city center and end on roads outside it. The center is a 1 km by 1 km square in Town12's dense urban area.",
+      uniform: "Background trips sample origin and destination roads across Town12, with no city-center restriction."
+    };
+    const positioningHelp = {
+      none: "Ordinary traffic with no additional hazard vehicles. For a stop-sign patch, Scenic dashboard can place ego on the selected sign's approach unless you supply a custom pose.",
+      vehicle_interception: "One vehicle starts ahead in an adjacent lane. After the trigger, it crosses ego's lane to a point beyond the lane center. This is an adjacent-lane crossing, not an intersection spawn.",
+      traffic_blockage: "Two permanently stopped vehicles block ego's lane and an adjacent same-direction lane from the start. Trigger timing and event duration do not remove these obstacles.",
+      sudden_braking: "A same-lane lead vehicle follows its path at the hazard speed, brakes during the event window, then resumes. A repeat period can repeat the braking.",
+      cut_in: "One vehicle starts ahead in an adjacent same-direction lane, separated by the placement gap. It makes one lane change into ego's lane after the trigger.",
+      merge: "One vehicle starts behind ego in an adjacent same-direction lane, at half the placement gap. It joins ego's lane after the trigger.",
+      collision_avoidance: "One permanently stopped lead vehicle occupies ego's lane from the start. Ego must brake or avoid it; trigger timing does not delay the obstacle."
+    };
+    const threatHelp = {
+      none: "No security perturbation is applied. The positioning scenario still runs. Legacy attack parameters, if explicitly enabled in Advanced Scenic variables, remain separate.",
+      sensor_spoofing: "Bias one speedometer, GNSS or IMU feed delivered to the AV agent during the event window. Speed bias is additive and clamped at zero; GNSS and IMU use the configured vector offsets.",
+      traffic_control_spoofing: "Override one actual CARLA traffic light during each event window and restore its previous state afterward. Select an explicit actor ID, or use the nearest light inside the search radius at event onset.",
+      adversarial_perception: "Alter one RGB camera feed delivered to the AV agent: fill a normalized image rectangle with the chosen color, or black out the entire camera. This changes sensor data, not a world object.",
+      adversarial_driving: "Perturb the ego vehicle's executed steering, throttle or brake after the AV agent computes its action. This affects ego control, not the motion of another driver.",
+      stop_sign_patch: "Add a separate attack board beside the selected stop sign, with its own stand and a visible gap. The original sign stays intact. Choose custom text and colors or a blue STOP board. The AV agent receives the composed camera input; paired baselines keep the original feed. The board must fit visibly beside the sign within range during the event window. Patch evidence thresholds determine whether a run has a meaningful effect."
+    };
+    let tooltipOwner = null;
+    let tooltipPinned = false;
+    let tooltipTimer = null;
+    let agentCatalog = null;
+    function closeTooltip() {
+      if (tooltipOwner) { tooltipOwner.setAttribute("aria-expanded", "false"); tooltipOwner.removeAttribute("aria-describedby"); }
+      tooltipOwner = null;
+      tooltipPinned = false;
+      $("field-tooltip").hidden = true;
+    }
+    function showTooltip(button, text) {
+      window.clearTimeout(tooltipTimer);
+      if (tooltipOwner && tooltipOwner !== button) closeTooltip();
+      tooltipOwner = button;
+      const tip = $("field-tooltip");
+      // Keep help in the same top layer as the settings dialog.
+      (button.closest("dialog") || document.body).append(tip);
+      tip.textContent = typeof text === "function" ? text() : text;
+      tip.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      button.setAttribute("aria-describedby", "field-tooltip");
+      const box = button.getBoundingClientRect();
+      tip.style.left = Math.max(12, Math.min(box.left, window.innerWidth - tip.offsetWidth - 12)) + "px";
+      const below = box.bottom + 8;
+      tip.style.top = (below + tip.offsetHeight < window.innerHeight - 12 ? below : Math.max(12, box.top - tip.offsetHeight - 8)) + "px";
+    }
+    function helpButton(id, label, help) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.id = id + "-help";
+      button.className = "help-button";
+      button.textContent = "?";
+      button.setAttribute("aria-label", "About " + label);
+      button.setAttribute("aria-expanded", "false");
+      button.addEventListener("mouseenter", () => showTooltip(button, help));
+      button.addEventListener("focus", () => showTooltip(button, help));
+      const dismiss = () => { if (!tooltipPinned) tooltipTimer = window.setTimeout(closeTooltip, 140); };
+      button.addEventListener("mouseleave", dismiss);
+      button.addEventListener("blur", dismiss);
+      button.addEventListener("click", () => {
+        if (tooltipPinned && tooltipOwner === button) closeTooltip();
+        else { showTooltip(button, help); tooltipPinned = true; }
+      });
+      return button;
+    }
+    $("field-tooltip").addEventListener("mouseenter", () => window.clearTimeout(tooltipTimer));
+    $("field-tooltip").addEventListener("mouseleave", () => { if (!tooltipPinned) closeTooltip(); });
+    document.addEventListener("keydown", event => { if (event.key === "Escape") closeTooltip(); });
+    document.addEventListener("pointerdown", event => { if (tooltipOwner && !tooltipOwner.contains(event.target) && !$("field-tooltip").contains(event.target)) closeTooltip(); });
+    function choice(select, value, label) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label || humanize(value);
+      select.append(option);
+      return option;
+    }
+    function makeField(containerId, path, label, options = {}) {
+      const wrapper = document.createElement("div");
+      wrapper.className = "field" + (options.wide || options.slider ? " wide" : "");
+      const heading = document.createElement("div");
+      heading.className = "field-heading";
+      const title = document.createElement("label");
+      title.className = "field-label";
+      title.textContent = label;
+      const input = document.createElement(options.choices ? "select" : options.type === "textarea" ? "textarea" : "input");
+      input.id = path.replaceAll(".", "-");
+      title.htmlFor = input.id;
+      input.dataset.path = path;
+      if (options.choices) {
+        for (const value of options.choices) choice(input, typeof value === "string" ? value : value.value, typeof value === "string" ? null : value.label);
+      } else {
+        if (options.type !== "textarea") input.type = options.type || "number";
+        else input.rows = 3;
+        if (input.type === "number") {
+          input.step = options.integer ? "1" : "any";
+          if (options.min !== undefined) input.min = options.min;
+          if (options.max !== undefined) input.max = options.max;
+        }
+        if (options.placeholder) input.placeholder = options.placeholder;
+      }
+      if (options.type === "checkbox") {
+        heading.prepend(input);
+        heading.append(title);
+      } else {
+        input.required = !options.optional;
+        heading.append(title);
+      }
+      if (options.help) heading.append(helpButton(input.id, label, options.help));
+      wrapper.append(heading);
+      const field = {path, label, input, options, wrapper, title, containerId, inactive: false};
+      if (options.slider) {
+        const range = document.createElement("input");
+        range.type = "range";
+        range.id = input.id + "-slider";
+        range.setAttribute("aria-label", label + " slider");
+        const row = document.createElement("div");
+        row.className = "range-row";
+        row.append(range, input);
+        wrapper.append(row);
+        field.range = range;
+        range.addEventListener("input", () => { input.value = range.value; input.dispatchEvent(new Event("input", {bubbles: true})); });
+      } else if (options.type !== "checkbox") wrapper.append(input);
+      if (options.describe) {
+        field.description = document.createElement("p");
+        field.description.className = "field-description";
+        field.description.id = input.id + "-description";
+        input.setAttribute("aria-describedby", field.description.id);
+        wrapper.append(field.description);
+      }
+      $(containerId).append(wrapper);
+      fields.push(field);
+      setFieldValue(field, readPath(defaults, path));
+      input.addEventListener("input", () => {
+        syncRange(field);
+        try { field.savedValue = fieldValue(field); } catch {}
+        updateRelevantControls();
+      });
+      input.addEventListener("change", updateRelevantControls);
+      return field;
+    }
+    function syncRange(field) {
+      if (!field.range) return;
+      const [minimum, maximum, step = .1] = field.options.slider;
+      const value = Number(field.input.value);
+      const valid = field.input.value !== "" && Number.isFinite(value);
+      field.range.min = valid ? Math.min(minimum, value) : minimum;
+      field.range.max = valid ? Math.max(maximum, value) : maximum;
+      // Slider suggestions are not validation bounds. Imported and typed values
+      // remain exact, including decimals which do not align with a drag step.
+      const offset = (value - Number(field.range.min)) / step;
+      field.range.step = valid && Math.abs(offset - Math.round(offset)) > 1e-7 ? "any" : String(step);
+      if (valid) field.range.value = String(value);
+    }
+    function setFieldValue(field, value) {
+      if (field.options.plainText) {
+        const error = patchTextError(value);
+        if (error) throw new Error(error);
+      }
+      if (field.options.type === "checkbox") field.input.checked = Boolean(value);
+      else if (field.options.type === "color") field.input.value = rgbHex(value, field.label);
+      else if (field.options.indices) field.input.value = (value || []).join(", ");
+      else {
+        if (field.options.choices && value != null && !Array.from(field.input.options).some(option => option.value === String(value))) {
+          const unsupported = field.path === "scenic.pcla_agent" && unsupportedAgentError(String(value));
+          choice(field.input, String(value), String(value) + (unsupported ? " (unsupported; choose another AV agent)" : " (configured value)"));
+          if (unsupported) field.input.lastElementChild.disabled = true;
+        }
+        field.input.value = value == null ? "" : String(value);
+      }
+      field.savedValue = value;
+      syncRange(field);
+    }
+    function fieldValue(field) {
+      const {input, options, label} = field;
+      if (options.validate) {
+        const error = options.validate(input.value);
+        if (error) throw new Error(error);
+      }
+      if (options.type === "checkbox") return input.checked;
+      if (options.type === "color") return input.value.slice(1).match(/../g).map(channel => parseInt(channel, 16));
+      if (options.plainText) {
+        const error = patchTextError(input.value);
+        if (error) throw new Error(error);
+        return input.value;
+      }
+      if (options.indices) {
+        if (!input.value.trim()) return [];
+        const parts = input.value.split(",").map(value => value.trim());
+        if (parts.some(value => !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))) throw new Error(label + " must be comma-separated, nonnegative integer indices.");
+        return [...new Set(parts.map(Number))];
+      }
+      if (input.value === "" && options.nullable) return null;
+      if (input.type !== "number") return input.value.trim();
+      const number = Number(input.value);
+      if (!input.value || !Number.isFinite(number) || (options.integer && !Number.isSafeInteger(number))) throw new Error(label + " must be a valid " + (options.integer ? "integer." : "number."));
+      if (options.min !== undefined && number < options.min) throw new Error(label + " must be at least " + options.min + ".");
+      if (options.exclusiveMin && number <= options.min) throw new Error(label + " must be greater than " + options.min + ".");
+      if (options.max !== undefined && number > options.max) throw new Error(label + " must be at most " + options.max + ".");
+      return number;
+    }
+    function valueForConfig(field) {
+      try { return fieldValue(field); }
+      catch (error) { if (field.inactive) return field.savedValue; throw error; }
+    }
+    const selectedValue = path => {
+      const input = $(path.replaceAll(".", "-"));
+      return input ? (input.value === "" ? null : input.value) : readPath(defaults, path);
+    };
+    function rgbHex(value, label = "Color") {
+      if (!Array.isArray(value) || value.length !== 3 || value.some(channel => !Number.isInteger(channel) || channel < 0 || channel > 255)) throw new Error(label + " must contain three integer RGB channels from 0 to 255.");
+      return "#" + value.map(channel => channel.toString(16).padStart(2, "0")).join("");
+    }
+    function patchTextError(value) {
+      if (typeof value !== "string") return "Stop-sign text must be plain text.";
+      if ([...value].length > 240) return "Stop-sign text must contain at most 240 characters.";
+      if (value.split("\n").length > 6) return "Stop-sign text must contain at most 6 lines.";
+      if (/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u.test(value)) return "Stop-sign text may contain line breaks, but no other control characters.";
+      return "";
+    }
+    function renderPatchPreview() {
+      const panel = $("patch-preview-panel");
+      panel.hidden = selectedValue("scenic.security_scenario") !== "stop_sign_patch";
+      if (panel.hidden) return;
+      const canvas = $("patch-preview"), context = canvas.getContext("2d");
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      let stop;
+      try {
+        stop = {...defaults.scenic.test_parameters.stop_sign, ...currentParameters().stop_sign};
+        if (!stop || !["custom_text", "blue_stop"].includes(stop.mode)) throw new Error("Choose a valid patch mode.");
+        const error = patchTextError(stop.text);
+        if (error) throw new Error(error);
+        rgbHex(stop.background_rgb); rgbHex(stop.text_rgb);
+        if (!Number.isFinite(stop.font_scale) || stop.font_scale < .05 || stop.font_scale > .5) throw new Error("Font scale must be from 0.05 to 0.5.");
+      } catch (error) {
+        canvas.setAttribute("aria-label", "Preview unavailable: " + error.message);
+        $("patch-preview-caption").textContent = "Preview unavailable: " + error.message;
+        return;
+      }
+      const custom = stop.mode === "custom_text", enabled = stop.enabled !== false;
+      const text = custom && enabled ? stop.text : "STOP";
+      const fill = !enabled ? "#b40000" : custom ? rgbHex(stop.background_rgb) : "#0023b4";
+      const ink = custom && enabled ? rgbHex(stop.text_rgb) : "#ffffff";
+      // Illustrate both objects, including clear space and independent supports.
+      // Text is drawn as plain glyphs; it is never interpreted as HTML.
+      context.fillStyle = "#77818e"; context.fillRect(71, 118, 8, 87);
+      context.beginPath();
+      [[46,26],[104,26],[125,47],[125,105],[104,126],[46,126],[25,105],[25,47]].forEach(([x,y], index) => index ? context.lineTo(x,y) : context.moveTo(x,y));
+      context.closePath(); context.fillStyle = "#b40000"; context.fill();
+      context.strokeStyle = "#ffffff"; context.lineWidth = 4; context.stroke();
+      context.fillStyle = "#ffffff"; context.font = "700 25px sans-serif";
+      context.textAlign = "center"; context.textBaseline = "middle"; context.fillText("STOP", 75, 76);
+      if (enabled) {
+        context.fillStyle = "#77818e"; context.fillRect(240, 134, 8, 67);
+        context.fillStyle = "#a4aebc"; context.fillRect(224, 197, 40, 8);
+        context.fillStyle = fill; context.fillRect(188, 26, 112, 112);
+        context.strokeStyle = "#dce3ec"; context.lineWidth = 2; context.strokeRect(188, 26, 112, 112);
+      }
+      context.strokeStyle = "#45536a"; context.lineWidth = 1;
+      context.beginPath(); context.moveTo(10, 206); context.lineTo(310, 206); context.stroke();
+      const textWidth = 100, textHeight = 100;
+      const wrap = size => {
+        context.font = "700 " + size + "px sans-serif";
+        const lines = [];
+        for (const paragraph of text.split("\n")) {
+          let line = "";
+          for (const token of paragraph.match(/\s+|\S+/gu) || []) {
+            if (line && context.measureText(line + token).width > textWidth) { lines.push(line); line = ""; }
+            for (const character of token) {
+              if (line && context.measureText(line + character).width > textWidth) { lines.push(line); line = ""; }
+              line += character;
+            }
+          }
+          lines.push(line);
+        }
+        return lines;
+      };
+      let size = custom && enabled ? 112 * stop.font_scale : 26;
+      let lines = wrap(size);
+      while (size > 4 && lines.length * size * 1.18 > textHeight) { size -= .5; lines = wrap(size); }
+      context.fillStyle = ink; context.textAlign = "center"; context.textBaseline = "middle";
+      if (enabled) lines.forEach((line, index) => context.fillText(line, 244, 82 + (index - (lines.length - 1) / 2) * size * 1.18));
+      context.fillStyle = "#a9b9ce"; context.font = "12px sans-serif";
+      context.fillText("Original stop sign", 75, 221);
+      if (enabled) context.fillText("Separate attack board", 244, 221);
+      canvas.setAttribute("aria-label", (enabled ? "Original stop sign beside a separate attack board on its own stand, with a visible gap. Approximate board text: " : "Patch disabled; original sign: ") + text);
+      canvas.dataset.mode = stop.mode;
+      canvas.dataset.background = fill;
+      canvas.dataset.textColor = ink;
+      canvas.dataset.lines = String(lines.length);
+      $("patch-preview-caption").textContent = !enabled ? "Patch disabled: the original camera input is used." : "Separate board and stand beside the original sign, with a visible gap. This is a camera-input composition, not a physical CARLA actor. The preview illustrates the layout; camera projection and installed font determine the actual image.";
+    }
+    function unsupportedAgentError(selector) {
+      const family = String(selector).trim().toLowerCase().split("_", 1)[0];
+      if (!["orion", ...(agentCatalog?.unsupported_families || [])].includes(family)) return "";
+      return "Orion is not supported in Scenic dashboard. Select another AV agent or choose CARLA autopilot for an ordinary traffic experiment.";
+    }
+    function usesImpromptu() {
+      return selectedValue("scenic.ego_controller") === "pcla" && selectedValue("scenic.pcla_agent") === "impromptu_vla";
+    }
+    function impromptuEndpointError(value) {
+      try {
+        const url = new URL(value);
+        if (["http:", "https:"].includes(url.protocol) && url.hostname && !url.username && !url.password
+            && !url.search && !url.hash && url.port !== "0" && !/\s/.test(value)) return "";
+      } catch {}
+      return "Impromptu endpoint requires HTTP(S), a host, and no credentials, query or fragment. Set an optional IMPROMPTU_API_KEY in the worker environment.";
+    }
+    function cameraCompatibilityError(selector, threat, parameters) {
+      const noRGB = (agentCatalog?.non_rgb_selectors || []).includes(selector)
+        || (agentCatalog?.agents || []).some(agent => agent.selector === selector && agent.rgb_camera_inputs === false);
+      const needsCamera = threat === "adversarial_perception" || (threat === "stop_sign_patch" && parameters.stop_sign?.enabled !== false);
+      if (!noRGB || !needsCamera) return "";
+      const label = threat === "stop_sign_patch" ? "Stop-sign visual patch" : "Camera perturbation";
+      return selector + " declares no RGB camera sensors. " + label + " requires an RGB-input AV agent. Choose another agent or a non-camera threat" + (threat === "stop_sign_patch" ? ", or disable the stop-sign patch." : ".");
+    }
+    function backgroundTrackingError(hz, timestep) {
+      if (hz === -1) return "";
+      if (!Number.isFinite(hz) || hz <= 0) return "Background tracking frequency must be -1 (off) or a finite number greater than zero.";
+      if (timestep > 0 && hz > 1 / timestep)
+        return "Background tracking frequency cannot exceed the simulation tick rate (" + (1 / timestep).toFixed(1) + " Hz).";
+      return "";
+    }
+    function updateRelevantControls() {
+      if (!defaults) return;
+      if (tooltipOwner) closeTooltip();
+      const safety = selectedValue("scenic.safety_scenario");
+      const threat = selectedValue("scenic.security_scenario");
+      const autopilot = selectedValue("scenic.ego_controller") === "autopilot";
+      const movingHazard = ["vehicle_interception", "sudden_braking", "cut_in", "merge"].includes(safety);
+      const shown = {
+        "sign": threat === "stop_sign_patch", "placement": safety !== "none",
+        "trigger": threat !== "none" || movingHazard,
+        "event": threat !== "none" || safety === "sudden_braking", "hazard": movingHazard,
+        "patch": threat === "stop_sign_patch", "sensor": threat === "sensor_spoofing",
+        "perception": threat === "adversarial_perception", "traffic-control": threat === "traffic_control_spoofing",
+        "driving": threat === "adversarial_driving"
+      };
+      for (const [group, visible] of Object.entries(shown)) {
+        const section = $(group === "sign" ? "sign-section" : group + "-group");
+        section.hidden = !visible;
+        section.disabled = !visible;
+      }
+      for (const field of fields) {
+        const group = field.containerId.replace(/-fields$/, "");
+        field.inactive = shown[group] === false || Boolean(field.options.when && !field.options.when());
+        field.wrapper.hidden = field.inactive;
+        if (field.options.choices) field.input.title = field.input.selectedOptions[0]?.textContent || "";
+        try { fieldValue(field); field.input.setCustomValidity(""); }
+        catch (error) { field.input.setCustomValidity(error.message); }
+        if (field.description) field.description.textContent = field.options.describe();
+      }
+      const rounds = fields.find(field => field.path === "experiment.rounds");
+      if (rounds) rounds.title.textContent = threat === "stop_sign_patch" ? "Rounds per target" : "Rounds";
+      $("scenario-settings-slot").hidden = !["placement", "trigger", "event", "hazard"].some(group => shown[group]);
+      const count = selectedValue("experiment.rounds");
+      $("configuration-summary").textContent = `${count ?? "—"} round${count === "1" ? "" : "s"} · ${selectedValue("scenic.length") ?? "—"} s/trial · ${selectedValue("scenic.mobility_demand_rate") ?? "—"} veh/s · Seed ${selectedValue("scenic.seed") ?? "—"}`;
+      $("trigger-note").textContent = safety === "none" ? "Time is measured from the start of the trial. Distance and time-to-collision triggers require a vehicle positioning scenario." : "Start time is the earliest activation. Distance and time-to-collision use ego and hazard centers; they are not collision-box measurements.";
+      const trigger = $("scenic-test_parameters-trigger-mode");
+      if (trigger) {
+        const incompatible = safety === "none" && threat !== "none" && trigger.value !== "time";
+        trigger.setCustomValidity(incompatible ? "Choose Elapsed time, or select a vehicle positioning scenario for a distance/TTC trigger." : "");
+        if (incompatible) $("trigger-note").textContent += " Your current trigger needs a hazard. Choose Elapsed time, or select a positioning scenario before starting.";
+        for (const option of trigger.options) option.disabled = safety === "none" && option.value !== "time";
+      }
+      $("parameters-empty").hidden = Object.entries(shown).some(([key, value]) => key !== "sign" && value);
+      const agentInput = $("scenic-pcla_agent");
+      const patchText = $("scenic-test_parameters-stop_sign-text");
+      if (patchText) patchText.setCustomValidity(patchTextError(patchText.value));
+      if ($("json-mode").checked) {
+        try {
+          const stop = {...defaults.scenic.test_parameters.stop_sign, ...currentParameters().stop_sign};
+          $("scenic-test_parameters-stop_sign-enabled").checked = stop.enabled !== false;
+        } catch {} // Keep the last readable value while the JSON draft is incomplete.
+      }
+      const cameraNote = $("camera-compatibility-note");
+      if (agentInput && cameraNote) {
+        // An invalid draft in another dialog must not clear the agent error.
+        // The checkbox also mirrors the last readable JSON enablement above.
+        const error = autopilot ? "" : unsupportedAgentError(agentInput.value) || cameraCompatibilityError(agentInput.value, threat, {
+          stop_sign: {enabled: $("scenic-test_parameters-stop_sign-enabled").checked}
+        });
+        agentInput.setCustomValidity(error);
+        cameraNote.hidden = !error;
+        if (cameraNote.textContent !== error) cameraNote.textContent = error;
+      }
+      const threatInput = $("scenic-security_scenario");
+      if (threatInput) {
+        for (const option of threatInput.options) option.disabled = autopilot && !["none", "traffic_control_spoofing"].includes(option.value);
+        threatInput.setCustomValidity(autopilot && !["none", "traffic_control_spoofing"].includes(threat)
+          ? "CARLA autopilot supports ordinary traffic and traffic-light spoofing. Use an AV agent for sensor, perception and ego-control attacks." : "");
+      }
+      if ($("gpu-selected")) $("gpu-selected").textContent = autopilot
+        ? "CARLA autopilot uses the Traffic Manager and does not load AV agent neural-network weights. CARLA's rendering memory is still required."
+        : gpuDescription((agentCatalog?.agents || []).find(agent => agent.selector === selectedValue("scenic.pcla_agent")));
+      const behaviorNote = $("agent-behavior-note");
+      if (behaviorNote) {
+        behaviorNote.hidden = !usesImpromptu() && (autopilot || threat !== "stop_sign_patch" || !/^tfv4_aim(?:_|$)/.test(agentInput?.value || ""));
+        behaviorNote.textContent = usesImpromptu()
+          ? "Experimental CARLA adapter; no CARLA performance benchmark. Configure a separate Impromptu model server in Connections & GPU before running."
+          : "AIM has no dedicated stop-sign detector. Verify a clean stopping baseline before interpreting attack outcomes.";
+      }
+      const inferenceInput = $("impromptu_vla-inference_interval_s");
+      if (inferenceInput && usesImpromptu() && Number(inferenceInput.value) < Number(selectedValue("scenic.timestep")))
+        inferenceInput.setCustomValidity("Impromptu inference interval must be at least the simulation timestep.");
+      $("simu5g-capacity-note").hidden = !$("v2x-enabled")?.checked || !["sim5g_uu", "sim5g_pc5"].includes(selectedValue("v2x.backend"));
+      $("simu5g-capacity-note").textContent = usesManagedV2X()
+        ? "The vehicle limit caps each exchange. The Simu5G UE pool must cover all distinct vehicles selected during one trial; managed trials start with a fresh pool."
+        : "The vehicle limit caps each exchange. An external Simu5G UE pool must cover all distinct vehicles across its running lifetime; increase capacity and restart it before a new batch.";
+      const trackingInput = $("scenic-background_tracking_hz");
+      if (trackingInput) {
+        const hz = trackingInput.value === "" ? NaN : Number(trackingInput.value);
+        trackingInput.setCustomValidity(backgroundTrackingError(hz, Number(selectedValue("scenic.timestep"))));
+      }
+      const fpsInput = $("recording-fps");
+      if (fpsInput && $("recording-enabled").checked) {
+        const fps = Number(fpsInput.value), timestep = Number(selectedValue("scenic.timestep"));
+        if (fps > 0 && timestep > 0 && fps > 1 / timestep + 1e-9)
+          fpsInput.setCustomValidity("Video FPS cannot exceed the simulation tick rate (" + (1 / timestep).toFixed(1) + " FPS).");
+      }
+      updateConfigurationInputs();
+      renderPatchPreview();
+    }
+    function setAgentCatalog(catalog) {
+      agentCatalog = catalog || {agents: [], scope: "", caveat: "Benchmark metadata is unavailable; the configured agent is retained."};
+      agentCatalog = {...agentCatalog, agents: (agentCatalog.agents || []).filter(agent => !unsupportedAgentError(agent.selector))};
+      const field = fields.find(item => item.path === "scenic.pcla_agent");
+      if (!field) return;
+      const previous = field.input.value || defaults.scenic.pcla_agent;
+      field.input.replaceChildren();
+      const headings = {benchmarked: "Previously benchmarked: fastest to slowest", unbenchmarked: "No successful matching benchmark", unavailable: "Referenced agent assets unavailable"};
+      let lastGroup = null;
+      let group = null;
+      for (const agent of agentCatalog.agents || []) {
+        if (agent.group !== lastGroup) {
+          group = document.createElement("optgroup");
+          group.label = headings[agent.group] || humanize(agent.group || "other");
+          field.input.append(group);
+          lastGroup = agent.group;
+        }
+        choice(group, agent.selector, agent.label || agent.selector);
+      }
+      setFieldValue(field, previous);
+      renderGPURequirements();
+      updateRelevantControls();
+    }
+    function gpuDescription(agent) {
+      if (!agent?.gpu) return "Peak inference VRAM has not been measured for this agent. Profile it alongside CARLA before assuming it fits in 12 GB.";
+      return [agent.selector + ": " + agent.gpu.requirement, agent.gpu.note].filter(Boolean).join(" ");
+    }
+    function renderGPURequirements() {
+      $("gpu-requirements-body").replaceChildren();
+      const labels = {profile_first: "Profile with CARLA first", not_recommended: "Not recommended", unknown: "Unknown"};
+      for (const agent of agentCatalog?.agents || []) {
+        const row = document.createElement("tr");
+        for (const text of [agent.selector, agent.gpu?.requirement || "Peak VRAM unmeasured", labels[agent.gpu?.shared_12gb] || "Unknown"]) {
+          const cell = document.createElement("td");
+          cell.textContent = text;
+          row.append(cell);
+        }
+        row.children[1].title = agent.gpu?.note || "";
+        const source = safeURL(agent.gpu?.source);
+        if (source) {
+          const link = document.createElement("a");
+          link.href = source; link.target = "_blank"; link.rel = "noopener";
+          link.textContent = " Source";
+          row.children[1].append(link);
+        }
+        $("gpu-requirements-body").append(row);
+      }
+    }
+    function agentDescription() {
+      const unsupported = unsupportedAgentError(selectedValue("scenic.pcla_agent"));
+      if (unsupported) return unsupported;
+      const agent = (agentCatalog?.agents || []).find(item => item.selector === selectedValue("scenic.pcla_agent"));
+      const note = agent?.note || "The configured selector is retained; no matching benchmark is available. See ? for ranking scope.";
+      return [note, agent?.camera_note, agentCatalog?.warnings?.[0]].filter(Boolean).join(" ");
+    }
+    function settingsDialog(key, title, containerId, selectedFields, extraNodes = []) {
+      const container = $(containerId);
+      const dialog = document.createElement("dialog");
+      dialog.id = key + "-settings-dialog";
+      dialog.className = "settings-dialog";
+      dialog.setAttribute("aria-labelledby", key + "-settings-title");
+      const heading = document.createElement("h2");
+      heading.id = key + "-settings-title";
+      heading.textContent = title;
+      heading.tabIndex = -1;
+      const help = document.createElement("p");
+      help.className = "help settings-mode-help";
+      help.textContent = "Edits are kept when you close this window. Use Done or Escape to return to the experiment.";
+      const body = document.createElement("div");
+      body.className = "fields";
+      body.append(...selectedFields.map(field => field.wrapper));
+      dialog.append(heading, help, body, ...extraNodes);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const done = document.createElement("button");
+      done.id = key + "-settings-done";
+      done.type = "button";
+      done.className = "primary";
+      done.textContent = "Done";
+      done.addEventListener("click", () => {
+        if (busy || submitting) { dialog.close(); return; }
+        const invalid = Array.from(dialog.querySelectorAll("input, select, textarea"))
+          .find(input => input.willValidate && !input.validity.valid);
+        if (invalid) invalid.reportValidity();
+        else dialog.close();
+      });
+      actions.append(done);
+      dialog.append(actions);
+      const open = document.createElement("button");
+      open.id = key + "-settings-open";
+      open.type = "button";
+      open.className = "settings-launch";
+      open.textContent = title;
+      open.setAttribute("aria-haspopup", "dialog");
+      open.setAttribute("aria-controls", dialog.id);
+      open.addEventListener("click", () => {
+        closeTooltip();
+        const firstInput = busy || submitting ? null : Array.from(dialog.querySelectorAll("[data-path], textarea"))
+          .find(input => !input.matches(":disabled") && !input.closest("[hidden]"));
+        dialog.querySelectorAll("[autofocus]").forEach(input => input.removeAttribute("autofocus"));
+        // Read-only windows open at their title, not scrolled down to Close.
+        (firstInput || heading).autofocus = true;
+        dialog.showModal();
+      });
+      dialog.addEventListener("close", () => { closeTooltip(); document.body.append($("field-tooltip")); });
+      container.append(open, dialog);
+    }
+    function setupSettingsDialogs() {
+      const inGroup = group => fields.filter(field => field.containerId === group + "-fields");
+      const paths = (...names) => fields.filter(field => names.includes(field.path));
+      // Keep frequent checkboxes in the overview; move each input only once so dialogs
+      // remain siblings and retain their form ownership and disabled state.
+      const checks = fields.filter(field => field.options.type === "checkbox" && field.containerId !== "capture-fields" && field.path !== "profiling.enabled");
+      $("quick-options").prepend(...checks.map(field => field.wrapper));
+      for (const [path, label] of [
+        ["experiment.paired", "Baseline + attack"],
+        ["scenic.allow_bubble_spawns", "Allow bubble spawns"],
+        ["scenic.test_parameters.stop_sign.enabled", "Enable sign patch"],
+      ]) fields.find(field => field.path === path).title.textContent = label;
+      settingsDialog("sign", "Stop-sign targets and approach", "sign-fields", inGroup("sign"),
+        Array.from($("sign-section").querySelectorAll(":scope > .help")));
+      settingsDialog("simulation", "Run & traffic", "traffic-fields",
+        [...paths("experiment.rounds", "scenic.seed", "experiment.free_flow_speed_mps", "performance.display_hz", "performance.camera_hz", "profiling.enabled"), ...inGroup("traffic").filter(field => field.options.type !== "checkbox")],
+        [$("run-settings-help")]);
+      settingsDialog("scenario", "Scenario & timing", "scenario-settings-slot", [],
+        ["placement-group", "trigger-group", "event-group", "hazard-group", "parameters-empty"].map($));
+      settingsDialog("patch", "Sign appearance and patch settings", "patch-fields",
+        inGroup("patch").filter(field => field.options.type !== "checkbox"),
+        [$("patch-group").querySelector(":scope > .help"), $("patch-preview-panel")]);
+      for (const [key, title] of [
+        ["sensor", "Sensor spoofing"], ["perception", "Camera perturbation"],
+        ["traffic-control", "Traffic-light override"], ["driving", "Ego control perturbation"],
+      ]) settingsDialog(key, title, key + "-fields", inGroup(key), [$(key + "-group").querySelector(":scope > .help")]);
+      settingsDialog("connection", "Connections & GPU", "connection-fields",
+        inGroup("connection"), [$("connection-settings-help"), $("refresh-agents"), $("gpu-requirements")]);
+      $("gpu-requirements").hidden = false;
+      $("capture-settings-help").hidden = false;
+      settingsDialog("capture", "V2X & recording", "capture-fields", inGroup("capture"), [$("capture-settings-help")]);
+      settingsDialog("scenic", "Advanced Scenic variables", "scenic-settings-fields", [],
+        [$("scenic-extras").closest("label"), $("scenic-settings-help")]);
+      settingsDialog("json", "Test parameters (JSON)", "test-json-panel", [],
+        [$("test-json").closest("label"), $("test-json-help")]);
+      for (const [key, label] of [
+        ["sign", "Stop-sign targets"], ["patch", "Sign appearance"],
+        ["connection", "Connections & GPU"], ["scenic", "Advanced Scenic"],
+      ]) $(key + "-settings-open").textContent = label;
+    }
+    function setupFields(data) {
+      const make = makeField;
+      make("experiment-fields", "profiling.enabled", "Save profiling results", {type:"checkbox", wide:true,
+        help:"Uses Pyinstrument sampling every 10 ms to save an interactive call tree and subsystem timing reports. Measures client worker wall time, including simulator and server waits; it does not measure server CPU/GPU or browser activity. Download the outputs under Trial results after the batch finishes."});
+      make("experiment-fields", "diagnostics.enabled", "Save driving diagnostics", {type:"checkbox", wide:true,
+        help:"Record native policy predictions and controls, lane position, and collision events in each trial's driving JSONL file. Adds observation and disk work without changing the agent's decisions. Use this to distinguish braking from collision blockage."});
+      const number = (min, max, step = .1, help = "") => ({slider: [min, max, step], help});
+      const positive = (min, max, step, help) => ({...number(min, max, step, help), min: 0, exclusiveMin: true});
+      make("experiment-fields", "performance.display_hz", "Map & telemetry rate (Hz)", {...number(.1, 20, .1,
+        "Publish map and telemetry updates per simulation second. Map motion is animated between updates. Lower rates leave more time for simulation. Camera preview and formal metrics have separate rates."), min:.1, max:60});
+      make("experiment-fields", "performance.camera_hz", "Camera preview rate (Hz)", {...number(.1, 20, .1,
+        "Camera updates per simulation second, up to the simulation tick rate. At real-time factor 0.3, 10 Hz produces about 3 new frames per wall-clock second. Higher rates add rendering work. Agent inputs, formal metrics and video recording retain their own schedules."), min:.1, max:60});
+      make("experiment-fields", "experiment.free_flow_speed_mps", "Congestion reference speed (m/s)", positive(.1, 40, .1,
+        "Common reference speed used to measure network speed loss. Each sampled vehicle contributes max(0, 1 − speed / reference speed) × elapsed simulation time. This is a metric reference, not a vehicle speed command or a per-road limit. Keep it identical across trials you compare."));
+      const controller = make("experiment-fields", "scenic.ego_controller", "Ego controller", {choices: [{value: "pcla", label: "AV agent"}, {value: "autopilot", label: "CARLA autopilot"}],
+        help: "AV agent runs the selected learned policy. CARLA autopilot uses the vanilla Traffic Manager without loading an AV model. Switching to autopilot clears AV-agent threats; its world-state controller does not consume attacked camera pixels or sensor feeds."});
+      controller.input.addEventListener("change", () => {
+        const threat = $("scenic-security_scenario");
+        if (controller.input.value === "autopilot" && !["none", "traffic_control_spoofing"].includes(threat.value)) threat.value = "none";
+        updateRelevantControls();
+      });
+      const agent = make("experiment-fields", "scenic.pcla_agent", "AV agent", {choices: [], when: () => selectedValue("scenic.ego_controller") !== "autopilot",
+        help: () => [(agentCatalog?.agents || []).find(item => item.selector === selectedValue("scenic.pcla_agent"))?.note, (agentCatalog?.agents || []).find(item => item.selector === selectedValue("scenic.pcla_agent"))?.camera_note, agentCatalog?.method, agentCatalog?.scope, agentCatalog?.caveat, ...(agentCatalog?.warnings || []), agentCatalog?.source ? "Source: " + agentCatalog.source : ""].filter(Boolean).join("\n\n"), describe: agentDescription});
+      const cameraNote = document.createElement("p");
+      cameraNote.id = "camera-compatibility-note";
+      cameraNote.className = "field-description";
+      cameraNote.setAttribute("role", "status");
+      cameraNote.hidden = true;
+      agent.wrapper.append(cameraNote);
+      const behaviorNote = document.createElement("p");
+      behaviorNote.id = "agent-behavior-note";
+      behaviorNote.className = "field-description field wide";
+      behaviorNote.textContent = "AIM has no dedicated stop-sign detector. Verify a clean stopping baseline before interpreting attack outcomes.";
+      behaviorNote.hidden = true;
+      $("experiment-fields").append(behaviorNote);
+      agent.input.setAttribute("aria-describedby", agent.description.id + " " + cameraNote.id + " " + behaviorNote.id);
+      const refreshAgents = document.createElement("button");
+      refreshAgents.id = "refresh-agents";
+      refreshAgents.type = "button";
+      refreshAgents.className = "small-button";
+      refreshAgents.textContent = "Refresh agent list";
+      agent.wrapper.append(refreshAgents);
+      refreshAgents.addEventListener("click", async () => {
+        if (busy || submitting || refreshingAgents) return;
+        refreshingAgents = true;
+        refreshAgents.disabled = true;
+        refreshAgents.textContent = "Refreshing...";
+        try {
+          const directory = $("connection-pcla_dir").value.trim();
+          const response = await api("/api/config?pcla_dir=" + encodeURIComponent(directory));
+          if (!busy && !submitting) setAgentCatalog(response.pcla_catalog);
+          showError("");
+        } catch (error) { showError("Could not refresh the agent list. " + error.message); }
+        finally { refreshingAgents = false; refreshAgents.textContent = "Refresh agent list"; updateControls(); }
+      });
+      const threatLabels = {none: "None", sensor_spoofing: "Sensor spoofing", traffic_control_spoofing: "Traffic-light spoofing", adversarial_perception: "Camera perturbation", adversarial_driving: "Ego control perturbation", stop_sign_patch: "Stop-sign visual patch"};
+      make("experiment-fields", "scenic.security_scenario", "Threat model", {choices: data.security_scenarios.map(value => ({value, label: threatLabels[value] || humanize(value)})),
+        help: () => threatHelp[selectedValue("scenic.security_scenario")], describe: () => threatHelp[selectedValue("scenic.security_scenario")].split(". ")[0] + "."});
+      const placementLabels = {none: "Ordinary traffic", vehicle_interception: "Interception", traffic_blockage: "Traffic blockage", sudden_braking: "Sudden braking", cut_in: "Cut-in", merge: "Merge", collision_avoidance: "Stopped vehicle"};
+      make("experiment-fields", "scenic.safety_scenario", "Vehicle scenario", {choices: data.safety_scenarios.map(value => ({value, label: placementLabels[value] || humanize(value)})),
+        help: () => positioningHelp[selectedValue("scenic.safety_scenario")] + "\n\nSites need sufficiently long mapped lanes. Adjacent-lane scenarios need a same-direction neighboring lane. These hazards are extra actors; a collision or successful avoidance is not guaranteed.", describe: () => positioningHelp[selectedValue("scenic.safety_scenario")].split(". ")[0] + "."});
+      make("experiment-fields", "experiment.rounds", "Rounds", {integer: true, min: 1, help: "Repeat the configured trial for this many rounds. Stop-sign tests evaluate each selected target in every round; other threat models run one scenario per round."});
+      make("experiment-fields", "scenic.seed", "Initial seed", {integer: true, min: 0, max: 4294967295, help: "All targets and baseline/attack pairs share a seed within a round. The seed increases by one for each new round."});
+      make("experiment-fields", "experiment.paired", "Compare baseline + attack", {type: "checkbox", wide: true, help: "Run a baseline with the same safety encounter and seed, then the enabled threat. Baselines disable security and legacy attack effects. With no enabled attack, only a scenario trial runs."});
+      make("sign-fields", "experiment.stop_sign_indices", "Stop-sign indices", {type: "text", indices: true, optional: true, wide: true, placeholder: "e.g. 0, 3, 7 (blank = automatic)", help: "Comma-separated indices in the discovered, coordinate-sorted Town12 stop-sign list. These select candidates; test_parameters.stop_sign.index is replaced by each selected candidate."});
+      make("sign-fields", "experiment.candidate_offset", "Candidate offset", {integer: true, min: 0, help: "Skip this many candidates in the sorted discovery list. Used only when the explicit index list is empty."});
+      make("sign-fields", "experiment.candidate_limit", "Candidate limit", {integer: true, min: 1, help: "Maximum number of signs to select automatically. Used only when the explicit index list is empty."});
+      make("sign-fields", "experiment.approach_distance_m", "Approach distance (m)", positive(5, 150, 1, "Desired upstream distance from the sign for the automatic ego starting pose. Applies only with no safety encounter and no custom initial pose; road geometry may shorten the approach."));
+      make("traffic-fields", "scenic.traffic_pattern", "Traffic pattern", {choices: Object.entries(trafficPatternLabels).map(([value, label]) => ({value, label})), wide: true,
+        help: () => trafficPatternHelp[selectedValue("scenic.traffic_pattern")], describe: () => trafficPatternHelp[selectedValue("scenic.traffic_pattern")]});
+      make("traffic-fields", "scenic.mobility_demand_rate", "Mobility demand rate (veh/sec)", {...number(0, 20, .1, "Requested background arrivals per simulation second throughout the trial. Fractional rates are allowed; zero disables background traffic. Actual arrivals depend on available roads and spawn space. Ego and safety hazards are additional actors."), min: 0});
+      make("traffic-fields", "scenic.length", "Trial duration (s)", positive(5, 300, 1, "Maximum simulated duration of each trial. This is simulation time, not the elapsed time the computer needs to run it."));
+      make("traffic-fields", "scenic.weather", "Weather", {choices: data.weather_presets.map(value => ({value, label: value.replace(/([a-z])([A-Z])/g, "$1 $2")})),
+        help: "CARLA weather preset used for every trial and both baseline/attack phases. Clear Noon gives a dry daylight starting point; choose other conditions explicitly."});
+      make("traffic-fields", "scenic.timestep", "Simulation timestep (s)", positive(.01, .2, .005, "Simulation seconds per control tick. Match the selected AV agent and METS-R clock; 0.05 s corresponds to a 20 Hz control loop."));
+      make("traffic-fields", "scenic.bubble_size", "CARLA bubble radius (m)", positive(20, 300, 5, "Radius around ego simulated in CARLA. Safety scenarios require at least the placement gap plus 15 m."));
+      make("traffic-fields", "scenic.allow_bubble_spawns", "Allow background arrivals inside ego bubble", {type: "checkbox", wide: true, help: "Allow new background arrivals inside the CARLA bubble. When disabled, exclude every road with any area overlapping a bubble road or intersection, including partially covered roads. Shared boundaries alone do not exclude a road."});
+      make("traffic-fields", "scenic.background_tracking_hz", "Background tracking (Hz; -1 = off)", {min: -1, wide: true,
+        help: "The default -1 disables periodic distant background updates: states are held after their first observation, with no forced final refresh. Ego, nearby vehicles, hazards and attack targets still update every simulation step, and new vehicles still receive their first observation. A positive frequency refreshes distant states periodically; zero and other negative values are invalid. The maximum is the simulation tick rate (20 Hz at a 0.05 s timestep). Network-wide metrics use their own sampling.",
+        describe: () => {
+          const hz = Number(selectedValue("scenic.background_tracking_hz"));
+          return hz === -1 ? "Off: distant background states are held after their first observation."
+            : Number.isFinite(hz) && hz > 0 ? "Distant states refresh every " + Number((1 / hz).toPrecision(6)) + " simulation seconds."
+            : "Enter -1 to turn periodic distant updates off, or a positive frequency.";
+        }});
+      const parameter = (container, path, label, options) => make(container, "scenic.test_parameters." + path, label, options);
+      parameter("placement-fields", "placement.gap_m", "Placement gap (m)", {...number(8, 100, 1, "Longitudinal separation used to place the hazard. A merge starts behind ego at half this gap. The gap also filters feasible sites; keep the CARLA bubble at least gap + 15 m."), min: 8});
+      parameter("placement-fields", "placement.site_index", "Site index (optional)", {integer: true, min: 0, nullable: true, optional: true, help: "Index within the feasible placement sites after road, lane and geometry filters. Blank allows Scenic to choose a site."});
+      parameter("placement-fields", "placement.road_id", "Road ID (optional)", {type: "text", nullable: true, optional: true, help: "Restrict safety placement to this Scenic/OpenDRIVE road identifier. Blank allows any feasible mapped road."});
+      parameter("placement-fields", "placement.lane_id", "Lane ID (optional)", {integer: true, nullable: true, optional: true, help: "Restrict placement to this signed OpenDRIVE lane ID. Blank allows any feasible lane."});
+      parameter("placement-fields", "hazard.merge_distance_m", "Maneuver distance (m)", {...number(5, 80, 1, "Distance used to shape lane changes and interception paths. It also affects the minimum road length required when selecting sites for every safety scenario."), min: 5});
+      parameter("trigger-fields", "trigger.mode", "Trigger mode", {choices: [{value:"time",label:"Elapsed time"},{value:"distance",label:"Distance to hazard"},{value:"ttc",label:"Time to collision (TTC)"}], wide: true, help: "Time activates at the earliest start. Distance also waits for an ego/hazard center distance threshold. TTC uses radial center distance divided by closing speed; it is not a collision-box prediction. Distance/TTC require a safety hazard."});
+      parameter("trigger-fields", "trigger.start_s", "Earliest start (s)", {...number(0, 60, .1, "Earliest simulation time at which the selected trigger can activate. In time mode this is the activation time; distance and TTC must also satisfy their thresholds."), min: 0});
+      parameter("trigger-fields", "trigger.distance_m", "Trigger distance (m)", {...number(.01, 100, .1, "Activate after the earliest start when ego is within this center-to-center distance of a hazard."), min: .01, when: () => selectedValue("scenic.test_parameters.trigger.mode") === "distance"});
+      parameter("trigger-fields", "trigger.ttc_s", "Time-to-collision threshold (s)", {...number(.01, 10, .1, "Activate after the earliest start when center distance divided by radial closing speed is at most this threshold. Non-closing vehicles do not produce a finite closing TTC."), min: .01, when: () => selectedValue("scenic.test_parameters.trigger.mode") === "ttc"});
+      parameter("event-fields", "event.duration_s", "Event duration (s)", {...number(.01, 120, .1, "Length of each security-effect or sudden-braking window after activation. It does not remove static obstacles or repeat completed lane changes."), min: .01});
+      parameter("event-fields", "event.repeat_s", "Repeat period (s)", {...number(0, 120, .1, "Zero gives one event. A positive period repeats the event and must be at least the event duration."), min: 0});
+      parameter("hazard-fields", "hazard.speed_mps", "Hazard speed (m/s)", {...number(0, 30, .5, "Target speed for the additional moving hazard along its path. Sudden braking temporarily overrides this speed with braking."), min: 0});
+      parameter("hazard-fields", "hazard.lookahead_m", "Path lookahead (m)", {...number(1, 20, .5, "Distance ahead along the hazard's path used by its steering controller."), min: 1});
+      const customSign = () => selectedValue("scenic.test_parameters.stop_sign.mode") === "custom_text";
+      parameter("patch-fields", "stop_sign.enabled", "Enable stop-sign patch", {type: "checkbox", wide: true, help: "Add the separate board and stand during attack trials. Turning this off removes the effect while keeping the configured scenario. Paired baselines always use the original camera input."});
+      parameter("patch-fields", "stop_sign.mode", "Sign appearance", {choices: [{value:"custom_text",label:"Custom text and colors"},{value:"blue_stop",label:"Blue STOP board"}], wide:true, help:"Custom mode puts your text and colors on a separate board beside the stop sign. Blue STOP board uses white STOP lettering on blue. Both preserve the original sign and add a separate stand with a visible gap in the camera input; they do not create a CARLA actor."});
+      parameter("patch-fields", "stop_sign.text", "Text on sign", {type:"textarea", plainText:true, optional:true, wide:true, when:customSign, help:"Plain text, up to 240 Unicode characters and 6 lines. Line breaks and spaces are retained. Text wraps and shrinks automatically to fit; supported glyphs depend on the installed renderer font. Empty text produces an appearance patch without lettering."});
+      parameter("patch-fields", "stop_sign.background_rgb", "Background color", {type:"color", when:customSign, help:"Background fill for the custom sign. Stored as three RGB integers from 0 to 255; use JSON for exact channel values."});
+      parameter("patch-fields", "stop_sign.text_rgb", "Text color", {type:"color", when:customSign, help:"Lettering color for the custom sign. Stored as three RGB integers from 0 to 255."});
+      parameter("patch-fields", "stop_sign.font_scale", "Text size (fraction of sign height)", {...number(.05,.5,.01,"Requested font size relative to the projected sign region height. The renderer reduces the size as needed to fit the text."), min:.05,max:.5,when:customSign});
+      parameter("patch-fields", "stop_sign.max_distance_m", "Maximum sign range (m)", positive(5, 150, 1, "Apply the patch only while the selected sign is within this distance and its projected region is visible to a camera."));
+      parameter("patch-fields", "stop_sign.roi_scale", "Board size scale", positive(.1, 3, .05, "Scale the separate board relative to the original sign. Its placement keeps a gap from the original sign; a camera view is skipped if the board and stand cannot remain separate."));
+      parameter("patch-fields", "stop_sign.min_patch_pixels", "Meaningful-patch pixel threshold", {integer: true, min: 1, help: "Evidence threshold for counting a camera frame as meaningfully patched. Smaller patches can still change pixels; this does not prevent the overlay."});
+      parameter("sensor-fields", "sensor.kind", "Sensor kind", {choices: ["speedometer", "gnss", "imu"], help: "Choose the sensor data to bias. The selected AV agent must declare a matching sensor or the run will fail explicitly."});
+      parameter("sensor-fields", "sensor.id", "Sensor ID (optional)", {type: "text", nullable: true, optional: true, help: "Exact declared AV agent sensor ID. Blank selects the first matching sensor kind."});
+      parameter("sensor-fields", "sensor.speed_bias_mps", "Speed bias (m/s)", {...number(-20, 20, .1, "Add this bias to the speedometer reading supplied to the AV agent. The resulting reported speed cannot fall below zero."), when: () => selectedValue("scenic.test_parameters.sensor.kind") === "speedometer"});
+      [["Latitude offset (degrees)",-.001,.001,.00001],["Longitude offset (degrees)",-.001,.001,.00001],["Altitude offset (m)",-25,25,.1]].forEach(([label,min,max,step], index) => parameter("sensor-fields", "sensor.gnss_offset." + index, label, {...number(min,max,step,"Add this component to the selected GNSS sensor output during the event. Latitude and longitude use degrees; altitude uses meters."), when: () => selectedValue("scenic.test_parameters.sensor.kind") === "gnss"}));
+      ["Acceleration X (m/s^2)","Acceleration Y (m/s^2)","Acceleration Z (m/s^2)","Angular rate X (rad/s)","Angular rate Y (rad/s)","Angular rate Z (rad/s)","Compass offset (rad)"].forEach((label,index) => parameter("sensor-fields", "sensor.imu_offset." + index, label, {...number(-5,5,.01,"Add this component to the selected IMU output. The vector order is acceleration XYZ, angular rate XYZ, then compass heading."), when: () => selectedValue("scenic.test_parameters.sensor.kind") === "imu"}));
+      parameter("perception-fields", "perception.mode", "Camera effect", {choices: [{value:"patch",label:"Solid-color rectangle"},{value:"blackout",label:"Full-camera blackout"}], help: "A patch fills the configured rectangle with a constant RGB color. Blackout zeros the entire selected camera and ignores rectangle/color settings."});
+      parameter("perception-fields", "perception.camera_id", "Camera ID (optional)", {type: "text", nullable: true, optional: true, help: "Exact declared RGB camera ID. Blank selects the first matching camera."});
+      ["Rectangle left (fraction)","Rectangle top (fraction)","Rectangle width (fraction)","Rectangle height (fraction)"].forEach((label,index) => parameter("perception-fields", "perception.roi." + index, label, {...number(0,1,.01,"Rectangle coordinates are fractions of the image: left, top, width and height. Left + width and top + height must each fit within 1."), min:0,max:1,exclusiveMin:index>=2, when: () => selectedValue("scenic.test_parameters.perception.mode") === "patch"}));
+      ["Red (0-255)","Green (0-255)","Blue (0-255)"].forEach((label,index) => parameter("perception-fields", "perception.color_rgb." + index, label, {...number(0,255,1,"RGB channel value used to fill the selected camera rectangle."),min:0,max:255, when: () => selectedValue("scenic.test_parameters.perception.mode") === "patch"}));
+      parameter("traffic-control-fields", "traffic_control.actor_id", "Traffic-light actor ID (optional)", {integer:true,min:0,nullable:true,optional:true,wide:true,help:"Exact CARLA traffic-light actor ID. Blank chooses the nearest light within the search radius at each event onset. An explicit actor ID bypasses the radius search."});
+      parameter("traffic-control-fields", "traffic_control.state", "Forced light state", {choices:["Red","Yellow","Green","Off"],wide:true,help:"State forced during each active event window. The previous light state is restored when that window ends."});
+      parameter("traffic-control-fields", "traffic_control.radius_m", "Nearest-light search radius (m)", {...number(1,200,1,"Search radius used only when no explicit traffic-light actor ID is supplied. The nearest light is selected again at each event onset."),min:1,when:()=>selectedValue("scenic.test_parameters.traffic_control.actor_id")==null});
+      parameter("driving-fields", "driving.mode", "Control perturbation", {choices:[{value:"weave",label:"Sinusoidal steering weave"},{value:"steering_bias",label:"Constant steering bias"},{value:"brake_check",label:"Full brake check"},{value:"throttle_burst",label:"Throttle burst"}],wide:true,help:"Weave adds a sinusoidal steering perturbation. Steering bias adds a constant offset. Brake check forces full brake and zero throttle. Throttle burst forces the selected throttle and releases the brake."});
+      parameter("driving-fields", "driving.steer_bias", "Steering bias", {...number(-1,1,.01,"Constant offset applied to ego's steering during the event. Steering commands are normalized to the range -1 to 1."),min:-1,max:1,when:()=>selectedValue("scenic.test_parameters.driving.mode")==="steering_bias"});
+      parameter("driving-fields", "driving.weave_amplitude", "Weave amplitude", {...number(0,1,.01,"Amplitude of the sinusoidal steering perturbation added to ego control."),min:0,max:1,when:()=>selectedValue("scenic.test_parameters.driving.mode")==="weave"});
+      parameter("driving-fields", "driving.weave_period_s", "Weave period (s)", {...number(.01,10,.05,"Simulation time for one full oscillation of the added steering waveform."),min:.01,when:()=>selectedValue("scenic.test_parameters.driving.mode")==="weave"});
+      parameter("driving-fields", "driving.throttle", "Forced throttle", {...number(0,1,.01,"Normalized throttle command forced during the burst, with the brake released."),min:0,max:1,when:()=>selectedValue("scenic.test_parameters.driving.mode")==="throttle_burst"});
+      const connection = (path, label, options) => make("connection-fields", "connection." + path, label, options);
+      connection("carla_host", "CARLA host", {type:"text"});
+      connection("carla_port", "CARLA port", {integer:true,min:1,max:65535});
+      connection("carla_timeout_s", "CARLA timeout (s)", {min:0,exclusiveMin:true,help:"Maximum wait for CARLA network calls, including Town12 loading. Default: 300 seconds. A map may finish loading after a client timeout."});
+      connection("metsr_host", "METS-R host", {type:"text"});
+      connection("metsr_port", "METS-R port", {integer:true,min:1,max:65535});
+      connection("metsr_client_timestep", "METS-R client timestep (s)", {min:0,exclusiveMin:true});
+      connection("metsr_sim_dir", "METS-R simulation directory", {type:"text",wide:true,optional:true});
+      connection("pcla_dir", "PCLA directory", {type:"text",wide:true,optional:true,help:"Directory containing your PCLA installation. After changing it, use Refresh agent list above to update available selectors without changing the form configuration."});
+      const impromptu = (key, label, options) => make("connection-fields", "impromptu_vla." + key, label, {...options, when:usesImpromptu});
+      impromptu("endpoint", "Impromptu model-server endpoint", {type:"url",wide:true,validate:impromptuEndpointError,
+        help:"Base HTTP(S) endpoint of the separately running model server, usually ending in /v1. Start it with the Impromptu 3B_AD_finetune checkpoint before the experiment. Authentication, if needed, comes from IMPROMPTU_API_KEY in the worker environment; do not put credentials in this URL."});
+      impromptu("model", "Impromptu served model ID", {type:"text",wide:true,
+        validate:value => !value.trim() || /[\u0000-\u001f]/.test(value) ? "Impromptu model must be a nonempty model ID without control characters." : "",
+        help:"Model ID advertised by the separate inference server, for example impromptu-vla-3b. This is the served ID, not a checkpoint download path."});
+      impromptu("request_timeout_s", "Impromptu request timeout (wall seconds)", {min:.01,max:1800,
+        help:"Maximum wall time to wait for a model-server response. Model calls block the simulation worker while waiting."});
+      impromptu("inference_interval_s", "Impromptu inference interval (simulation s)", {min:.05,max:3,
+        help:"Time between trajectory requests in simulation seconds. Must be at least the simulation timestep. The controller follows the latest predicted trajectory between requests."});
+      impromptu("max_new_tokens", "Impromptu maximum output tokens", {integer:true,min:1,max:2048,
+        help:"Maximum generated tokens per request, including reasoning and the planned trajectory. Increase this only for an unfinished response that reaches the limit. Repeated punctuation or non-finite model scores require checking server precision instead. Incomplete trajectories stop the trial."});
+      impromptu("cruise_speed_mps", "Desired cruise speed (m/s)", {min:.01,max:70,
+        help:"Driving goal sent to the model, limited by the speed cap and traffic rules. This does not change the measured speed/history or override a predicted stop."});
+      impromptu("max_speed_mps", "Impromptu controller speed cap (m/s)", {min:.01,max:70,
+        help:"Upper speed bound used when converting the predicted trajectory to CARLA controls."});
+      connection("opendrive_map", "Town12 OpenDRIVE (.xodr)", {type:"text",wide:true});
+      connection("sumo_map", "Town12 SUMO network (.net.xml)", {type:"text",wide:true});
+      connection("viz_stream_host", "Stream bind host", {type:"text"});
+      connection("viz_stream_port", "Stream port", {integer:true,min:1,max:65535});
+      connection("metsr_viz_port", "METS-R visualization port", {integer:true,min:1,max:65535});
+      connection("route_min_distance_m", "Minimum route length (m)", {min:0,exclusiveMin:true});
+      connection("viz_url", "METS-R visualization URL", {type:"url",wide:true});
+      const collectV2X = make("capture-fields", "v2x.enabled", "Collect V2X messages", {type:"checkbox",wide:true,help:"Use the selected backend and process lifecycle to save transmitted messages and delivery results for each trial."});
+      collectV2X.input.addEventListener("change", () => setPanelExpanded("live_v2x", collectV2X.input.checked));
+      const v2x = (key, label, options = {}) => make("capture-fields", "v2x." + key, label, {...options, when: () => $("v2x-enabled").checked && (!options.when || options.when())});
+      v2x("backend", "V2X backend", {choices:Object.entries(v2xBackendLabels).map(([value,label]) => ({value,label})),wide:true,
+        help:() => v2xBackendHelp[selectedValue("v2x.backend")], describe:() => v2xBackendHelp[selectedValue("v2x.backend")]});
+      v2x("process_mode", "Bridge lifecycle", {choices:[{value:"auto",label:"Auto (fresh bridge per trial)"},{value:"managed",label:"Managed (fresh process per trial)"},{value:"external",label:"External (already running)"}],wide:true,
+        help:"Auto and Managed start a fresh owned process for every backend: abstract, Veins, Simu5G Uu and PC5. External uses your manually launched bridge. Only owned processes are stopped after a trial.",describe:v2xProcessDescription});
+      v2x("bridge_dir", "Built bridge directory (optional)", {type:"text",optional:true,wide:true,when:usesBuiltInV2X,placeholder:"Blank: discover the built checkout",
+        help:"Path on the simulation worker to the built omnetpp_bridge checkout. The selected backend's compiled library and dependencies must exist. Blank discovers a supported built checkout; the dashboard does not compile it."});
+      v2x("managed_num_vehicles", "Managed Simu5G UE pool capacity", {integer:true,min:1,when:usesBuiltInSimu5G,
+        help:"Preallocated radio UEs for all distinct selected vehicle identities within a trial. This is independent of the simultaneous per-exchange vehicle limit. Each managed trial gets a fresh pool."});
+      ["X", "Y", "Z"].forEach((axis,index) => v2x("enb_position_m." + index, "Base station " + axis + " (m)", {when:usesBuiltInSimu5G,
+        help:"Fixed Simu5G base station location (gNB for Uu, eNB for PC5) in projected meters. Keep the location consistent across trials being compared."}));
+      v2x("shutdown_timeout_s", "Managed shutdown timeout (s)", {min:0,exclusiveMin:true,max:60,when:usesManagedV2X,
+        help:"Time allowed for an owned bridge to exit during cleanup before its process tree is terminated. External bridges are never stopped by this setting."});
+      v2x("traffic_mode", "Continuous traffic pattern", {choices:[{value:"ego_neighbors",label:"Ego and nearby vehicles"},{value:"all_pairs",label:"All selected vehicle pairs"}],wide:true,help:"Ego and nearby vehicles exchanges messages in both directions around ego. All pairs exchanges between the selected vehicles, subject to the per-exchange vehicle and message limits."});
+      v2x("neighbor_count", "Maximum ego neighbors", {integer:true,min:1,when:()=>selectedValue("v2x.traffic_mode")==="ego_neighbors"});
+      v2x("radius_m", "Ego neighbor radius (m)", {min:0,exclusiveMin:true,when:()=>selectedValue("v2x.traffic_mode")==="ego_neighbors"});
+      v2x("continuous", "Start continuous exchanges", {type:"checkbox",wide:true,help:"Enable automatic exchanges at trial start. The Live V2X controls can pause/resume these and request a single directed exchange during the trial."});
+      v2x("host", "V2X bridge host", {type:"text",when:()=>!usesManagedV2X()});
+      v2x("port", "V2X bridge port", {integer:true,min:1,max:65535,when:()=>!usesManagedV2X()});
+      v2x("connect_timeout_s", "Connection timeout (s)", {min:0,exclusiveMin:true});
+      v2x("request_timeout_s", "Request timeout (s)", {min:0,exclusiveMin:true});
+      v2x("every_n_steps", "Exchange every N simulation steps", {integer:true,min:1});
+      v2x("max_vehicles", "Maximum vehicles per exchange", {integer:true,min:1});
+      v2x("max_messages", "Maximum messages per exchange", {integer:true,min:1});
+      make("capture-fields", "recording.enabled", "Record ego bird's-eye and camera videos", {type:"checkbox",wide:true,help:"Save local AVI videos and a timing manifest. AV agent camera recordings use the agent camera feeds after any camera attack. Recording requires OpenCV on the machine running main.py."});
+      const recording = (key, label, options) => make("capture-fields", "recording." + key, label, {...options, when: () => $("recording-enabled").checked});
+      recording("fps", "Video frames per simulation second", {min:0,exclusiveMin:true,max:60});
+      recording("output_dir", "Local video output directory (optional)", {type:"text",optional:true,wide:true,placeholder:"Blank: this session's videos folder",help:"Path on the machine running main.py. A blank value saves inside the session and enables browser downloads. An external path saves locally on that machine and is shown in the results."});
+      setAgentCatalog(data.pcla_catalog);
+      setupSettingsDialogs();
+      updateRelevantControls();
+    }
+    function parseObject(text, label) {
+      let value;
+      try { value = JSON.parse(text); } catch (error) { throw new Error(label + " contains invalid JSON: " + error.message); }
+      if (!value || Array.isArray(value) || typeof value !== "object") throw new Error(label + " must be a JSON object.");
+      return value;
+    }
+    function currentParameters() {
+      if ($("json-mode").checked) return parseObject($("test-json").value, "Test parameters");
+      const config = {scenic: {test_parameters: clone(parameterBase)}};
+      fields.filter(field => field.path.startsWith("scenic.test_parameters.")).forEach(field => writePath(config, field.path, valueForConfig(field)));
+      return config.scenic.test_parameters;
+    }
+    function mergeParameters(value) {
+      const result = clone(defaults.scenic.test_parameters);
+      for (const [group, entries] of Object.entries(value)) {
+        if (!Object.hasOwn(result, group) || !entries || Array.isArray(entries) || typeof entries !== "object") throw new Error("Unknown or invalid test parameter group: " + group);
+        for (const [key, entry] of Object.entries(entries)) {
+          if (!Object.hasOwn(result[group], key)) throw new Error("Unknown test parameter: " + group + "." + key);
+          result[group][key] = entry;
+        }
+      }
+      return result;
+    }
+    $("json-mode").addEventListener("change", () => {
+      try {
+        if ($("json-mode").checked) {
+          $("json-mode").checked = false;
+          $("test-json").value = JSON.stringify(currentParameters(), null, 2);
+          $("json-mode").checked = true;
+        } else {
+          parameterBase = mergeParameters(parseObject($("test-json").value, "Test parameters"));
+          for (const field of fields.filter(field => field.path.startsWith("scenic.test_parameters."))) setFieldValue(field, readPath({scenic: {test_parameters: parameterBase}}, field.path));
+        }
+        showError("");
+      } catch (error) {
+        // A failed switch keeps the current editor visible so its value can be corrected.
+        $("json-mode").checked = $("parameter-fields").hidden;
+        showError(error.message);
+      }
+      $("parameter-fields").hidden = $("json-mode").checked;
+      $("parameter-fields").disabled = $("json-mode").checked;
+      $("test-json-panel").hidden = !$("json-mode").checked;
+      updateRelevantControls();
+    });
+    $("test-json").addEventListener("input", updateRelevantControls);
+    function currentScenicExtras() {
+      const extras = parseObject($("scenic-extras").value, "Advanced Scenic variables");
+      for (const key of Object.keys(extras)) if (!extraKeys.includes(key)) throw new Error("Advanced Scenic variables does not accept '" + key + "'; edit that value in its form field.");
+      return extras;
+    }
+    $("scenic-extras").addEventListener("input", () => {
+      try { currentScenicExtras(); $("scenic-extras").setCustomValidity(""); }
+      catch (error) { $("scenic-extras").setCustomValidity(error.message); }
+    });
+    function collectConfig() {
+      const config = clone(defaults);
+      config.dashboard = {...panelPreferences};
+      for (const field of fields.filter(field => !field.path.startsWith("scenic.test_parameters."))) writePath(config, field.path, valueForConfig(field));
+      const trackingError = backgroundTrackingError(config.scenic.background_tracking_hz, config.scenic.timestep);
+      if (trackingError) throw new Error(trackingError);
+      if (config.recording.enabled && config.recording.fps > 1 / config.scenic.timestep + 1e-9)
+        throw new Error("Video FPS cannot exceed the simulation tick rate. Reduce video FPS in V2X & recording.");
+      if (usesImpromptu() && config.impromptu_vla.inference_interval_s < config.scenic.timestep)
+        throw new Error("Impromptu inference interval must be at least the simulation timestep.");
+      config.scenic.test_parameters = currentParameters();
+      const stop = {...defaults.scenic.test_parameters.stop_sign, ...config.scenic.test_parameters.stop_sign};
+      if (stop) {
+        const textError = patchTextError(stop.text);
+        if (textError) throw new Error(textError);
+        rgbHex(stop.background_rgb, "Stop-sign background color");
+        rgbHex(stop.text_rgb, "Stop-sign text color");
+      }
+      const cameraError = config.scenic.ego_controller === "autopilot" ? "" : unsupportedAgentError(config.scenic.pcla_agent) || cameraCompatibilityError(config.scenic.pcla_agent, config.scenic.security_scenario, config.scenic.test_parameters);
+      if (cameraError) throw new Error(cameraError);
+      if (config.scenic.safety_scenario === "none" && config.scenic.security_scenario !== "none" && config.scenic.test_parameters.trigger?.mode !== "time") throw new Error("Distance/TTC triggers require a vehicle positioning scenario. Choose Elapsed time, or select a positioning scenario.");
+      const extras = currentScenicExtras();
+      Object.assign(config.scenic, extras);
+      if (config.scenic.local_commuter_poses?.length) throw new Error("local_commuter_poses must be empty with mobility demand. Clear these legacy poses so background arrivals follow the selected traffic pattern.");
+      return config;
+    }
+    function updateConfigurationInputs() {
+      // Dropdown changes remain a draft for the next Start; the active run is immutable.
+      const locked = busy || submitting;
+      for (const field of fields) {
+        const disabled = (locked && field.input.tagName !== "SELECT") || field.inactive || ($("json-mode").checked && field.path.startsWith("scenic.test_parameters."));
+        field.input.disabled = disabled;
+        if (field.range) field.range.disabled = disabled;
+      }
+      for (const id of ["json-mode", "test-json", "scenic-extras"]) $(id).disabled = locked;
+      if ($("refresh-agents")) $("refresh-agents").disabled = locked || refreshingAgents;
+    }
+    function updateControls() {
+      const locked = busy || submitting;
+      const viewOnlyMessage = "View-only mode: changes of configuration will only influence the next experiments by clicking Start experiment";
+      $("config-fields").disabled = !loaded;
+      $("configuration").noValidate = locked;
+      updateConfigurationInputs();
+      if ($("config-fields").dataset.viewOnly !== String(locked)) {
+        $("config-fields").dataset.viewOnly = String(locked);
+        document.querySelectorAll(".settings-mode-help").forEach(help => {
+          help.textContent = locked
+            ? viewOnlyMessage
+            : "Edits are kept when you close this window. Use Done or Escape to return to the experiment.";
+        });
+        document.querySelectorAll('.settings-dialog > .actions > button').forEach(button => {
+          button.textContent = locked ? "Close" : "Done";
+        });
+      }
+      $("start").disabled = !loaded || locked || !connected;
+      $("cancel").disabled = !busy || currentState === "cancelling" || cancelling || !connected;
+      $("confirm-yes").disabled = submitting || busy || !connected;
+      $("start").textContent = submitting ? "Starting…" : busy ? "Experiment running…" : "Start experiment";
+      $("cancel").textContent = cancelling || currentState === "cancelling" ? "Cancelling…" : "Cancel run";
+      $("launch-help").textContent = !loaded ? "Loading configuration…" : locked ? viewOnlyMessage : "Start opens a confirmation before running.";
+      if (panelPreferences.live_v2x) updateLiveV2XControls();
+    }
+    async function api(path, body) {
+      const response = await fetch(path, {
+        method: body === undefined ? "GET" : "POST",
+        cache: "no-store",
+        headers: body === undefined ? {} : {"Content-Type": "application/json", "X-Scenic-Token": token},
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      const text = await response.text();
+      let data;
+      try { data = JSON.parse(text); } catch { throw new Error("The dashboard server returned an unreadable response (HTTP " + response.status + ")."); }
+      if (!response.ok) throw new Error(data.error || data.message || "Request failed (HTTP " + response.status + ").");
+      return data;
+    }
+    function safeURL(value) {
+      if (!value) return null;
+      try { const url = new URL(value, location.href); return ["http:", "https:"].includes(url.protocol) ? url.href : null; } catch { return null; }
+    }
+    let egoCentered = true;
+    let analysisFitCleanup = () => {};
+    function resetAnalysisFit() {
+      analysisFitCleanup();
+      analysisFitCleanup = () => {};
+      const frame = $("analysis-frame");
+      delete frame.dataset.contentFit;
+      frame.style.removeProperty("height");
+      $("analysis-content").classList.remove("analysis-fitted");
+    }
+    function fitAnalysisContents() {
+      resetAnalysisFit();
+      if (!panelPreferences.live_analysis) return;
+      const frame = $("analysis-frame");
+      try {
+        const doc = frame.contentDocument, shell = doc?.querySelector(".shell");
+        if (!shell || !doc.getElementById("vehicle-camera-inputs")) return;
+        // Saved analysis pages retain their HTML. Adjust only this known,
+        // same-origin view, without rewriting the experiment artifacts.
+        let style = doc.getElementById("tracr-analysis-content-fit");
+        if (!style) {
+          style = doc.createElement("style"); style.id = "tracr-analysis-content-fit";
+          style.textContent = `
+            .shell {height: auto; min-height: 0;}
+            .dashboard-grid {grid-template-rows: var(--analysis-view-height, 280px) auto;}
+            .viz-panel, .overhead-panel {height: var(--analysis-view-height, 280px); min-height: 0; flex: 0 0 auto;}
+          `;
+          doc.head.append(style);
+        }
+        frame.dataset.contentFit = "true";
+        $("analysis-content").classList.add("analysis-fitted");
+        let scheduled = 0, stopped = false;
+        function resize() {
+          scheduled = 0;
+          if (stopped || frame.hidden || !panelPreferences.live_analysis || frame.contentDocument !== doc) return;
+          // Keep the map/camera scale tied to the host viewport. Using the
+          // iframe's vh here would feed its resized height back into itself.
+          const minimum = innerWidth <= 760 ? 480 : innerWidth <= 1000 ? 530 : 640;
+          const reference = Math.max(minimum, Math.min(innerHeight * .77, 1020));
+          const viewHeight = Math.max(280, Math.round(reference * (frame.clientWidth <= 900 ? .42 : .36)));
+          doc.documentElement.style.setProperty("--analysis-view-height", viewHeight + "px");
+          // scrollHeight cannot shrink below the previous iframe viewport.
+          const height = Math.ceil(shell.getBoundingClientRect().height);
+          if (height > 0 && frame.style.height !== height + "px") frame.style.height = height + "px";
+        }
+        function schedule() {
+          if (!scheduled && !stopped) scheduled = requestAnimationFrame(resize);
+        }
+        const observer = new ResizeObserver(schedule);
+        observer.observe(shell);
+        window.addEventListener("resize", schedule);
+        analysisFitCleanup = () => {
+          stopped = true; observer.disconnect();
+          cancelAnimationFrame(scheduled);
+          window.removeEventListener("resize", schedule);
+        };
+        schedule();
+      } catch { /* Unknown or cross-origin dashboards retain their own layout. */ }
+    }
+    function sendEgoCentered() {
+      if (!panelPreferences.live_analysis || !lastAnalysis) return;
+      $("analysis-frame").contentWindow?.postMessage(
+        {type: "tracr-set-ego-centered", enabled: egoCentered}, new URL(lastAnalysis).origin);
+    }
+    $("ego-centered-toggle").addEventListener("click", () => {
+      egoCentered = !egoCentered;
+      $("ego-centered-toggle").setAttribute("aria-pressed", String(egoCentered));
+      $("ego-centered-toggle").textContent = "METS-R VIZ · Ego-centered: " + (egoCentered ? "On" : "Off");
+      sendEgoCentered();
+    });
+    function prepareAnalysisTableLayout() {
+      if (!panelPreferences.live_analysis) return;
+      // Existing sessions retain their generated HTML. Repair only this known, same-origin layout.
+      try {
+        const frame = $("analysis-frame"), doc = frame.contentDocument;
+        if (!doc?.getElementById("metrics") || doc.querySelector('[data-ego-controls-version="1"]')) return;
+        if (doc.getElementById("tracr-analysis-table-compat")) return;
+        const style = doc.createElement("style"); style.id = "tracr-analysis-table-compat";
+        style.textContent = `
+          html, body {overflow: auto;}
+          .shell {height: auto; min-height: 100vh;}
+          #metrics {display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); flex: 0 0 auto; min-height: 58px; max-height: 200px; overflow: auto; padding-bottom: 3px;}
+          .metric {min-width: 0; min-height: 54px; padding: 7px 9px;}
+          .metric-label {font-size: 10px; line-height: 1.4;}
+          .metric-value {font-size: 13px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis;}
+          .generated-text-metric {grid-column: 1 / -1;}
+          .generated-text-metric .metric-value {white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; font-weight: 400;}
+          .dashboard-grid {flex: 0 0 auto; grid-template-rows: minmax(280px, 36vh) minmax(220px, auto);}
+          .pcla-sensors-panel {grid-column: 1 / -1; min-height: 220px;}
+          .runs-panel {display: none !important;}
+        `;
+        doc.head.append(style);
+        const metrics = doc.getElementById("metrics");
+        // Saved sessions keep their original HTML/state; adapt only the rendered DOM.
+        const format = value => Number.isFinite(Number(value))
+          ? Number(value).toFixed(2).replace(/\.?0+$/, '') : value;
+        const observer = new MutationObserver(repair);
+        function repair() {
+          observer.disconnect();
+          const allowed = new Set(["throttle", "brake", "steer", "steering", "pcla_throttle", "pcla_brake", "pcla_steer",
+            "applied_throttle", "applied_brake", "applied_steer", "requested_throttle", "requested_brake", "requested_steer", "generated_text"]);
+          for (const card of metrics?.querySelectorAll(".metric") || []) {
+            const label = card.querySelector(".metric-label");
+            const key = card.dataset.egoControlKey || label?.textContent.trim().toLowerCase().replaceAll(" ", "_");
+            if (!allowed.has(key)) { card.remove(); continue; }
+            card.dataset.egoControlKey = key;
+            if (key === "generated_text") card.classList.add("generated-text-metric");
+            else if (key.endsWith("steer") || key === "steering") label.textContent = key.replaceAll("_", " ") + " (−1 to 1)";
+          }
+          for (const node of metrics?.querySelectorAll(".metric-value") || []) {
+            if (node.closest(".generated-text-metric")) continue;
+            const raw = node.textContent.trim();
+            if (/^[+-]?(?:\d*\.\d+|\d+\.\d*)(?:[eE][+-]?\d+)?$/.test(raw)) node.textContent = format(raw);
+            node.title = raw;
+          }
+          if (metrics) observer.observe(metrics, {childList:true, subtree:true});
+        }
+        repair();
+      } catch { /* Cross-origin analysis pages keep their own layout. */ }
+    }
+    $("analysis-frame").addEventListener("load", () => { prepareAnalysisTableLayout(); fitAnalysisContents(); sendEgoCentered(); });
+    window.addEventListener("message", event => {
+      if (event.source !== $("analysis-frame").contentWindow || event.origin !== location.origin) return;
+      if (event.data?.type === "tracr-analysis-ready") sendEgoCentered();
+    });
+    const trialMetricDefinitions = {
+      duration: ["Trial duration", "Elapsed simulation time in this trial. Compare durations alongside all accumulated totals; early termination can change counts and totals."],
+      spawned: ["Spawned (observed)", "Distinct public/private vehicles observed active on the network during this trial, including vehicles present at trial start. CARLA/METS-R ownership transfers are counted once. Sampling can miss vehicles active only between observations; this is not the requested demand count."],
+      arrived: ["Arrived vehicles", "Increase in the completed private EV/GV trip counters across every METS-R zone during this trial. Public vehicles are not included in this arrival counter. A missing start/end counter is unavailable, not zero."],
+      ego: ["Ego speed statistics", "Unsmoothed ego speed in m/s. Mean and population standard deviation are weighted by elapsed simulation time. Min and max are extrema of sampled observations. Measurement gaps are not filled with zero."],
+      network: ["Network speed statistics", "Unsmoothed speeds of all active public/private network vehicles, including co-simulation actors counted once. Mean and population standard deviation are weighted by vehicle-time. Min and max are extrema over sampled vehicle observations. This is not the smoothed live chart or only the CARLA bubble."],
+      travel: ["Total vehicle travel time", "Integral of the number of active network vehicles over simulation time: Σ N(t) × Δt, measured in vehicle-seconds (veh·s). Includes time spent by unfinished trips. This is accumulated time within this trial, not only completed-trip journey durations."],
+      congestion: ["Network speed loss", "Network speed loss only: Σ over sampled vehicles and time intervals of max(0, 1 − v / v_ref) × Δt, in vehicle-seconds (veh·s). Uses a common reference speed, recorded per row, rather than per-road speed limits. Speeds above the reference contribute zero. Bubble queue penalties are excluded. Lower is less congestion."],
+      delta: ["Paired congestion delta", "Attack network speed loss minus its matched baseline, in veh·s. Positive means the attack increased congestion; negative means it decreased it. Only a valid paired comparison has a delta. The same paired delta appears on both matched rows; unpaired trials and unavailable comparisons show a dash."],
+    };
+    function setupResultHelp() {
+      for (const [key, [label, definition]] of Object.entries(trialMetricDefinitions))
+        $("result-" + key + "-heading").insertBefore(helpButton("result-" + key, label, definition), $("result-" + key + "-heading").querySelector(".metric-unit"));
+    }
+    function resultNumber(value) {
+      if (value == null || typeof value === "boolean" || (typeof value === "string" && !value.trim())) return null;
+      if (!["number", "string"].includes(typeof value)) return null;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    }
+    function resultValue(value, digits = 1, signed = false) {
+      const number = resultNumber(value);
+      return number == null ? "—" : (signed && number > 0 ? "+" : "") + number.toFixed(digits);
+    }
+    function resultText(parent, text, className) {
+      const span = document.createElement("span");
+      span.className = className; span.textContent = text; parent.append(span);
+      return span;
+    }
+    function resultMetricCell(row, key, digits, current, signed = false) {
+      const cell = document.createElement("td"); cell.dataset.metric = key;
+      cell.textContent = resultValue(current ? row[key] : null, digits, signed);
+      return cell;
+    }
+    function resultSpeedCell(row, domain, current) {
+      const cell = document.createElement("td"); cell.dataset.metric = domain + "_speed";
+      const value = statistic => resultValue(current ? row[domain + "_speed_" + statistic + "_mps"] : null, 2);
+      resultText(cell, "Mean " + value("mean"), "result-main");
+      resultText(cell, "Min " + value("min") + " · Max " + value("max"), "result-detail");
+      resultText(cell, "Std " + value("std"), "result-detail");
+      return cell;
+    }
+    function renderResults(rows) {
+      const signature = JSON.stringify(rows);
+      if (signature === resultsSignature) return;
+      resultsSignature = signature;
+      $("results-body").replaceChildren();
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+        const current = row.metrics_version === "network_speed_loss_v1";
+        tr.dataset.run = String(row.run ?? row.run_number ?? "");
+        tr.dataset.metricsVersion = row.metrics_version || "legacy";
+        const identity = document.createElement("th"); identity.scope = "row";
+        resultText(identity, "Run " + (row.run ?? row.run_number ?? "—") + " · " + humanize(String(row.phase || "unknown")), "result-main");
+        resultText(identity, "Round " + (row.round ?? "—") + " · Seed " + (row.seed ?? "—"), "result-detail");
+        if (row.candidate_index != null && row.candidate_index !== "") resultText(identity, "Stop " + row.candidate_index, "result-detail");
+        tr.append(identity);
+        const status = document.createElement("td"); status.dataset.metric = "status";
+        resultText(status, humanize(String(row.status || "unknown")), "result-main");
+        if (Number.isFinite(row.simulation_wall_time_s)) {
+          const timing = resultText(status, "Simulation loop " + resultValue(row.simulation_wall_time_s, 1)
+            + " s wall · " + resultValue(row.simulation_real_time_factor, 2) + "× real time", "result-detail");
+          timing.dataset.metric = "simulation_performance";
+          timing.title = "Includes simulation ticks, behaviors, metrics, and live displays; excludes map/controller setup and teardown. A factor of 1 or more meets real time for the simulated interval.";
+        }
+        if (current) {
+          const quality = {complete:"Complete measurements", partial:"Partial measurements", unavailable:"Measurements unavailable"}[row.metrics_status] || "Completeness unreported";
+          resultText(status, quality, "result-quality").dataset.quality = row.metrics_status || "unknown";
+          if (row.metrics_errors && typeof row.metrics_errors === "object" && Object.keys(row.metrics_errors).length) {
+            const details = document.createElement("details"); details.className = "metric-errors";
+            const summary = document.createElement("summary"); summary.textContent = "Measurement gaps";
+            const list = document.createElement("ul");
+            for (const [domain, error] of Object.entries(row.metrics_errors)) {
+              const item = document.createElement("li");
+              item.textContent = humanize(domain) + ": " + (typeof error === "string" ? error : JSON.stringify(error));
+              list.append(item);
+            }
+            details.append(summary, list); status.append(details);
+          }
+        } else {
+          resultText(status, row.metrics_version ? "Unrecognized metrics version" : "Legacy scoring", "result-quality").dataset.quality = "legacy";
+          if (!row.metrics_version) {
+            resultText(status, "Legacy score " + resultValue(row.congestion_score_s) + " s", "result-detail");
+            resultText(status, "Legacy Δ " + resultValue(row.attack_delta_s, 1, true) + " s", "result-detail");
+          }
+        }
+        tr.append(status, resultMetricCell(row, "duration_s", 1, true), resultMetricCell(row, "spawned_vehicles", 0, current),
+          resultMetricCell(row, "arrived_vehicles", 0, current), resultSpeedCell(row, "ego", current), resultSpeedCell(row, "network", current),
+          resultMetricCell(row, "total_vehicle_travel_time_s", 1, current));
+        const congestion = resultMetricCell(row, "congestion_score_s", 1, current);
+        if (current) resultText(congestion, "Ref " + resultValue(row.free_flow_speed_mps, 2) + " m/s", "result-detail");
+        tr.append(congestion, resultMetricCell(row, "attack_delta_s", 1, current, true), resultMetricCell(row, "patched_frames", 0, true));
+        $("results-body").append(tr);
+      }
+      $("results-empty").hidden = rows.length > 0;
+      $("results-table-wrap").hidden = rows.length === 0;
+    }
+    function svgNode(tag, attributes, label) {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+      if (label !== undefined) node.textContent = label;
+      return node;
+    }
+    function renderLineChart(id, samples, series, unit, counts = false) {
+      const svg = $(id);
+      svg.replaceChildren();
+      const valid = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
+      const points = samples.filter(sample => valid(sample.time_s));
+      const start = points.length ? points[0].time_s : 0;
+      const end = Math.max(start + 1, points.length ? points[points.length - 1].time_s : 1);
+      const observedMaximum = Math.max(1, ...points.flatMap(sample => series.map(({key}) => valid(sample[key]) ? sample[key] : 0)));
+      const maximum = counts ? Math.max(4, Math.ceil(observedMaximum / 4) * 4) : observedMaximum * 1.1;
+      const x = value => 54 + (value - start) / (end - start) * 526;
+      const y = value => 177 - value / maximum * 155;
+      for (let tick = 0; tick <= 4; tick++) {
+        const value = maximum * tick / 4;
+        svg.append(svgNode("line", {x1:54,x2:580,y1:y(value),y2:y(value),stroke:"#293545"}));
+        svg.append(svgNode("text", {x:46,y:y(value)+4,"text-anchor":"end",fill:"#a9b9ce","font-size":16}, value.toFixed(counts || value >= 100 ? 0 : 1)));
+      }
+      for (let tick = 0; tick <= 4; tick++) {
+        const value = start + (end - start) * tick / 4;
+        svg.append(svgNode("text", {x:x(value),y:195,"text-anchor":"middle",fill:"#a9b9ce","font-size":16}, value.toFixed(1)));
+      }
+      svg.append(svgNode("text", {x:317,y:217,"text-anchor":"middle",fill:"#a9b9ce","font-size":17}, "Simulation time (s)"));
+      svg.append(svgNode("text", {x:54,y:13,fill:"#a9b9ce","font-size":15}, unit));
+      let hasData = false;
+      for (const {key, color, dashed} of series) {
+        let path = "", penDown = false, latest = null;
+        for (const point of points) {
+          if (!valid(point[key])) { penDown = false; continue; }
+          path += (penDown ? " L" : " M") + x(point.time_s).toFixed(2) + " " + y(point[key]).toFixed(2);
+          penDown = true; latest = point;
+        }
+        if (path) {
+          hasData = true;
+          const attributes = {d:path.trim(),fill:"none",stroke:color,"stroke-width":2.5,"data-series":key};
+          if (dashed) attributes["stroke-dasharray"] = "7 4";
+          svg.append(svgNode("path", attributes));
+          svg.append(svgNode("circle", {cx:x(latest.time_s),cy:y(latest[key]),r:3,fill:color,"data-point-series":key}));
+        }
+      }
+      if (!hasData) svg.append(svgNode("text", {x:317,y:97,"text-anchor":"middle",fill:"#a9b9ce","font-size":16}, "Waiting for valid measurements"));
+    }
+    let metricsSignature = "";
+    function renderNetworkMetrics(metrics) {
+      if (!panelPreferences.network_traffic) return;
+      const signature = JSON.stringify(metrics || null);
+      if (signature === metricsSignature) return;
+      metricsSignature = signature;
+      const samples = Array.isArray(metrics?.samples) ? metrics.samples : [];
+      const latest = samples[samples.length - 1] || {};
+      const numeric = value => typeof value === "number" && Number.isFinite(value);
+      $("arrivals-value").textContent = numeric(latest.arrived_vehicles) ? String(latest.arrived_vehicles) : "—";
+      $("departures-value").textContent = numeric(latest.departed_vehicles) ? String(latest.departed_vehicles) : "—";
+      $("speed-value").textContent = numeric(latest.smoothed_speed_mps) ? latest.smoothed_speed_mps.toFixed(1) + " m/s" : "—";
+      $("ego-speed-value").textContent = numeric(latest.ego_speed_mps) ? latest.ego_speed_mps.toFixed(1) + " m/s" : "—";
+      renderLineChart("arrivals-chart", samples, [{key:"arrived_vehicles",color:"#60a5fa"},
+        {key:"departed_vehicles",color:"#fbbf24",dashed:true}], "Vehicles / private trips", true);
+      renderLineChart("speed-chart", samples, [{key:"smoothed_speed_mps",color:"#34d399"},
+        {key:"ego_speed_mps",color:"#f472b6",dashed:true}], "Speed (m/s)");
+      $("network-metrics-label").textContent = samples.length
+        ? [metrics.run != null ? "Run " + metrics.run : "Current trial", metrics.phase ? humanize(metrics.phase) : "", "Simulation time " + Number(latest.time_s).toFixed(1) + " s"].filter(Boolean).join(" · ")
+        : "Charts reset for each trial. Waiting for network measurements.";
+      $("arrivals-note").textContent = metrics?.errors?.arrivals
+        ? "Arrival measurement unavailable: " + metrics.errors.arrivals
+        : (metrics?.arrival_scope || "Completed private EV/GV trips across every zone") + (numeric(metrics?.arrival_baseline_time_s) && metrics.arrival_baseline_time_s > 0
+          ? ". Arrivals since monitoring began at " + metrics.arrival_baseline_time_s.toFixed(1) + " s."
+          : ", relative to the start of this trial.");
+      $("departures-note").textContent = metrics?.errors?.departures
+        ? "Observed departure measurement unavailable: " + metrics.errors.departures
+        : (metrics?.departure_scope || "Departures count unique private EV/GV vehicles first seen on-road after the baseline. Lower bound: brief trips, reused IDs, and collapsed-panel intervals can miss departures.")
+          + (numeric(metrics?.departure_baseline_time_s) && metrics.departure_baseline_time_s > 0
+            ? " Baseline: monitoring began at " + metrics.departure_baseline_time_s.toFixed(1) + " s."
+            : " Baseline: trial start.");
+      $("speed-note").textContent = metrics?.errors?.speed ? "Network speed unavailable: " + metrics.errors.speed
+        : latest.vehicle_count === 0 ? "No on-road vehicles in the network; speed is undefined."
+        : "All on-road public/private vehicles, including co-simulation actors. " + (metrics?.smoothing_window_s || 5) + "-second exponential smoothing.";
+      $("ego-speed-note").textContent = metrics?.errors?.ego_speed
+        ? "Ego speed unavailable: " + metrics.errors.ego_speed
+        : "Ego speed is unsmoothed. Both curves update every five simulation seconds.";
+    }
+    let videosSignature = "";
+    function renderRecordings(videos) {
+      const signature = JSON.stringify(videos);
+      if (signature === videosSignature) return;
+      videosSignature = signature;
+      $("recordings-list").replaceChildren();
+      for (const video of videos) {
+        const row = document.createElement("li");
+        const label = [video.run != null ? "Run " + video.run : "", video.phase, video.view || "Ego video"].filter(Boolean).join(" · ");
+        const url = safeURL(video.url);
+        if (url) {
+          const link = document.createElement("a");
+          link.href = url; link.download = ""; link.textContent = label + " — Download AVI";
+          row.append(link);
+        } else row.textContent = label;
+        if (video.path) {
+          const path = document.createElement("p"); path.className = "help";
+          path.textContent = "Saved on the Scenic dashboard server: " + video.path;
+          row.append(path);
+        }
+        $("recordings-list").append(row);
+      }
+      $("recordings-empty").hidden = videos.length > 0;
+      $("recordings-list").hidden = videos.length === 0;
+    }
+    let liveV2X = null, v2xSession = "", v2xScope = "", v2xPosting = false, v2xPendingCommand = null, v2xLastCommand = null;
+    let v2xFrozen = false, v2xFrozenEvents = [], v2xSelectedEvent = null, v2xLogSignature = "", v2xVehicleSignature = "";
+    let v2xSeenEvents = new Map();
+    const finiteV2X = value => typeof value === "number" && Number.isFinite(value);
+    const formatV2X = (value, digits = 0) => finiteV2X(value) ? value.toFixed(digits) : "—";
+    const v2xVehicles = () => {
+      const seen = new Set();
+      return (Array.isArray(liveV2X?.vehicles) ? liveV2X.vehicles : []).filter(vehicle => {
+        if (!Number.isSafeInteger(vehicle.vehicle_id) || seen.has(vehicle.vehicle_id)) return false;
+        seen.add(vehicle.vehicle_id); return true;
+      });
+    };
+    const v2xEvents = () => (Array.isArray(liveV2X?.events) ? liveV2X.events : []).slice(-100);
+    function activeLiveV2X() {
+      return panelPreferences.live_v2x && v2xPanelFresh && connected && Boolean(token) && currentState === "running" && liveV2X?.state === "active"
+        && Boolean(v2xSession) && Number.isSafeInteger(liveV2X.run) && liveV2X.run > 0
+        && Object.hasOwn(v2xBackendLabels, liveV2X.selected_backend);
+    }
+    function updateLiveV2XControls() {
+      if (!panelPreferences.live_v2x) return;
+      const available = activeLiveV2X() && !v2xPosting && !v2xPendingCommand;
+      $("v2x-live-controls").disabled = !available;
+      const ids = new Set(v2xVehicles().map(vehicle => String(vehicle.vehicle_id)));
+      const sender = $("v2x-sender").value, receiver = $("v2x-receiver").value;
+      const validPair = ids.has(sender) && ids.has(receiver) && sender !== receiver;
+      $("v2x-send-once").disabled = !available || !validPair;
+      $("v2x-reverse").disabled = !available || !validPair;
+      $("v2x-sender").disabled = $("v2x-receiver").disabled = !available || ids.size < 2;
+      $("v2x-live-continuous").disabled = !available || typeof liveV2X?.continuous !== "boolean";
+      const feedback=$("v2x-command-feedback");
+      if(!v2xPosting&&!v2xPendingCommand&&/^(Controls become|Choose a sender|Waiting for ego|Dashboard connection interrupted|Refreshing the current trial)/.test(feedback.textContent))
+        feedback.textContent=!connected?"Dashboard connection interrupted; live controls are disabled."
+          :activeLiveV2X()?(ids.size<2?"Waiting for ego and another vehicle in the current selection.":"Choose a sender and receiver, then Send once. Continuous exchanges use the configured traffic pattern.")
+          :"Controls become available during an active V2X trial.";
+    }
+    function renderV2XMap() {
+      if (!panelPreferences.live_v2x) return;
+      const svg = $("v2x-map"); svg.replaceChildren();
+      const vehicles = v2xVehicles().filter(vehicle => finiteV2X(vehicle.x) && finiteV2X(vehicle.y));
+      if (!vehicles.length) {
+        svg.append(svgNode("text", {x:320,y:180,"text-anchor":"middle",fill:"#a9b9ce","font-size":17}, "Waiting for live vehicle positions"));
+        return;
+      }
+      const ego = vehicles.find(vehicle => vehicle.is_ego || vehicle.vehicle_id === liveV2X.ego_bridge_id);
+      const cx = ego?.x ?? vehicles.reduce((sum, vehicle) => sum + vehicle.x, 0) / vehicles.length;
+      const cy = ego?.y ?? vehicles.reduce((sum, vehicle) => sum + vehicle.y, 0) / vehicles.length;
+      const rangeX = Math.max(10, ...vehicles.map(vehicle => Math.abs(vehicle.x - cx)));
+      const rangeY = Math.max(10, ...vehicles.map(vehicle => Math.abs(vehicle.y - cy)));
+      const scale = Math.min(245 / rangeX, 105 / rangeY);
+      const points = new Map(vehicles.map(vehicle => [vehicle.vehicle_id, {x:320+(vehicle.x-cx)*scale,y:210-(vehicle.y-cy)*scale}]));
+      svg.append(svgNode("line", {x1:50,x2:590,y1:210,y2:210,stroke:"#263348","stroke-dasharray":"3 5"}));
+      svg.append(svgNode("line", {x1:320,x2:320,y1:95,y2:330,stroke:"#263348","stroke-dasharray":"3 5"}));
+      svg.append(svgNode("text", {x:24,y:347,fill:"#a9b9ce","font-size":17}, (ego ? "Ego-relative" : "Local") + " x / y (m) · span " + (490/scale).toFixed(0) + " m"));
+      const colors = {delivered:"#34d399",dropped:"#f87171",pending:"#cbd5e1"};
+      const defs = svgNode("defs", {});
+      for (const [state, color] of Object.entries(colors)) {
+        const marker = svgNode("marker", {id:"v2x-arrow-"+state,viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:7,markerHeight:7,orient:"auto-start-reverse"});
+        marker.append(svgNode("path", {d:"M 0 0 L 10 5 L 0 10 z",fill:color})); defs.append(marker);
+      }
+      svg.append(defs);
+      const uu = liveV2X.selected_backend === "sim5g_uu";
+      const latest = new Map();
+      for (const event of v2xEvents()) {
+        if (Object.hasOwn(colors,event.status) && points.has(event.sender_id) && points.has(event.receiver_id) && event.sender_id !== event.receiver_id)
+          latest.set(event.sender_id+":"+event.receiver_id,event);
+      }
+      for (const event of latest.values()) {
+        const start = points.get(event.sender_id), end = points.get(event.receiver_id);
+        const dx = end.x-start.x, dy = end.y-start.y, length = Math.hypot(dx,dy) || 1;
+        const finish = {x:end.x-dx/length*18,y:end.y-dy/length*18};
+        const path = uu ? `M ${start.x} ${start.y} Q ${start.x} 53 320 53 Q ${end.x} 53 ${finish.x} ${finish.y}`
+          : `M ${start.x} ${start.y} Q ${(start.x+end.x)/2-dy/length*15} ${(start.y+end.y)/2+dx/length*15} ${finish.x} ${finish.y}`;
+        const arrow = svgNode("path", {d:path,fill:"none",stroke:colors[event.status],"stroke-width":2.5,"stroke-dasharray":event.status==="pending"?"7 5":"none","marker-end":"url(#v2x-arrow-"+event.status+")","data-status":event.status,"data-event-id":event.id});
+        if(v2xSeenEvents.get(String(event.id))!==event.status)arrow.classList.add("v2x-link-new");
+        arrow.append(svgNode("title", {}, `${event.sender_label || event.sender_id} → ${event.receiver_label || event.receiver_id}: ${event.status}`));
+        svg.append(arrow);
+      }
+      v2xSeenEvents=new Map(v2xEvents().map(event=>[String(event.id),event.status]));
+      if (uu) {
+        svg.append(svgNode("rect", {x:224,y:18,width:192,height:58,rx:8,fill:"#172a44",stroke:"#60a5fa"}));
+        svg.append(svgNode("text", {x:320,y:42,"text-anchor":"middle",fill:"#bfdbfe","font-size":20}, "Uu infrastructure"));
+        svg.append(svgNode("text", {x:320,y:63,"text-anchor":"middle",fill:"#a9b9ce","font-size":16}, "Schematic relay path"));
+      }
+      for (const vehicle of vehicles) {
+        const point = points.get(vehicle.vehicle_id), isEgo = vehicle.is_ego || vehicle.vehicle_id === liveV2X.ego_bridge_id;
+        const group = svgNode("g", {"data-vehicle-id":vehicle.vehicle_id});
+        group.append(svgNode("circle", {cx:point.x,cy:point.y,r:isEgo?16:12,fill:isEgo?"#2563eb":"#233953",stroke:isEgo?"#93c5fd":"#a9b9ce","stroke-width":2}));
+        group.append(svgNode("text", {x:point.x,y:point.y+30,"text-anchor":"middle",fill:"#e8edf5","font-size":20}, (isEgo?"Ego ":"Vehicle ") + (vehicle.metsr_vehicle_id ?? "bridge #"+vehicle.vehicle_id)));
+        group.append(svgNode("title", {}, `METS-R ${vehicle.metsr_vehicle_id ?? "unknown"}; bridge #${vehicle.vehicle_id}; x=${vehicle.x.toFixed(1)} m, y=${vehicle.y.toFixed(1)} m; speed=${formatV2X(vehicle.speed_mps,1)} m/s`));
+        svg.append(group);
+      }
+      $("v2x-map-note").textContent = "Vehicle positions use local projected meters. Arrows show the latest reported event per direction." + (uu ? " Uu routes are infrastructure-mediated; the relay marker is schematic." : "");
+    }
+    function renderV2XInspector(events) {
+      if (!panelPreferences.live_v2x) return;
+      const event = events.find(item => String(item.id) === v2xSelectedEvent);
+      $("v2x-inspector").hidden = !event;
+      if (!event) return;
+      $("v2x-inspector-title").textContent = "Message " + event.id + " · " + event.status;
+      $("v2x-inspector-meta").textContent = `${event.sender_label || event.sender_id} → ${event.receiver_label || event.receiver_id} · Simulation ${formatV2X(event.simulation_time_s,3)} s · TX ${formatV2X(event.tx_time_s,3)} s · RX ${formatV2X(event.rx_time_s,3)} s · Latency ${formatV2X(event.latency_ms,2)} ms`
+        + (event.transmission_id != null ? " · Transmission " + event.transmission_id : "") + (event.drop_reason ? " · Drop reason: " + event.drop_reason : "");
+      $("v2x-sent-payload").textContent = event.payload == null ? "No sent payload reported." : typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload,null,2);
+      $("v2x-received-payload").textContent = event.received_payload == null ? "No received payload reported." : typeof event.received_payload === "string" ? event.received_payload : JSON.stringify(event.received_payload,null,2);
+    }
+    function renderV2XLog() {
+      if (!panelPreferences.live_v2x) return;
+      const events = v2xFrozen ? v2xFrozenEvents : v2xEvents();
+      const direction = $("v2x-direction-filter").value, outcome = $("v2x-outcome-filter").value;
+      const rows = events.filter(event => (direction === "all" || (direction === "inbox" ? event.receiver_id : event.sender_id) === liveV2X?.ego_bridge_id)
+        && (outcome === "all" || event.status === outcome)).slice().reverse();
+      const signature = JSON.stringify([rows,v2xSelectedEvent]);
+      if (signature !== v2xLogSignature) {
+        v2xLogSignature = signature; $("v2x-events-body").replaceChildren();
+        for (const event of rows) {
+          const row = document.createElement("tr"); row.dataset.eventId = String(event.id); row.dataset.selected = String(String(event.id)===v2xSelectedEvent);
+          const inspect = document.createElement("button"); inspect.type="button"; inspect.textContent=String(event.id); inspect.setAttribute("aria-label","Inspect V2X event "+event.id);
+          inspect.addEventListener("click",()=>{v2xSelectedEvent=String(event.id);renderV2XLog();});
+          const first=document.createElement("td");first.append(inspect);row.append(first);
+          for (const value of [formatV2X(event.simulation_time_s,2), `${event.sender_label || event.sender_id} → ${event.receiver_label || event.receiver_id}`, event.status, formatV2X(event.latency_ms,2)]) {
+            const cell=document.createElement("td");cell.textContent=String(value ?? "—");row.append(cell);
+          }
+          row.children[3].className = "v2x-" + (Object.hasOwn({pending:1,delivered:1,dropped:1},event.status)?event.status:"pending");
+          $("v2x-events-body").append(row);
+        }
+      }
+      $("v2x-events-empty").hidden=rows.length>0;
+      $("v2x-events-empty").textContent=events.length?"No events match these filters.":"No message events yet.";
+      $("v2x-freeze").textContent=v2xFrozen?"Resume log":"Freeze log";
+      $("v2x-freeze").setAttribute("aria-pressed",String(v2xFrozen));
+      $("v2x-freeze-note").textContent=v2xFrozen?"Event log frozen. Map and counters remain live.":"Map and counters remain live.";
+      renderV2XInspector(events);
+    }
+    function renderLiveV2X(snapshot, session) {
+      if (!panelPreferences.live_v2x) return;
+      v2xPanelFresh = true;
+      const scope = snapshot && session ? session+":"+snapshot.run : "";
+      if (scope !== v2xScope) {
+        v2xScope=scope;v2xPendingCommand=null;v2xLastCommand=null;v2xPosting=false;v2xFrozen=false;v2xFrozenEvents=[];v2xSelectedEvent=null;v2xVehicleSignature="";v2xSeenEvents=new Map();
+        $("v2x-sender").replaceChildren();$("v2x-receiver").replaceChildren();
+        $("v2x-command-feedback").textContent="Controls become available during an active V2X trial.";
+      }
+      liveV2X=snapshot && typeof snapshot === "object" ? snapshot : null;v2xSession=session || "";
+      const state=liveV2X?.state || "waiting";
+      $("v2x-live-state").textContent=humanize(state);$("v2x-live-state").dataset.state=state;
+      $("v2x-live-summary").textContent=liveV2X
+        ? [v2xBackendLabels[liveV2X.selected_backend] || "V2X",liveV2X.run != null?"Run "+liveV2X.run:"",liveV2X.phase || "","Simulation "+formatV2X(liveV2X.simulation_time_s,2)+" s","Bridge "+formatV2X(liveV2X.bridge_time_s,2)+" s"+(liveV2X.bridge_clock_source==="batch_elapsed_fallback"?" (elapsed-time estimate)":"")].filter(Boolean).join(" · ")
+        : "Enable V2X collection and start a trial to inspect exchanges.";
+      const explanation=[liveV2X?.error,liveV2X?.waiting_reason,liveV2X?.message,
+        liveV2X?.state==="waiting"?"For ego-neighbor exchanges, check that another vehicle is inside the configured radius. Traffic pattern, neighbor count and radius are set in V2X & recording before a trial.":""].filter(value=>typeof value==="string"&&value).join(" · ");
+      $("v2x-live-explanation").textContent=explanation;$("v2x-live-explanation").hidden=!explanation;
+      const counters=liveV2X?.counters || {};
+      for (const [id,key,digits] of [["pairs","pair_requests",0],["tx","physical_transmissions",0],["rx","received",0],["p50","latency_p50_ms",2],["p95","latency_p95_ms",2]]) $("v2x-count-"+id).textContent=formatV2X(counters[key],digits);
+      $("v2x-count-pdr").textContent=finiteV2X(counters.delivery_rate)?(100*counters.delivery_rate).toFixed(1)+"%":"—";
+      $("v2x-event-counts").textContent=liveV2X?"Reported drops: "+formatV2X(counters.dropped)+" · Pending pairs: "+formatV2X(counters.pending):"";
+      const vehicles=v2xVehicles();const signature=JSON.stringify(vehicles.map(v=>[v.vehicle_id,v.metsr_vehicle_id,v.is_ego]));
+      if(signature!==v2xVehicleSignature){
+        v2xVehicleSignature=signature;const oldSender=$("v2x-sender").value,oldReceiver=$("v2x-receiver").value;
+        for(const id of ["v2x-sender","v2x-receiver"]){$(id).replaceChildren();for(const vehicle of vehicles)choice($(id),String(vehicle.vehicle_id),(vehicle.is_ego||vehicle.vehicle_id===liveV2X?.ego_bridge_id?"Ego":"Vehicle")+" · METS-R "+(vehicle.metsr_vehicle_id??"—")+" (bridge #"+vehicle.vehicle_id+")");}
+        const ids=vehicles.map(v=>String(v.vehicle_id));$("v2x-sender").value=ids.includes(oldSender)?oldSender:ids.includes(String(liveV2X?.ego_bridge_id))?String(liveV2X.ego_bridge_id):ids[0]||"";
+        $("v2x-receiver").value=ids.includes(oldReceiver)?oldReceiver:ids.find(id=>id!==$("v2x-sender").value)||ids[0]||"";
+      }
+      $("v2x-live-continuous").checked=liveV2X?.continuous===true;
+      if(v2xLastCommand){
+        const command=(liveV2X?.commands||[]).find(item=>item.command_id===v2xLastCommand.command_id);
+        if(v2xPendingCommand&&activeLiveV2X()&&(!command||command.status==="queued"))
+          $("v2x-command-feedback").textContent="Command "+v2xLastCommand.command_id+" queued for the next V2X exchange. Delivery is not yet confirmed.";
+        if(command && command.status!=="queued"){
+          $("v2x-command-feedback").textContent="Command "+command.command_id+": "+command.status+(command.message?" — "+command.message:"");v2xPendingCommand=null;
+        }
+        if(!activeLiveV2X()&&(!command||["queued","sent"].includes(command.status))){
+          $("v2x-command-feedback").textContent="Trial ended or is no longer active. The queued command has no confirmed result.";v2xPendingCommand=null;
+        }
+      }
+      const logURL=safeURL(liveV2X?.log_url);$("v2x-log-download").hidden=!logURL;if(logURL)$("v2x-log-download").href=logURL;
+      renderV2XMap();renderV2XLog();updateLiveV2XControls();
+    }
+    async function sendLiveV2X(action, extras) {
+      if(!activeLiveV2X()||v2xPosting||v2xPendingCommand)return;
+      const scope=v2xScope;const body={session:v2xSession,run:liveV2X.run,action,...extras};
+      v2xPosting=true;v2xLastCommand=null;$("v2x-command-feedback").textContent="Submitting command…";updateLiveV2XControls();
+      try{
+        const result=await api("/api/v2x",body);if(scope!==v2xScope)return;
+        if(!panelPreferences.live_v2x){
+          if(result.status==="queued"&&result.command_id){v2xPendingCommand={command_id:result.command_id};v2xLastCommand=v2xPendingCommand;}
+          return;
+        }
+        if(!activeLiveV2X()){$("v2x-command-feedback").textContent="Trial ended before this command was confirmed. No delivery is implied.";return;}
+        if(result.status!=="queued"||!result.command_id)throw new Error("The server did not acknowledge a queued command.");
+        v2xPendingCommand={command_id:result.command_id};v2xLastCommand=v2xPendingCommand;
+        $("v2x-command-feedback").textContent="Command "+result.command_id+" queued for the next V2X exchange. Delivery is not yet confirmed.";
+      }catch(error){if(scope===v2xScope&&panelPreferences.live_v2x)$("v2x-command-feedback").textContent="Command failed: "+error.message;}
+      finally{if(scope===v2xScope){v2xPosting=false;if(panelPreferences.live_v2x)updateLiveV2XControls();}}
+    }
+    $("v2x-sender").addEventListener("change",updateLiveV2XControls);
+    $("v2x-receiver").addEventListener("change",updateLiveV2XControls);
+    $("v2x-reverse").addEventListener("click",()=>{const old=$("v2x-sender").value;$("v2x-sender").value=$("v2x-receiver").value;$("v2x-receiver").value=old;updateLiveV2XControls();});
+    $("v2x-send-once").addEventListener("click",()=>{if(!$("v2x-send-once").disabled)sendLiveV2X("send_once",{sender_id:Number($("v2x-sender").value),receiver_id:Number($("v2x-receiver").value)});});
+    $("v2x-live-continuous").addEventListener("change",()=>{const enabled=$("v2x-live-continuous").checked;$("v2x-live-continuous").checked=liveV2X?.continuous===true;sendLiveV2X("set_continuous",{enabled});});
+    $("v2x-direction-filter").addEventListener("change",renderV2XLog);$("v2x-outcome-filter").addEventListener("change",renderV2XLog);
+    $("v2x-freeze").addEventListener("click",()=>{if(!panelPreferences.live_v2x)return;v2xFrozen=!v2xFrozen;v2xFrozenEvents=v2xFrozen?clone(v2xEvents()):[];renderV2XLog();});
+    function renderAnalysis(status) {
+      if (!panelPreferences.live_analysis) return;
+      const analysis = safeURL(status.analysis_url);
+      if (analysis && analysis !== lastAnalysis) {
+        resetAnalysisFit();
+        lastAnalysis = analysis;
+        $("analysis-frame").src = analysis;
+      } else if (!analysis && lastAnalysis) {
+        resetAnalysisFit();
+        lastAnalysis = "";
+        $("analysis-frame").removeAttribute("src");
+      }
+      $("analysis-frame").hidden = !analysis;
+      $("analysis-placeholder").hidden = Boolean(analysis);
+      $("analysis-link").hidden = !analysis;
+      $("ego-centered-toggle").disabled = !analysis;
+      if (analysis) $("analysis-link").href = analysis;
+    }
+    function renderEnabledPanels(status, only = null) {
+      // A response sampled while the server still had a panel closed contains no current data.
+      const ready = key => panelPreferences[key] && (!only || only === key) && (!panelSession || status.panels?.[key] !== false);
+      if (ready("live_analysis")) renderAnalysis(status);
+      if (ready("network_traffic")) renderNetworkMetrics(status.network_metrics);
+      if (ready("live_v2x")) renderLiveV2X(status.v2x, status.session_id);
+    }
+    function renderProfiling(profile) {
+      $("profiling-artifacts").hidden = !profile;
+      if (!profile) return;
+      $("profiling-status").textContent = "Profile: " + humanize(profile.status || "preparing");
+      if (profile.error) $("profiling-status").textContent += " — " + profile.error;
+      const legacy = profile.stats_format === "pstats" || profile.engine === "pytest-profiling";
+      $("profiling-report").textContent = legacy ? "Download profile report" : "Download interactive call tree";
+      $("profiling-stats").textContent = legacy ? "Download legacy cProfile stats" : "Download Pyinstrument session";
+      for (const kind of ["report", "stats", "text", "summary"]) {
+        const url = safeURL(profile[kind + "_url"]), link = $("profiling-" + kind);
+        link.hidden = !url;
+        if (url) link.href = url;
+        else link.removeAttribute("href");
+      }
+    }
+    function renderStatus(status, requestRevision = panelRevision) {
+      const panelDataCurrent = requestRevision === panelRevision || (status.session_id || "") !== panelSession;
+      if (panelDataCurrent) latestStatus = status;
+      reconcilePanels(status, requestRevision);
+      currentState = status.state || "idle";
+      busy = activeStates.has(currentState);
+      $("state").textContent = humanize(currentState);
+      $("state").dataset.state = currentState;
+      $("status-message").textContent = status.message || (busy ? "Simulation in progress…" : "Ready to configure an experiment.");
+      const total = Math.max(0, Number(status.total) || 0);
+      const completed = Math.max(0, Number(status.completed) || 0);
+      $("progress-label").textContent = completed + " / " + total + " trials";
+      $("progress").max = Math.max(1, total);
+      if (busy && !total) $("progress").removeAttribute("value");
+      else $("progress").value = completed;
+      $("session-label").textContent = status.session_id ? "Session " + status.session_id : "No active session";
+      const results = safeURL(status.results_url);
+      $("results-link").hidden = !results;
+      if (results) $("results-link").href = results;
+      renderResults(Array.isArray(status.results) ? status.results : []);
+      renderRecordings(Array.isArray(status.videos) ? status.videos : []);
+      if (panelDataCurrent) renderEnabledPanels(status);
+      renderProfiling(status.profiling);
+      const log = String(status.log || "Waiting for simulation output.");
+      if ($("log").textContent !== log) {
+        const follow = $("log").scrollHeight - $("log").scrollTop - $("log").clientHeight < 45;
+        $("log").textContent = log;
+        if (follow) $("log").scrollTop = $("log").scrollHeight;
+      }
+      updateControls();
+    }
+    async function poll() {
+      try {
+        const revision = panelRevision;
+        const status = await api("/api/status");
+        connected = true;
+        $("connection-warning").hidden = true;
+        renderStatus(status, revision);
+      } catch (error) {
+        connected = false;
+        $("connection-warning").textContent = "Dashboard connection interrupted. Retrying… " + error.message;
+        $("connection-warning").hidden = false;
+        updateControls();
+      } finally { window.setTimeout(poll, 1000); }
+    }
+    $("configuration").addEventListener("invalid", event => {
+      // Native validation visits every invalid input. Only reveal the first one,
+      // so a later dialog cannot make an earlier inline error inert.
+      const scope = document.querySelector("dialog[open]") || $("configuration");
+      const firstInvalid = Array.from(scope.querySelectorAll("input, select, textarea"))
+        .find(input => input.willValidate && !input.validity.valid);
+      if (event.target !== firstInvalid) { event.preventDefault(); return; }
+      setConfigurationExpanded(true);
+      let element = event.target.parentElement;
+      while (element) {
+        if (element.tagName === "DETAILS") element.open = true;
+        if (element.tagName === "DIALOG" && !element.open) {
+          if (document.querySelector("dialog[open]")) event.preventDefault();
+          else { closeTooltip(); element.showModal(); }
+        }
+        element = element.parentElement;
+      }
+    }, true);
+    $("configuration").addEventListener("submit", event => {
+      event.preventDefault();
+      if (busy || submitting || !loaded || !connected) return;
+      showError("");
+      try {
+        pendingConfig = collectConfig();
+        const {scenic, experiment} = pendingConfig;
+        const hasAttack = scenic.attack_behavior !== "none" || (scenic.security_scenario !== "none" && (scenic.security_scenario !== "stop_sign_patch" || scenic.test_parameters.stop_sign?.enabled !== false));
+        const comparison = hasAttack ? (experiment.paired ? "baseline + attack" : "attack only") : "scenario only (no attack enabled)";
+        const roundsLabel = scenic.security_scenario === "stop_sign_patch" ? "Rounds per target: " : "Rounds: ";
+        const lines = ["Map: CARLA Town12", "Traffic pattern: " + trafficPatternLabels[scenic.traffic_pattern], "Mobility demand rate: " + scenic.mobility_demand_rate + " veh/sec", "Vehicle scenario: " + humanize(scenic.safety_scenario), "Threat model: " + humanize(scenic.security_scenario), roundsLabel + experiment.rounds, "Comparison: " + comparison, "Duration per trial: " + scenic.length + " seconds"];
+        lines.splice(1, 0, "Controller: " + (scenic.ego_controller === "autopilot" ? "CARLA autopilot (Traffic Manager)" : "AV agent / " + scenic.pcla_agent));
+        if (usesImpromptu()) {
+          const model = pendingConfig.impromptu_vla;
+          lines.splice(2, 0, "Impromptu: experimental CARLA adapter; separate model server required",
+            "Model endpoint: " + model.endpoint, "Served model: " + model.model,
+            "Inference interval: " + model.inference_interval_s + " simulation seconds",
+            "Desired cruise speed: " + Math.min(model.cruise_speed_mps, model.max_speed_mps) + " m/s (limited by speed cap and traffic rules)",
+            "Controller speed cap: " + model.max_speed_mps + " m/s");
+        }
+        lines.push("V2X: " + (pendingConfig.v2x.enabled ? v2xBackendLabels[pendingConfig.v2x.backend]
+          + (usesManagedV2X(pendingConfig.v2x) ? " — fresh managed process per trial" : " at " + pendingConfig.v2x.host + ":" + pendingConfig.v2x.port) : "Disabled"));
+        lines.push("Record videos: " + (pendingConfig.recording.enabled ? "Bird's-eye + camera, " + pendingConfig.recording.fps + " FPS, " + (pendingConfig.recording.output_dir || "session videos directory") : "Disabled"));
+        lines.push("Client profiling: " + (pendingConfig.profiling.enabled ? "Enabled (wall time includes server waits)" : "Disabled"));
+        lines.push("Congestion reference speed: " + pendingConfig.experiment.free_flow_speed_mps + " m/s");
+        if (scenic.security_scenario === "stop_sign_patch") {
+          lines.push("Stop signs: " + (experiment.stop_sign_indices.length ? experiment.stop_sign_indices.join(", ") : "up to " + experiment.candidate_limit + ", starting at offset " + experiment.candidate_offset));
+          const stop = {...defaults.scenic.test_parameters.stop_sign, ...scenic.test_parameters.stop_sign};
+          lines.push("Sign patch: " + (stop.enabled ? (stop.mode === "custom_text" ? "Custom text and colors" : "Blue STOP board") + " · separate board and stand beside original sign" : "Disabled"));
+          if (stop.mode === "custom_text") lines.push("Text: " + stop.text, "Background RGB: " + stop.background_rgb.join(", "), "Text RGB: " + stop.text_rgb.join(", "), "Font scale: " + stop.font_scale);
+        }
+        $("confirmation-summary").textContent = lines.join("\n");
+        $("confirmation").showModal();
+      } catch (error) { pendingConfig = null; showError(error.message); }
+    });
+    $("confirm-no").addEventListener("click", () => { pendingConfig = null; $("confirmation").close(); });
+    $("confirmation").addEventListener("cancel", () => { pendingConfig = null; });
+    $("confirm-yes").addEventListener("click", async () => {
+      if (!pendingConfig || submitting || busy || !connected) return;
+      const config = pendingConfig;
+      pendingConfig = null;
+      submitting = true;
+      $("confirmation").close();
+      updateControls();
+      showError("");
+      try {
+        const result = await api("/api/start", {config, confirmed: true});
+        // Keep Start locked until status confirms the worker's state.
+        busy = true;
+        currentState = "running";
+        if (result.state) renderStatus(result);
+        else renderStatus(await api("/api/status"));
+      } catch (error) {
+        showError(error.message);
+        try { renderStatus(await api("/api/status")); } catch { connected = false; }
+      } finally { submitting = false; updateControls(); }
+    });
+    $("cancel").addEventListener("click", async () => {
+      if (!busy || cancelling) return;
+      cancelling = true;
+      updateControls();
+      showError("");
+      try {
+        const result = await api("/api/cancel", {});
+        if (result.state) renderStatus(result);
+        else { currentState = "cancelling"; $("status-message").textContent = "Cancelling the experiment…"; }
+      } catch (error) { showError(error.message); }
+      finally { cancelling = false; updateControls(); }
+    });
+    async function initialize() {
+      try {
+        const data = await api("/api/config");
+        defaults = clone(data.config);
+        defaults.experiment.free_flow_speed_mps ??= 13.4;
+        defaults.profiling = {enabled:false, ...defaults.profiling};
+        defaults.performance = {display_hz:2, camera_hz:10, ...defaults.performance};
+        defaults.impromptu_vla = {endpoint:"http://127.0.0.1:8010/v1",model:"impromptu-vla-3b",request_timeout_s:120,
+          inference_interval_s:.5,max_new_tokens:768,max_speed_mps:13.4,cruise_speed_mps:5,...defaults.impromptu_vla};
+        panelPreferences = normalizedPanels(defaults.dashboard);
+        if (!defaults.v2x.enabled) panelPreferences.live_v2x = false;
+        panelConfirmed = {...panelPreferences};
+        parameterBase = clone(defaults.scenic.test_parameters);
+        token = data.token;
+        setupFields(data);
+        setupResultHelp();
+        $("test-json").value = JSON.stringify(parameterBase, null, 2);
+        const extras = {};
+        for (const key of extraKeys) extras[key] = defaults.scenic[key];
+        $("scenic-extras").value = JSON.stringify(extras, null, 2);
+        loaded = true;
+        applyPanelVisibility();
+        updateControls();
+      } catch (error) { showError("Could not load configuration. Reload this page to retry. " + error.message); }
+      poll();
+    }
+    initialize();
+  </script>
+</body>
+</html>

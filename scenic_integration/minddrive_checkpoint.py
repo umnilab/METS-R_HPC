@@ -19,7 +19,7 @@ import zipfile
 
 
 _MISSING = object()
-_MARKER = "_demo5_minddrive_checkpoint_guard"
+_MARKER = "_pcla_minddrive_checkpoint_guard"
 _HEADS = (("pts_bbox_head", "MinddriveHead"), ("map_head", "MinddriveHeadM"))
 
 

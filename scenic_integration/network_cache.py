@@ -1,4 +1,4 @@
-"""Bounded in-memory road loading for demo5's fixed Scenic template.
+"""Bounded in-memory road loading for scenic's fixed Scenic template.
 
 The current template and co-simulation keep mutable vehicle/ownership state on
 the simulation, not the road network. This hook shares that static geometry and

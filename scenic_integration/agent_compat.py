@@ -1,4 +1,4 @@
-"""Instance-local corrections for controlled Demo5 PCLA experiments.
+"""Instance-local corrections for controlled Scenic dashboard PCLA experiments.
 
 The installed LMDrive agent injects misleading navigation independently of the
 experiment's threat setting. SimLingo and TFv4/TFv5 store a startup brake for
@@ -12,12 +12,12 @@ import math
 from typing import Any
 
 
-_PROFILE_ATTRIBUTE = "_demo5_agent_compatibility"
+_PROFILE_ATTRIBUTE = "_pcla_agent_compatibility"
 
 
 def _unsupported(selector: str, detail: str) -> RuntimeError:
     return RuntimeError(
-        f"Demo5 compatibility for {selector!r} does not support this PCLA agent: "
+        f"Scenic dashboard compatibility for {selector!r} does not support this PCLA agent: "
         f"{detail}. Review the installed agent contract before running it."
     )
 
@@ -89,7 +89,7 @@ def _disable_misleading_navigation(agent: Any, selector: str) -> None:
 
 
 def configure_agent(agent: Any, selector: str) -> dict[str, Any]:
-    """Configure only this Demo5 agent, returning JSON-safe correction metadata.
+    """Configure only this Scenic dashboard agent, returning JSON-safe correction metadata.
 
     Unrelated families return an empty dict without inspecting the agent.
     Repeated calls for the same instance/selector are idempotent. Known families
@@ -109,7 +109,7 @@ def configure_agent(agent: Any, selector: str) -> dict[str, Any]:
 
     profile = {
         "selector": selector,
-        "profile": "demo5-controlled-v1",
+        "profile": "pcla-controlled-v1",
     }
     if is_plant:
         from scenic_integration.plant_setup import configure_plant_world_route

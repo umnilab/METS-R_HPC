@@ -1,0 +1,12 @@
+{
+  "scenic": {
+    "ego_controller": "autopilot",
+    "security_scenario": "none",
+    "mobility_demand_rate": 2.0,
+    "length": 120
+  },
+  "experiment": {"paired": false},
+  "v2x": {"enabled": true, "backend": "sim5g_uu", "host": "127.0.0.1", "port": 9099,
+          "traffic_mode": "all_pairs", "continuous": true},
+  "recording": {"enabled": false}
+}

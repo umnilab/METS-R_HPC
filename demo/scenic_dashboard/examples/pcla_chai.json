@@ -1,0 +1,10 @@
+{
+  "scenic": {
+    "ego_controller": "pcla",
+    "pcla_agent": "tfv6_visiononly",
+    "security_scenario": "stop_sign_patch"
+  },
+  "experiment": {"paired": true},
+  "v2x": {"enabled": false},
+  "recording": {"enabled": true, "fps": 10, "output_dir": ""}
+}
