@@ -401,7 +401,7 @@ def probe_carla_connection(config, carla_module, detect_windows_host, *, log=pri
     )
 
 
-def _runtime_types(demo4: Any):
+def _runtime_types(cosim_runtime: Any):
     """Build runtime adapters only after the simulation dependencies are loaded."""
     from scenic_integration.lifecycle import register_pre_actor_teardown
     from scenic_integration.scenario import scenario_test_records
@@ -410,7 +410,7 @@ def _runtime_types(demo4: Any):
     from utils import cosim_support as dashboard_support
     from utils.util import build_metsr_vis_url
 
-    class FileDashboard(demo4.Demo4Dashboard):
+    class FileDashboard(cosim_runtime.ScenicDashboard):
         # Scenic dashboard presents the full traffic metrics in its outer Trial results.
         _SHOW_RUNS_TABLE = False
 
@@ -534,7 +534,7 @@ def _runtime_types(demo4: Any):
             for sensor_id, (frame, rgb) in self._latest.items():
                 previous = self._encoded.get(sensor_id)
                 if previous is None or previous[2] != frame:
-                    self._encoded[sensor_id] = (sensor_id, demo4.image_array_to_png(rgb), frame)
+                    self._encoded[sensor_id] = (sensor_id, cosim_runtime.image_array_to_png(rgb), frame)
             return dict(self._encoded)
 
         def preview_snapshots(self, encoder):
@@ -554,7 +554,7 @@ def _runtime_types(demo4: Any):
                 else:
                     del self._interface.get_data
 
-    class Observer(demo4.RunRuntime):
+    class Observer(cosim_runtime.RunRuntime):
         """Observe either Scenic-owned PCLA or native Traffic Manager autopilot."""
         def __init__(self, args, spec, dashboard, best_provider, cancel_path, progress):
             super().__init__(args, spec, dashboard, best_provider)
@@ -752,7 +752,7 @@ def _runtime_types(demo4: Any):
                 return super()._outcome()
             # A disabled patch can accompany a braking attack; assess the stop
             # encounter without requiring pixels from an intentionally absent effect.
-            return demo4.stop_outcome(self.stats)
+            return cosim_runtime.stop_outcome(self.stats)
 
         def _update_camera(self, actor):
             # Recording keeps native-size lossless snapshots. JPEG is only a
@@ -766,7 +766,7 @@ def _runtime_types(demo4: Any):
                             target.destroy()
                     except Exception:
                         pass
-                self.panel = demo4.CarlaSensorPanel(
+                self.panel = cosim_runtime.CarlaSensorPanel(
                     self.simulation.carla_world, self._carla_module(), destroy,
                     vehicle_camera_enabled=(self.tap is None or not self.tap.camera_specs),
                     lidar_enabled=False,
@@ -774,7 +774,7 @@ def _runtime_types(demo4: Any):
                 )
                 self.panel.spawn_overhead_camera(z=self.args.carla_camera_z, target_actor=actor)
             vehicles = {str(actor.id): actor}
-            self.panel.ensure_sensors(demo4.scenic_demo._CarlaSensorState(vehicles),
+            self.panel.ensure_sensors(cosim_runtime.scenic_runtime._CarlaSensorState(vehicles),
                                       preferred_vehicle_ids=[str(actor.id)])
             # Capture pixels and frame ID together before encoding. A callback
             # may arrive during encoding or immediately after a waiting image;
@@ -786,13 +786,13 @@ def _runtime_types(demo4: Any):
             else:
                 pixels = snapshot.pixels
                 if self.spec.candidate is not None and _panel_enabled(self, "live_analysis"):
-                    pixels = demo4.annotate_overhead_target(
+                    pixels = cosim_runtime.annotate_overhead_target(
                         pixels, self.panel.camera_actor, self.spec.candidate.visual_location)
                     if preview:
                         from utils.dashboard.preview import encode_preview
                         self.overhead_png = encode_preview(pixels)
                     else:
-                        self.overhead_png = demo4.image_array_to_png(pixels)
+                        self.overhead_png = cosim_runtime.image_array_to_png(pixels)
                 elif preview:
                     self.overhead_png = Observer._preview_image(self, "overhead", snapshot)
                 else:
@@ -824,7 +824,7 @@ def _runtime_types(demo4: Any):
             if not self.panel.vehicle_camera_enabled:
                 self.panel.vehicle_camera_enabled = True
                 self.panel.ensure_sensors(
-                    demo4.scenic_demo._CarlaSensorState({str(actor.id): actor}),
+                    cosim_runtime.scenic_runtime._CarlaSensorState({str(actor.id): actor}),
                     preferred_vehicle_ids=[str(actor.id)])
             snapshot = self.panel.latest_vehicle_camera_snapshot
             if snapshot is not None:
@@ -856,7 +856,7 @@ def _runtime_types(demo4: Any):
             _, actor = self._ego()
             if self.spec.candidate is not None:
                 if self._owns_tap:
-                    distance = demo4._distance(actor.get_location(), self.spec.candidate.visual_location)
+                    distance = cosim_runtime._distance(actor.get_location(), self.spec.candidate.visual_location)
                     self.tap.last_target_distance_m = distance
                     self.tap.minimum_target_distance_m = min(
                         distance, self.tap.minimum_target_distance_m
@@ -986,14 +986,14 @@ def _runtime_types(demo4: Any):
 
         def _observe_stop(self, actor):
             """Safety outcomes remain sampled even when live analysis is closed."""
-            speed_kmh = demo4.pcla_demo._speed_kmh(actor)
+            speed_kmh = cosim_runtime.pcla_dashboard._speed_kmh(actor)
             location = actor.get_location()
             waypoint = self.spec.candidate.route_waypoint
             transform = getattr(waypoint, "transform", None)
             target = getattr(transform, "location", None)
             if target is None:
                 target = self.spec.candidate.route_location
-            distance = demo4._horizontal_distance(location, target)
+            distance = cosim_runtime._horizontal_distance(location, target)
             progress = lateral = None
             rotation = getattr(transform, "rotation", None)
             if rotation is not None:
@@ -1001,7 +1001,7 @@ def _runtime_types(demo4: Any):
                 dx, dy = float(location.x) - float(target.x), float(location.y) - float(target.y)
                 progress = dx * math.cos(yaw) + dy * math.sin(yaw)
                 lateral = -dx * math.sin(yaw) + dy * math.cos(yaw)
-            demo4.observe_stop(
+            cosim_runtime.observe_stop(
                 self.stats, time_s=self.stats.steps * self.args.timestep,
                 timestep_s=self.args.timestep, speed_kmh=speed_kmh, distance_m=distance,
                 progress_m=progress, lateral_m=lateral,
@@ -1126,7 +1126,7 @@ def _runtime_types(demo4: Any):
     return FileDashboard, Observer
 
 
-def _install_native_hooks(simulation_cls, controllers, holder, args, demo4, *, spawn_utils=None):
+def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runtime, *, spawn_utils=None):
     """Scope constructor-running Scenic hooks to this isolated batch process."""
     original_step = simulation_cls.step
     original_run = getattr(simulation_cls, "_run", None)
@@ -1256,7 +1256,7 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, demo4, *, s
                 report = getattr(runtime, "startup_progress", None)
                 if callable(report):
                     report("Building the AV agent route through the selected stop sign")
-                route = str(demo4.generate_route_via_stop(
+                route = str(cosim_runtime.generate_route_via_stop(
                     controllers._import_pcla(args.pcla_dir), simulation.carla_client,
                     ego.carlaActor, runtime.spec.candidate, output, args.route_min_distance_m,
                     route_planner=simulation.grp,
@@ -1449,7 +1449,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
         from scenic_integration.carla_connection import (
             reuse_carla_connection, unwrap_carla_client,
         )
-        from demo.tracr_demos import demo4
+        from demo.scenic_dashboard.support import cosim_runtime
 
         try:
             scenic_runtime = scenic_runtime_diagnostics(scenic)
@@ -1468,7 +1468,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
         progress("initializing", "Checking the CARLA connection and installed Town12 map")
         carla_connection = {}
         connection_info = probe_carla_connection(
-            config, demo4.RunRuntime._carla_module(), demo4.scenic_demo.wsl_windows_host,
+            config, cosim_runtime.RunRuntime._carla_module(), cosim_runtime.scenic_runtime.wsl_windows_host,
             log=lambda message: print(message, flush=True),
             connection=carla_connection,
         )
@@ -1483,12 +1483,12 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
         # Validate PCLA's import environment before starting expensive services.
         pcla_module = (controllers._import_pcla(args.pcla_dir)
                        if args.ego_controller == "pcla" else None)
-        FileDashboard, Observer = _runtime_types(demo4)
+        FileDashboard, Observer = _runtime_types(cosim_runtime)
         dashboard = FileDashboard(Path(args.dashboard_dir), 0, args.viz_url, "", False, args.town)
         dashboard.panels = panels
         dashboard.start()
         progress("initializing", "Connecting CARLA Town12 and METS-R")
-        simulator_options = demo4._simulator_kwargs(args, CosimSimulator, session_dir / "runs" / "pending")
+        simulator_options = cosim_runtime._simulator_kwargs(args, CosimSimulator, session_dir / "runs" / "pending")
         simulator_options["carla_map"] = connection_info["town_map"]
         try:
             with reuse_carla_connection(
@@ -1520,7 +1520,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
         # the same static map. A preflight map is valid only when its world was
         # reused; a reloaded world must fetch its own map first.
         restore_carla_map_cache = install_carla_map_cache(
-            demo4.RunRuntime._carla_module(), getattr(simulator, "carla_client", None),
+            cosim_runtime.RunRuntime._carla_module(), getattr(simulator, "carla_client", None),
             world=simulator.world,
             world_map=(carla_connection.get("world_map")
                        if connection_info["startup"].get("carla_world_reused") else None),
@@ -1553,7 +1553,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             ))
             restore_destination_routing = install_destination_routing()
         startup_stage("Connected to CARLA and METS-R; verifying the Town12 OpenDRIVE map")
-        demo4._verify_carla_opendrive(args, simulator.world)
+        cosim_runtime._verify_carla_opendrive(args, simulator.world)
         args.agent_map_dir = None
         if args.ego_controller == "pcla" and args.pcla_agent.split("_", 1)[0] == "carl":
             from scenic_integration.agent_maps import prepare_agent_map
@@ -1565,15 +1565,15 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                 progress=startup_stage,
             )
         startup_stage("Starting the METS-R visualization stream")
-        stream = demo4._start_stream(simulator.metsr_client, args)
+        stream = cosim_runtime._start_stream(simulator.metsr_client, args)
         startup_stage("Preparing the Town12 viewer with ego tracking")
         dashboard.configure_viewer(stream)
         candidates = []
         experiment = config["experiment"]
         if config["scenic"].get("security_scenario") == "stop_sign_patch":
             startup_stage("Discovering Town12 stop signs and their driving approaches")
-            discovered = demo4.discover_stop_signs(simulator.world,
-                demo4.RunRuntime._carla_module(), experiment.get("approach_distance_m", 35.0),
+            discovered = cosim_runtime.discover_stop_signs(simulator.world,
+                cosim_runtime.RunRuntime._carla_module(), experiment.get("approach_distance_m", 35.0),
                 progress=discovery_progress)
             _atomic_json(session_dir / "stop_signs.json", [dict(
                 index=target.index, label=target.label, road_id=target.road_id,
@@ -1582,7 +1582,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             indices = experiment.get("stop_sign_indices", [])
             if not isinstance(indices, str):
                 indices = ",".join(str(index) for index in indices)
-            candidates = demo4.select_candidates(discovered, indices,
+            candidates = cosim_runtime.select_candidates(discovered, indices,
                 experiment.get("candidate_offset", 0), experiment.get("candidate_limit", 3))
             print(f"Discovered {len(discovered)} Town12 stop signs.", flush=True)
             for candidate in candidates:
@@ -1602,7 +1602,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             v2x_collector.set_live_enabled(panels.enabled("live_v2x"))
         holder = SimpleNamespace(current=None)
         restore_hooks = _install_native_hooks(
-            cosim_module.CosimSimulation, controllers, holder, args, demo4,
+            cosim_module.CosimSimulation, controllers, holder, args, cosim_runtime,
             spawn_utils=cosim_module.runtime_utils,
         )
         paired = bool(experiment.get("paired", True))
@@ -1629,7 +1629,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             initial_pose = local_poses = initial_carla_transform = None
             if (spec.candidate is not None and spec.safety_scenario == "none"
                     and config["scenic"].get("initial_pose") is None):
-                values = demo4._scenic_initial_pose(spec.candidate)
+                values = cosim_runtime._scenic_initial_pose(spec.candidate)
                 initial_pose = tuple(values[key] for key in ("initial_x", "initial_y", "initial_heading"))
                 initial_carla_transform = spec.candidate.approach_transform
                 if (config["scenic"].get("mobility_demand_rate") is None
@@ -1637,7 +1637,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                     key = (spec.candidate.index, spec.seed)
                     if key not in local_plans:
                         startup_stage(f"Run {spec.run_number}/{total}: loading Town12 roads and placing nearby traffic")
-                        local_plans[key] = demo4._local_traffic_plan(args, simulator.world.get_map(),
+                        local_plans[key] = cosim_runtime._local_traffic_plan(args, simulator.world.get_map(),
                                                                    spec.candidate, spec.seed)
                     local_poses = local_plans[key]
             params = compile_parameters(config, spec, run_base, initial_pose, local_poses, traffic)
@@ -1673,7 +1673,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                 if not simulation:
                     raise RuntimeError("Scenic returned no simulation result")
                 records = getattr(simulation.result, "records", {}) or {}
-                demo4.scenic_demo.write_scenic_records(records,
+                cosim_runtime.scenic_runtime.write_scenic_records(records,
                     run_base.with_name(run_base.name + "_trajectory.csv"))
                 row = runtime.finish()
             except (Cancelled, KeyboardInterrupt) as exc:
@@ -1686,7 +1686,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                 row["ego_departure"] = deepcopy(exc.diagnostics)
                 records = getattr(runtime, "interrupted_records", {}) or {}
                 if records:
-                    demo4.scenic_demo.write_scenic_records(
+                    cosim_runtime.scenic_runtime.write_scenic_records(
                         records, run_base.with_name(run_base.name + "_trajectory.csv"))
                 print(details, flush=True)
                 cleanup_errors = getattr(runtime, "departure_cleanup_errors", [])

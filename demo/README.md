@@ -43,8 +43,7 @@ python -m unittest discover -s demo/transit_cosim/tests
 ```
 
 The METS-R Scenic dashboard, its assets, examples, and tests live in
-[`demo/scenic_dashboard/`](scenic_dashboard/README.md). Its shared Demo2/Demo4
-simulation runtime remains in local-only `demo/tracr_demos/`, which is ignored
-by Git. Shared dashboard utilities and the Scenic runtime remain available in
-their existing locations. Other examples, including the
+[`demo/scenic_dashboard/`](scenic_dashboard/README.md). Its simulation adapters
+are included in `scenic_dashboard/support/`. Shared dashboard utilities and the
+Scenic runtime remain available in their existing locations. Other examples, including the
 [security teaching suite](security_demos/README.md), remain in `demo/`.

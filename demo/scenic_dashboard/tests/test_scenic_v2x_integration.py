@@ -135,7 +135,7 @@ class LiveV2XIntegrationTests(unittest.TestCase):
         neighbor = next(vehicle["vehicle_id"] for vehicle in live["vehicles"]
                         if vehicle["vehicle_id"] != ego)
         command = self.send(ego, neighbor)
-        observer = scenic_runner._runtime_types(SimpleNamespace(Demo4Dashboard=object, RunRuntime=object))[1]
+        observer = scenic_runner._runtime_types(SimpleNamespace(ScenicDashboard=object, RunRuntime=object))[1]
         runtime = SimpleNamespace(closed=False, recorder=None, v2x_collector=self.collector,
             _v2x_failed=False, stats=SimpleNamespace(steps=2),
             args=SimpleNamespace(timestep=.05, session_dir=str(self.session)),

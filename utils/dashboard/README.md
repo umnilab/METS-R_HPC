@@ -8,7 +8,7 @@ directory unchanged.
 
 Use this repository package from the checkout root, or make the checkout available
 on `PYTHONPATH`. Demo-specific orchestration and presentation adapters live in
-[`demo/tracr_demos/support`](../../demo/tracr_demos/support/). Applications
+[`demo/scenic_dashboard/support`](../../demo/scenic_dashboard/support/). Applications
 own their configuration, simulator lifecycle, sampling cadence, and output paths.
 
 ## Create an offline report

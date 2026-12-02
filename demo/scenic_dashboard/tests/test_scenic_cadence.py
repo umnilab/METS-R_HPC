@@ -37,7 +37,7 @@ class CadenceTests(unittest.TestCase):
         # Use the actual Observer initialization, so the chart cadence is not
         # duplicated as an independently hardcoded test-only setting.
         Observer = scenic_runner._runtime_types(SimpleNamespace(
-            Demo4Dashboard=object, RunRuntime=_BaseRuntime))[1]
+            ScenicDashboard=object, RunRuntime=_BaseRuntime))[1]
         configured = Observer(runtime.args, runtime.spec, Mock(), Mock(), Path("unused"), Mock())
         runtime._metrics_every = configured._metrics_every
         client = runtime.simulation.metsr_client

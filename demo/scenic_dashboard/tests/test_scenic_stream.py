@@ -7,7 +7,7 @@ from types import MethodType, ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from demo.tracr_demos import demo4
+from demo.scenic_dashboard.support import cosim_runtime
 from utils.visualization import client as visualization_client, protocol
 
 
@@ -25,10 +25,10 @@ class ScenicStreamTests(unittest.TestCase):
                 client = SimpleNamespace()
                 client.start_viz = (lambda: None) if legacy else MethodType(
                     visualization_client.VisualizationMixin.start_viz, client)
-                with patch.object(demo4.scenic_demo, "patch_metsr_client_viz_compat"), \
-                        patch.object(demo4, "_start_viz_with_port_fallback",
+                with patch.object(cosim_runtime.scenic_runtime, "patch_metsr_client_viz_compat"), \
+                        patch.object(cosim_runtime, "_start_viz_with_port_fallback",
                                      return_value={"url": "ws://localhost:8765"}) as start:
-                    demo4._start_stream(client, self.arguments())
+                    cosim_runtime._start_stream(client, self.arguments())
                 settings = start.call_args.args[1]
                 self.assertEqual(settings["tick_interval"], 2)
                 self.assertEqual(settings["step_size"], .05)
@@ -43,10 +43,10 @@ class ScenicStreamTests(unittest.TestCase):
         ):
             with self.subTest(args=args):
                 client = SimpleNamespace(start_viz=lambda step_size=None: None)
-                with patch.object(demo4.scenic_demo, "patch_metsr_client_viz_compat"), \
-                        patch.object(demo4, "_start_viz_with_port_fallback",
+                with patch.object(cosim_runtime.scenic_runtime, "patch_metsr_client_viz_compat"), \
+                        patch.object(cosim_runtime, "_start_viz_with_port_fallback",
                                      return_value={}) as start:
-                    demo4._start_stream(client, args)
+                    cosim_runtime._start_stream(client, args)
                 settings = start.call_args.args[1]
                 self.assertEqual(settings["tick_interval"], interval)
                 if not hasattr(args, "viz_coord_scale"):
@@ -73,8 +73,8 @@ class ScenicStreamTests(unittest.TestCase):
         server_module.serve = Mock()
         with patch.dict(sys.modules, {"websockets.sync.server": server_module}), \
                 patch.object(visualization_client.threading, "Thread"), \
-                patch.object(demo4.scenic_demo, "patch_metsr_client_viz_compat"):
-            demo4._start_stream(client, self.arguments())
+                patch.object(cosim_runtime.scenic_runtime, "patch_metsr_client_viz_compat"):
+            cosim_runtime._start_stream(client, self.arguments())
         manifest = client.viz_stream_manifest
         self.assertEqual(manifest["coordScale"], 10_000_000)
         self.assertEqual(manifest["tickInterval"], 2)

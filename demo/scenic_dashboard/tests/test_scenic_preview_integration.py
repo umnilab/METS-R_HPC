@@ -20,26 +20,26 @@ image = camera_fixtures.image
 
 _directory = os.getcwd()
 try:
-    from demo.tracr_demos.demo3 import PCLADashboard
+    from demo.scenic_dashboard.support.pcla_dashboard import PCLADashboard
 finally:
     os.chdir(_directory)
 
 
 class PreviewIntegrationTests(unittest.TestCase):
     def runtime(self, recorder=None):
-        runtime, demo4 = camera_fixtures.CameraRecordingTests.runtime(None, recorder)
+        runtime, cosim_runtime = camera_fixtures.CameraRecordingTests.runtime(None, recorder)
         runtime.args.camera_hz = 10
         runtime.panel._on_camera(callback(64, 48, (10, 20, 30), 101))
         runtime.panel._on_vehicle_camera(callback(64, 48, (40, 50, 60), 201))
-        return runtime, demo4
+        return runtime, cosim_runtime
 
     def test_preview_encodes_raw_jpeg_once_per_snapshot_without_png(self):
-        runtime, demo4 = self.runtime()
+        runtime, cosim_runtime = self.runtime()
         overhead = runtime.panel.latest_camera_snapshot
         front = runtime.panel.latest_vehicle_camera_snapshot
         with patch.object(scenic_preview, "encode_preview", wraps=scenic_preview.encode_preview) as encode, \
                 patch.object(cosim_support, "image_array_to_png", side_effect=AssertionError("PNG preview")), \
-                patch.object(demo4, "image_array_to_png", side_effect=AssertionError("PNG preview")):
+                patch.object(cosim_runtime, "image_array_to_png", side_effect=AssertionError("PNG preview")):
             runtime._update_camera(SimpleNamespace(id=10))
             first_overhead = runtime.overhead_png
             first_front = runtime.camera_views["ego_front"]
@@ -141,7 +141,7 @@ class PreviewIntegrationTests(unittest.TestCase):
 class FramePublishingTests(unittest.TestCase):
     def dashboard(self):
         Dashboard, _ = scenic_runner._runtime_types(SimpleNamespace(
-            Demo4Dashboard=PCLADashboard, RunRuntime=object))
+            ScenicDashboard=PCLADashboard, RunRuntime=object))
         dashboard = object.__new__(Dashboard)
         dashboard._pcla_lock = threading.RLock()
         dashboard._status_text = "Running trial 3"

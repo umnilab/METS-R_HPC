@@ -19,7 +19,7 @@ from demo.scenic_dashboard.tests._module_overrides import override_modules
 
 original_directory = Path.cwd()
 try:
-    from demo.tracr_demos import demo4
+    from demo.scenic_dashboard.support import cosim_runtime
 finally:
     os.chdir(original_directory)
 
@@ -52,7 +52,7 @@ class LocalTrafficHelperTests(unittest.TestCase):
 
     def test_metadata_retains_only_mapped_driving_lanes_and_forwards_anchor(self):
         with override_modules(self.modules):
-            helper = demo4._local_traffic_helper(self.network, self.map_path)
+            helper = cosim_runtime._local_traffic_helper(self.network, self.map_path)
         self.load.assert_called_once_with(self.map_path)
         self.build.assert_called_once_with(self.network)
         self.assertIs(helper.workspace.network, self.network)
@@ -66,7 +66,7 @@ class LocalTrafficHelperTests(unittest.TestCase):
         self.load.side_effect = failure
         with override_modules(self.modules):
             with self.assertRaises(ValueError) as raised:
-                demo4._local_traffic_helper(self.network, self.map_path)
+                cosim_runtime._local_traffic_helper(self.network, self.map_path)
         self.assertIs(raised.exception, failure)
         self.build.assert_not_called()
         self.connected.assert_not_called()
@@ -74,7 +74,7 @@ class LocalTrafficHelperTests(unittest.TestCase):
     def test_zero_demand_needs_no_map_or_scenic_import(self):
         for local, total in ((0, 100), (8, 0)):
             with self.subTest(local=local, total=total):
-                self.assertEqual(demo4._local_traffic_plan(
+                self.assertEqual(cosim_runtime._local_traffic_plan(
                     SimpleNamespace(local_commuters=local, num_commuters=total), None, None, 33), ())
 
     def test_local_plan_uses_helper_factory_and_caps_count_to_total_demand(self):
@@ -85,9 +85,9 @@ class LocalTrafficHelperTests(unittest.TestCase):
         args = SimpleNamespace(local_commuters=8, num_commuters=2, bubble_size=100,
                                opendrive_map="Town12.xodr", sumo_map=self.map_path)
         with override_modules({roads.__name__: roads}), \
-                patch.object(demo4, "_local_traffic_helper", return_value=helper) as factory, \
-                patch.object(demo4, "_local_commuter_poses", return_value=poses) as place:
-            self.assertEqual(demo4._local_traffic_plan(args, world_map, candidate, 33), poses)
+                patch.object(cosim_runtime, "_local_traffic_helper", return_value=helper) as factory, \
+                patch.object(cosim_runtime, "_local_commuter_poses", return_value=poses) as place:
+            self.assertEqual(cosim_runtime._local_traffic_plan(args, world_map, candidate, 33), poses)
         load_network.assert_called_once_with("Town12.xodr", writeCache=False)
         factory.assert_called_once_with(self.network, self.map_path)
         place.assert_called_once_with(world_map, helper, candidate, 2, 33, 100)
@@ -112,7 +112,7 @@ class LocalTown05GeometryTests(unittest.TestCase):
         cls.map_path, cls.sumo_path = road / "Town05.xodr", road / "Town05.net.xml"
         cls.world_map = carla.Map("Town05-offline", cls.map_path.read_text())
         cls.network = Network.fromFile(cls.map_path, writeCache=False)
-        cls.helper = demo4._local_traffic_helper(cls.network, cls.sumo_path)
+        cls.helper = cosim_runtime._local_traffic_helper(cls.network, cls.sumo_path)
 
     def candidate(self, index=2):
         location = self.carla.Location(-222.214264, -3.909813, 0) if index == 2 else \
@@ -121,7 +121,7 @@ class LocalTown05GeometryTests(unittest.TestCase):
         return SimpleNamespace(index=index, label=f"stop {index}", approach_transform=waypoint.transform)
 
     def poses(self, *, index=2, seed=33):
-        return demo4._local_commuter_poses(self.world_map, self.helper, self.candidate(index), 8, seed, 100)
+        return cosim_runtime._local_commuter_poses(self.world_map, self.helper, self.candidate(index), 8, seed, 100)
 
     def test_paired_runs_have_repeatable_poses_without_consuming_global_randomness(self):
         before = random.getstate()
@@ -157,7 +157,7 @@ class LocalTown05GeometryTests(unittest.TestCase):
 
     def test_too_small_region_reports_insufficient_physical_space(self):
         with self.assertRaisesRegex(RuntimeError, "spaced local commuter poses"):
-            demo4._local_commuter_poses(self.world_map, self.helper, self.candidate(), 8, 33, 10)
+            cosim_runtime._local_commuter_poses(self.world_map, self.helper, self.candidate(), 8, 33, 10)
 
 
 if __name__ == "__main__":

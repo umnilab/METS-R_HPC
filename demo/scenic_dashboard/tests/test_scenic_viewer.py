@@ -357,11 +357,11 @@ class FileDashboardViewerTests(unittest.TestCase):
     def setUpClass(cls):
         original_directory = Path.cwd()
         try:
-            from demo.tracr_demos import demo4
+            from demo.scenic_dashboard.support import cosim_runtime
         finally:
             os.chdir(original_directory)
-        cls.demo4 = demo4
-        cls.FileDashboard, _ = scenic_runner._runtime_types(demo4)
+        cls.cosim_runtime = cosim_runtime
+        cls.FileDashboard, _ = scenic_runner._runtime_types(cosim_runtime)
 
     def test_live_state_excludes_run_network_and_scenario_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -383,7 +383,7 @@ class FileDashboardViewerTests(unittest.TestCase):
     def test_town12_and_town10_use_available_viewer_maps(self):
         for town, expected in (("Town12", 14), ("Town012", 14), ("Town10", 11), ("Town10HD", 11), ("Town05", 8)):
             with self.subTest(town=town):
-                self.assertEqual(self.demo4.scenic_demo.metsr_vis_map_for_town(town), expected)
+                self.assertEqual(self.cosim_runtime.scenic_runtime.metsr_vis_map_for_town(town), expected)
 
     def test_local_viewer_survives_publishing_new_ego_and_manual_selection(self):
         with tempfile.TemporaryDirectory() as directory:

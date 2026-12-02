@@ -1914,8 +1914,8 @@ test('congestion reference speed preserves imported precision and is reviewed wi
 function generatedAnalysisFixture() {
   const generated=spawnSync(process.env.SCENIC_TEST_PYTHON || 'python',['-c',
     'import os,json,tempfile; from pathlib import Path; cwd=os.getcwd(); ' +
-    'from demo.tracr_demos import demo4; from demo.scenic_dashboard.support import experiment_runner as scenic_runner; os.chdir(cwd); ' +
-    'Dashboard,_=scenic_runner._runtime_types(demo4); ' +
+    'from demo.scenic_dashboard.support import cosim_runtime; from demo.scenic_dashboard.support import experiment_runner as scenic_runner; os.chdir(cwd); ' +
+    'Dashboard,_=scenic_runner._runtime_types(cosim_runtime); ' +
     'd=Dashboard(Path(tempfile.gettempdir())/"isolated-scenic-analysis",0,"http://127.0.0.1/viewer","ws://127.0.0.1/stream",False,"Town12"); ' +
     'telemetry=dict(run=18,phase="scenario",sim_time_s=120,network_delay_s=937.8336329499593,applied_throttle=.754,applied_brake=0,applied_steer=-.126,target_visual_id="6298804345396429673",**{"metric_"+str(i):i/3 for i in range(32)}); ' +
     'print(json.dumps(dict(page=d._external_page_html(),state=dict(status="Isolated completed analysis",telemetry=telemetry,overhead_png=d._png_uri(d._overhead_png),camera_views=[dict(id="waiting",label="Camera preview",png=d._png_uri(d._overhead_png))],metsr_vis_frame_url="/analysis/viewer"))))'],

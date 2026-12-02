@@ -12,9 +12,9 @@ class StopObserverOutcomeTests(unittest.TestCase):
     def setUpClass(cls):
         previous = Path.cwd()
         try:
-            from demo.tracr_demos import demo4
-            cls.demo4 = demo4
-            _, cls.Observer = experiment_runner._runtime_types(demo4)
+            from demo.scenic_dashboard.support import cosim_runtime
+            cls.cosim_runtime = cosim_runtime
+            _, cls.Observer = experiment_runner._runtime_types(cosim_runtime)
         finally:
             os.chdir(previous)
 
@@ -25,7 +25,7 @@ class StopObserverOutcomeTests(unittest.TestCase):
             lane_width=3.5,
         )
         self.runtime = object.__new__(self.Observer)
-        self.runtime.stats = self.demo4.RunStats()
+        self.runtime.stats = self.cosim_runtime.RunStats()
         self.runtime.args = SimpleNamespace(timestep=.05, attack_max_distance_m=90)
         self.runtime.spec = SimpleNamespace(
             candidate=SimpleNamespace(route_waypoint=waypoint, route_location=point),

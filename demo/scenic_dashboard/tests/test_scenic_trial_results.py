@@ -25,7 +25,7 @@ class BaseRuntime:
 class TrialResultsTests(unittest.TestCase):
     def runtime(self, *, visible=False, candidate=None):
         Observer = scenic_runner._runtime_types(SimpleNamespace(
-            Demo4Dashboard=object, RunRuntime=BaseRuntime))[1]
+            ScenicDashboard=object, RunRuntime=BaseRuntime))[1]
         runtime = object.__new__(Observer)
         runtime.args = SimpleNamespace(timestep=.1, dashboard_every=2, render_every=1,
             camera_every=1, free_flow_speed_mps=10, ego_controller="autopilot", attack_min_valid_frames=1)

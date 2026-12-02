@@ -7,7 +7,8 @@ scenarios, CARLA visualization, and PCLA agents or CARLA autopilot.
 
 Run the commands below from the repository root using your existing PCLA
 environment, with the METSRSim Scenic fork and the Python CARLA package matching
-your server installed. The shared simulation runtime remains in `demo/tracr_demos/`.
+your server installed. The dashboard's simulation runtime is included in
+[`support/`](support/); no local-only demo scripts are required.
 
 1. Start CARLA with Town12 installed. Loading Town12 before starting an experiment
    allows the dashboard to reuse the world when it has no leftover actors.
@@ -39,6 +40,12 @@ choose another port, or `--config path/to/config.json` to load saved settings.
 New sessions are saved under `output/scenic_dashboard/sessions/`.
 Press **Ctrl+C** in the dashboard terminal to stop it.
 
+If **Start** fails with `No module named 'demo.tracr_demos'`, the checkout has
+an older worker from the dashboard migration. That directory is excluded from
+Git. Update the checkout, including `support/cosim_runtime.py`,
+`support/pcla_dashboard.py`, and `support/scenic_runtime.py`, then restart the
+dashboard. This is a repository dependency issue, not a missing pip package.
+
 ## Dashboard controls
 
 To measure full-map residency and native CARLA streaming/hybrid-physics costs,
@@ -59,7 +66,7 @@ The browser opens at `http://127.0.0.1:8897/`. Set the traffic, vehicle encounte
 attack, and number of rounds, then click **Start** and **Yes** in the confirmation
 dialog. **No** leaves the configuration editable without starting a simulation.
 The simulation runs in a child process; the dashboard continues displaying
-progress, logs, results, and the existing demo4 camera/congestion views.
+progress, logs, results, and the Scenic camera/congestion views.
 Fresh configurations use **CARLA autopilot**, no threat, and an unchecked
 **Baseline + attack** option. Imported configurations retain explicit choices.
 When `scenic.ego_controller` is omitted, CARLA autopilot is used even if an old
@@ -411,7 +418,7 @@ model load takes effect after that operation returns.
 
 The dashboard itself uses Python's standard library. Actual runs target the
 Scenic checkout at `/mnt/d/git/Scenic` (`D:\git\Scenic` on Windows) and require
-the matching CARLA Python API/server and METS-R setup as demo4. PCLA controllers
+the matching CARLA Python API/server and METS-R setup from Quick start. PCLA controllers
 additionally require a PCLA installation and agent weights; vanilla CARLA
 autopilot does not import PCLA. CARLA must have Town12 installed, and
 METS-R must use the matching Town12 network and configured simulation clock.

@@ -111,8 +111,8 @@ class DashboardStartupImportTests(unittest.TestCase):
     def setUpClass(cls):
         previous = Path.cwd()
         try:
-            from demo.tracr_demos import demo4
-            cls.FileDashboard, _ = scenic_runner._runtime_types(demo4)
+            from demo.scenic_dashboard.support import cosim_runtime
+            cls.FileDashboard, _ = scenic_runner._runtime_types(cosim_runtime)
         finally:
             os.chdir(previous)
 
@@ -213,7 +213,7 @@ class ObserverEgoTelemetryTests(unittest.TestCase):
                 raise AssertionError("Must not build old metadata payload")
 
         Observer = scenic_runner._runtime_types(SimpleNamespace(
-            Demo4Dashboard=object, RunRuntime=BaseRuntime))[1]
+            ScenicDashboard=object, RunRuntime=BaseRuntime))[1]
         runtime = object.__new__(Observer)
         actor = Mock()
         actor.get_control.return_value = SimpleNamespace(throttle=.5, brake=.1, steer=-.2)

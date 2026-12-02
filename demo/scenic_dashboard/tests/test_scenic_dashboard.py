@@ -471,15 +471,15 @@ class CarlaConnectionPreflightTests(unittest.TestCase):
 
     def check_worker_constructor_error(self, load_error, expected_state, expected_code):
         from scenic_integration import controllers
-        from demo import tracr_demos as dashboard_package
+        from demo.scenic_dashboard import support as dashboard_package
 
         constructor = Mock(side_effect=load_error)
         connection = dict(requested_host="127.0.0.1", resolved_host="172.22.128.1", port=2000,
                           server_version="0.9.15", current_map="Town10HD_Opt",
                           town_map=self.town12, used_wsl_fallback=True)
-        fake_demo4 = SimpleNamespace(
+        fake_cosim_runtime = SimpleNamespace(
             RunRuntime=SimpleNamespace(_carla_module=Mock(return_value=object())),
-            scenic_demo=SimpleNamespace(wsl_windows_host=Mock()),
+            scenic_runtime=SimpleNamespace(wsl_windows_host=Mock()),
             _simulator_kwargs=lambda args, cls, output: dict(address=args.address, carla_map=args.town),
         )
         modules = {
@@ -495,7 +495,7 @@ class CarlaConnectionPreflightTests(unittest.TestCase):
                 path.touch()
                 config["connection"][key] = str(path)
             stack.enter_context(override_modules(modules))
-            stack.enter_context(patch.object(dashboard_package, "demo4", fake_demo4, create=True))
+            stack.enter_context(patch.object(dashboard_package, "cosim_runtime", fake_cosim_runtime, create=True))
             stack.enter_context(patch.object(controllers, "_import_pcla"))
             optimization_hooks = mock_optimization_installers(stack)
             stack.enter_context(patch.object(scenic_runner, "probe_carla_connection", return_value=connection))
@@ -641,10 +641,10 @@ class OrdinaryObserverCameraTests(unittest.TestCase):
     def test_initial_metadata_records_requested_and_actual_weather_once(self):
         original_directory = Path.cwd()
         try:
-            from demo.tracr_demos import demo4
+            from demo.scenic_dashboard.support import cosim_runtime
         finally:
             os.chdir(original_directory)
-        _, Observer = scenic_runner._runtime_types(demo4)
+        _, Observer = scenic_runner._runtime_types(cosim_runtime)
         point = SimpleNamespace(x=1., y=2., z=3.)
         actor = Mock(type_id="vehicle.lincoln.mkz_2017")
         actor.get_transform.return_value = SimpleNamespace(
@@ -672,10 +672,10 @@ class OrdinaryObserverCameraTests(unittest.TestCase):
     def test_known_ego_is_reused_without_enumerating_world_actors(self):
         original_directory = Path.cwd()
         try:
-            from demo.tracr_demos import demo4
+            from demo.scenic_dashboard.support import cosim_runtime
         finally:
             os.chdir(original_directory)
-        _, Observer = scenic_runner._runtime_types(demo4)
+        _, Observer = scenic_runner._runtime_types(cosim_runtime)
         actor = SimpleNamespace(id=77, is_alive=True)
         world = Mock()
         world.get_actors.side_effect = AssertionError("Camera updates must not enumerate all world actors")
@@ -689,7 +689,7 @@ class OrdinaryObserverCameraTests(unittest.TestCase):
             simulation=SimpleNamespace(carla_world=world), tap=tap,
             args=SimpleNamespace(carla_camera_z=85.0), _carla_module=Mock(return_value=object()),
         )
-        with patch.object(demo4, "CarlaSensorPanel", return_value=panel) as create:
+        with patch.object(cosim_runtime, "CarlaSensorPanel", return_value=panel) as create:
             Observer._update_camera(runtime, actor)
             Observer._update_camera(runtime, actor)
         create.assert_called_once()
@@ -792,16 +792,16 @@ class RealDashboardWorkerTests(unittest.TestCase):
         # required telemetry keyword until the user connected real simulators.
         original_directory = Path.cwd()
         try:
-            from demo.tracr_demos import demo4
+            from demo.scenic_dashboard.support import cosim_runtime
         finally:
             os.chdir(original_directory)
         from scenic_integration import controllers
         from scenic_integration.ego_departure import EgoOffRoad
         from utils import cosim_support
 
-        FileDashboard, _ = scenic_runner._runtime_types(demo4)
+        FileDashboard, _ = scenic_runner._runtime_types(cosim_runtime)
         point = SimpleNamespace(x=0.0, y=0.0, z=0.0)
-        candidate = demo4.StopSignCandidate(
+        candidate = cosim_runtime.StopSignCandidate(
             index=0, actor_id="stop-0", route_location=point, visual_location=point,
             visual_extent_m=.65, source="test", road_id=1, route_is_junction=False,
             approach_transform=SimpleNamespace(location=point, rotation=SimpleNamespace(yaw=0)), approach_distance_m=35,
@@ -916,18 +916,18 @@ class RealDashboardWorkerTests(unittest.TestCase):
             stack.enter_context(override_modules(modules))
             import_pcla = stack.enter_context(patch.object(controllers, "_import_pcla", side_effect=import_policy))
             optimization_hooks = mock_optimization_installers(stack)
-            stack.enter_context(patch.object(demo4.RunRuntime, "_carla_module", return_value=object()))
-            stack.enter_context(patch.object(demo4, "_verify_carla_opendrive"))
-            stack.enter_context(patch.object(demo4, "_start_stream", return_value="ws://127.0.0.1:8769"))
+            stack.enter_context(patch.object(cosim_runtime.RunRuntime, "_carla_module", return_value=object()))
+            stack.enter_context(patch.object(cosim_runtime, "_verify_carla_opendrive"))
+            stack.enter_context(patch.object(cosim_runtime, "_start_stream", return_value="ws://127.0.0.1:8769"))
             prepare_viewer = stack.enter_context(patch.object(
                 cosim_support, "prepare_local_metsr_vis", return_value={
                     "url": "metsr_vis/index.html", "status": "Local viewer ready",
                     "resource_info": {"missing": []},
                 }))
-            stack.enter_context(patch.object(demo4, "discover_stop_signs", side_effect=discover))
-            local_factory = stack.enter_context(patch.object(demo4, "_local_traffic_helper", return_value=local_helper))
-            place_local = stack.enter_context(patch.object(demo4, "_local_commuter_poses", return_value=local_poses))
-            write_records = stack.enter_context(patch.object(demo4.scenic_demo, "write_scenic_records"))
+            stack.enter_context(patch.object(cosim_runtime, "discover_stop_signs", side_effect=discover))
+            local_factory = stack.enter_context(patch.object(cosim_runtime, "_local_traffic_helper", return_value=local_helper))
+            place_local = stack.enter_context(patch.object(cosim_runtime, "_local_commuter_poses", return_value=local_poses))
+            write_records = stack.enter_context(patch.object(cosim_runtime.scenic_runtime, "write_scenic_records"))
             stack.enter_context(patch.object(scenic_runner, "probe_carla_connection", return_value=connection))
             stack.enter_context(patch.object(scenic_runner, "_runtime_types", return_value=(FileDashboard, TrialObserver)))
             restore_native = Mock()

@@ -208,9 +208,9 @@ For another experiment or application, import the reusable components from
 independent example and configuration contracts. The shared package does not
 import demo launchers. The Scenic experiment dashboard, assets, orchestration,
 and tests live in [`demo/scenic_dashboard/`](demo/scenic_dashboard/README.md).
-The shared Demo2/Demo4 runtime remains locally in `demo/tracr_demos/`, which is
-excluded from Git. Core clients, shared utilities, and the Scenic runtime remain
-available to all demos.
+The dashboard's simulation adapters are included in its `support/` package.
+Core clients, shared utilities, and the Scenic runtime remain available to all
+demos.
 
 ## Tutorials and demos
 

@@ -24,7 +24,7 @@ def spec(number=1):
 
 class StreamManifestTests(unittest.TestCase):
     def test_demo_stream_uses_metsr_timestep_for_current_and_legacy_clients(self):
-        from demo.tracr_demos import demo4
+        from demo.scenic_dashboard.support import cosim_runtime
         from utils.visualization.client import VisualizationMixin
 
         args = SimpleNamespace(viz_stream_port=8765, viz_stream_host="localhost",
@@ -34,10 +34,10 @@ class StreamManifestTests(unittest.TestCase):
                 client = SimpleNamespace()
                 client.start_viz = (lambda: None) if legacy else MethodType(
                     VisualizationMixin.start_viz, client)
-                with patch.object(demo4.scenic_demo, "patch_metsr_client_viz_compat"), \
-                        patch.object(demo4, "_start_viz_with_port_fallback",
+                with patch.object(cosim_runtime.scenic_runtime, "patch_metsr_client_viz_compat"), \
+                        patch.object(cosim_runtime, "_start_viz_with_port_fallback",
                                      return_value={"url": "ws://localhost:8765"}) as start:
-                    self.assertEqual(demo4._start_stream(client, args), "ws://localhost:8765")
+                    self.assertEqual(cosim_runtime._start_stream(client, args), "ws://localhost:8765")
                 self.assertIs(client.start_viz.__func__, VisualizationMixin.start_viz)
                 self.assertEqual(start.call_args.args[1]["step_size"], 0.05)
                 # Road Speed uses the manifest dictionary and link samples;
@@ -367,7 +367,7 @@ class AutopilotTests(unittest.TestCase):
 
     def test_autopilot_batch_finishes_without_importing_pcla(self):
         from scenic_integration import controllers
-        from demo import tracr_demos as package
+        from demo.scenic_dashboard import support as package
         scenario = SimpleNamespace(generate=Mock(return_value=(object(), None)))
         compiler = Mock(return_value=scenario)
         simulator = SimpleNamespace(
@@ -376,9 +376,9 @@ class AutopilotTests(unittest.TestCase):
             destroy=Mock(),
         )
         constructor = Mock(return_value=simulator)
-        demo4 = SimpleNamespace(
+        cosim_runtime = SimpleNamespace(
             RunRuntime=SimpleNamespace(_carla_module=Mock(return_value=object())),
-            scenic_demo=SimpleNamespace(wsl_windows_host=Mock(), write_scenic_records=Mock()),
+            scenic_runtime=SimpleNamespace(wsl_windows_host=Mock(), write_scenic_records=Mock()),
             _simulator_kwargs=lambda args, cls, output: {},
             _verify_carla_opendrive=Mock(), _start_stream=Mock(return_value="ws://localhost:1234"),
             discover_stop_signs=Mock(),
@@ -415,7 +415,7 @@ class AutopilotTests(unittest.TestCase):
                 path.touch()
                 config["connection"][key] = str(path)
             stack.enter_context(override_modules(modules))
-            stack.enter_context(patch.object(package, "demo4", demo4, create=True))
+            stack.enter_context(patch.object(package, "cosim_runtime", cosim_runtime, create=True))
             import_pcla = stack.enter_context(patch.object(controllers, "_import_pcla",
                                                            side_effect=AssertionError("PCLA imported")))
             for module, function in (("bubble_index", "install_bubble_index"),
@@ -443,7 +443,7 @@ class ObserverArtifactTests(unittest.TestCase):
     @staticmethod
     def observer_class():
         # Building the adapter classes needs no simulator or dashboard imports.
-        return scenic_runner._runtime_types(SimpleNamespace(Demo4Dashboard=object, RunRuntime=object))[1]
+        return scenic_runner._runtime_types(SimpleNamespace(ScenicDashboard=object, RunRuntime=object))[1]
 
     def test_recording_uses_displayed_post_attack_snapshots_and_overhead_source_ids(self):
         observer = self.observer_class()
@@ -500,10 +500,10 @@ class ObserverArtifactTests(unittest.TestCase):
                 self.overhead_png = b"overhead"
                 self.camera_views = {}
 
-        demo4 = SimpleNamespace(Demo4Dashboard=object, RunRuntime=Base,
+        cosim_runtime = SimpleNamespace(ScenicDashboard=object, RunRuntime=Base,
                                 image_array_to_png=lambda pixels: pixels,
-                                scenic_demo=SimpleNamespace(_CarlaSensorState=lambda actors: actors))
-        observer_class = scenic_runner._runtime_types(demo4)[1]
+                                scenic_runtime=SimpleNamespace(_CarlaSensorState=lambda actors: actors))
+        observer_class = scenic_runner._runtime_types(cosim_runtime)[1]
         runtime = object.__new__(observer_class)
         runtime.spec = SimpleNamespace(candidate=object())
         runtime.tap = SimpleNamespace(camera_specs=[], snapshots=lambda: {})

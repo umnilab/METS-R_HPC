@@ -75,9 +75,9 @@ class ObserverVisibilityTests(unittest.TestCase):
     def setUpClass(cls):
         previous = Path.cwd()
         try:
-            from demo.tracr_demos import demo4
-            cls.demo4 = demo4
-            cls.FileDashboard, cls.Observer = scenic_runner._runtime_types(demo4)
+            from demo.scenic_dashboard.support import cosim_runtime
+            cls.cosim_runtime = cosim_runtime
+            cls.FileDashboard, cls.Observer = scenic_runner._runtime_types(cosim_runtime)
         finally:
             os.chdir(previous)
 
@@ -95,7 +95,7 @@ class ObserverVisibilityTests(unittest.TestCase):
             client = Mock(wraps=Client())
             client.query_visualization_vehicles = Mock(return_value=[dict(speed=0), dict(speed=10)])
             client.render = Mock()
-            obj = SimpleNamespace(panels=panels(visible), stats=self.demo4.RunStats(), spec=spec,
+            obj = SimpleNamespace(panels=panels(visible), stats=self.cosim_runtime.RunStats(), spec=spec,
                 args=SimpleNamespace(timestep=.05, dashboard_every=1, render_every=1, camera_every=1,
                                      free_flow_speed_mps=10),
                 simulation=SimpleNamespace(metsr_client=client, bubble_spawn_queue=[1, 2], carla_actors=[1]),
@@ -111,7 +111,7 @@ class ObserverVisibilityTests(unittest.TestCase):
         for x, speed in [(-4, 0), (2, 5)]:
             actor.get_location.return_value = point(x)
             actor.get_velocity.return_value = point(speed)
-            self.demo4.RunRuntime.after_step(original)
+            self.cosim_runtime.RunRuntime.after_step(original)
             self.Observer._ordinary_step(closed, actor)
         # Outcome/queue diagnostics remain unchanged; formal whole-network
         # speed statistics now live separately from Demo4's legacy score.
@@ -144,8 +144,8 @@ class ObserverVisibilityTests(unittest.TestCase):
         runtime.tap = Mock()
         runtime.tap.snapshots.return_value = {'front': ('Actual attacked input', b'attacked-rgb', 19)}
         actor = SimpleNamespace(id=10)
-        with patch.object(self.demo4, 'annotate_overhead_target', side_effect=AssertionError('display overlay while hidden')), \
-                patch.object(self.demo4, 'image_array_to_png', side_effect=lambda pixels: pixels):
+        with patch.object(self.cosim_runtime, 'annotate_overhead_target', side_effect=AssertionError('display overlay while hidden')), \
+                patch.object(self.cosim_runtime, 'image_array_to_png', side_effect=lambda pixels: pixels):
             runtime._record_video(actor)
         runtime.recorder.capture.assert_called_once_with(.1, {
             'front': ('Actual attacked input', b'attacked-rgb', 19),

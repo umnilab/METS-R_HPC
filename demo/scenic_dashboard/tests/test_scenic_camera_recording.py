@@ -76,11 +76,11 @@ class CameraRecordingTests(unittest.TestCase):
         return recorder, codec
 
     def runtime(self, recorder, *, candidate=None, tap=None):
-        demo4 = SimpleNamespace(Demo4Dashboard=object, RunRuntime=object,
+        cosim_runtime = SimpleNamespace(ScenicDashboard=object, RunRuntime=object,
             image_array_to_png=image_array_to_png,
             annotate_overhead_target=lambda pixels, camera, target: pixels.copy(),
-            scenic_demo=SimpleNamespace(_CarlaSensorState=lambda actors: actors))
-        Observer = scenic_runner._runtime_types(demo4)[1]
+            scenic_runtime=SimpleNamespace(_CarlaSensorState=lambda actors: actors))
+        Observer = scenic_runner._runtime_types(cosim_runtime)[1]
         runtime = object.__new__(Observer)
         runtime.args = SimpleNamespace(timestep=.05)
         runtime.stats = SimpleNamespace(steps=1)
@@ -91,7 +91,7 @@ class CameraRecordingTests(unittest.TestCase):
         runtime.panel.ensure_sensors = Mock()
         runtime.panel.camera_actor = object()
         runtime.camera_views = {}
-        return runtime, demo4
+        return runtime, cosim_runtime
 
     def test_first_callback_during_placeholder_encoding_never_records_placeholder(self):
         for selected in (False, True):
@@ -118,7 +118,7 @@ class CameraRecordingTests(unittest.TestCase):
                 self.assertEqual([(r["source_frame"], r["simulation_time_s"]) for r in rows], [(100, .1)])
 
     def test_callbacks_during_encoding_cannot_change_pixels_source_id_pair(self):
-        runtime, demo4 = self.runtime(Mock())
+        runtime, cosim_runtime = self.runtime(Mock())
         runtime.recorder.due.return_value = True
         runtime.panel._on_camera(callback(64, 48, (10, 20, 30), 101))
         runtime.panel._on_vehicle_camera(callback(64, 48, (40, 50, 60), 201))
