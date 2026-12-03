@@ -1,6 +1,8 @@
 """Control APIs for bus."""
 
-from models._api_utils import _batch_field_values, _optional_vehicle_lengths
+from models._api_utils import (
+    _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
+)
 from utils.primitives import _as_list
 
 
@@ -176,12 +178,18 @@ class ControlBusMixin:
     # Spawn e-buses on existing named route(s).
     # routeName: route name or list of route names; num: buses to spawn per route.
     # Returns spawned vehicle IDs grouped by route.
-    def add_bus(self, routeName, num, length = None):
+    def add_bus(self, routeName, num, length = None, *,
+            vehicle_mass=None, battery_capacity=None, initial_soc=None,
+            meters_per_kwh=None, energy_parameters=None, service_type=None):
         """Spawn e-buses, optionally with a custom length in meters.
 
         ``length`` may be a scalar or one value per route. When omitted, the
         simulator uses ``DEFAULT_VEHICLE_LENGTH``. Each successful record
         returns the applied ``vehicleLength`` together with the spawned ``vehicleIds``.
+        Optional creation-only parameters accept scalars or per-record lists:
+        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
+        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
+        ``service_type`` selects FIXED_ROUTE (default) or MICROTRANSIT.
         """
         msg = {"messageType": "addBus", "data": []}
         route_names = _as_list(routeName)
@@ -195,6 +203,19 @@ class ControlBusMixin:
             if vehicle_length is not None:
                 record["vehicleLength"] = vehicle_length
             msg["data"].append(record)
+        parameters = _optional_vehicle_parameters(len(route_names), "route_names",
+            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
+            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
+            energy_parameters=energy_parameters)
+        for record, values in zip(msg["data"], parameters):
+            record.update(values)
+        for record, service in zip(msg["data"], _batch_field_values(
+                service_type, len(route_names), "service_type", "routeName")):
+            if service is not None:
+                if service not in {"FIXED_ROUTE", "MICROTRANSIT"}:
+                    raise ValueError("service_type must be FIXED_ROUTE or MICROTRANSIT")
+                record["serviceType"] = service
+
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "addBus", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]

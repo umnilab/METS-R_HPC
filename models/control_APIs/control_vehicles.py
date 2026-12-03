@@ -1,6 +1,8 @@
 """Control APIs for vehicles."""
 
-from models._api_utils import _batch_field_values, _optional_vehicle_lengths
+from models._api_utils import (
+    _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
+)
 from utils.primitives import _as_list, _is_sequence, _normalize_sensor_type
 
 
@@ -8,7 +10,10 @@ class ControlVehiclesMixin:
     """Control APIs for vehicles."""
 
     # generate a vehicle trip between origin and destination zones
-    def generate_trip(self, vehID, origin = -1, destination = -1, length = None):
+    def generate_trip(
+            self, vehID, origin = -1, destination = -1, length = None, *,
+            vehicle_mass=None, battery_capacity=None, initial_soc=None,
+            meters_per_kwh=None, energy_parameters=None):
         """Generate private-EV trips between zones.
 
         ``length`` is an optional vehicle length in meters. It may be a scalar
@@ -16,6 +21,9 @@ class ControlVehiclesMixin:
         METS-R SIM applies it only when that external vehicle ID is first
         created; subsequent trips retain the vehicle's original length. Each
         successful response record reports the effective ``length``.
+        Optional creation-only parameters accept scalars or per-record lists:
+        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
+        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
         """
         msg = {"messageType": "generateTrip", "data": []}
         vehicle_ids = _as_list(vehID)
@@ -38,6 +46,13 @@ class ControlVehiclesMixin:
                 record["vehicleLength"] = vehicle_length
             msg["data"].append(record)
 
+        parameters = _optional_vehicle_parameters(len(vehicle_ids), "vehicle_ids",
+            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
+            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
+            energy_parameters=energy_parameters)
+        for record, values in zip(msg["data"], parameters):
+            record.update(values)
+
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
 
         assert res["messageType"] == "generateTrip", res["messageType"]
@@ -46,11 +61,16 @@ class ControlVehiclesMixin:
 
     # generate a vehicle trip between origin and destination roads
     def generate_trip_between_roads(
-            self, vehID, origin, destination, length = None):
+            self, vehID, origin, destination, length = None, *,
+            vehicle_mass=None, battery_capacity=None, initial_soc=None,
+            meters_per_kwh=None, energy_parameters=None):
         """Generate private-EV trips between original road IDs.
 
         ``length`` follows :meth:`generate_trip`: it is measured in meters,
         supports scalar broadcasting, and only affects a newly created vehicle.
+        Optional creation-only parameters accept scalars or per-record lists:
+        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
+        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
         """
         msg = {"messageType": "generateTripsByRoad", "data": []}
         vehicle_ids = _as_list(vehID)
@@ -72,6 +92,13 @@ class ControlVehiclesMixin:
             if vehicle_length is not None:
                 record["vehicleLength"] = vehicle_length
             msg["data"].append(record)
+
+        parameters = _optional_vehicle_parameters(len(vehicle_ids), "vehicle_ids",
+            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
+            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
+            energy_parameters=energy_parameters)
+        for record, values in zip(msg["data"], parameters):
+            record.update(values)
 
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
 

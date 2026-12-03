@@ -2,7 +2,9 @@
 
 import math
 
-from models._api_utils import _batch_field_values, _optional_vehicle_lengths
+from models._api_utils import (
+    _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
+)
 from utils.primitives import _as_list, _broadcast, _is_sequence
 
 
@@ -135,7 +137,9 @@ class ControlCosimMixin:
             private_veh = True,
             transform_coords = False,
             length = None,
-            segment_id = None):
+            segment_id = None, *,
+            vehicle_mass=None, battery_capacity=None, initial_soc=None,
+            meters_per_kwh=None, energy_parameters=None):
         """Create private EVs directly at authoritative co-simulation poses.
 
         The latest METS-R SIM map-matches each front-bumper pose against the
@@ -147,6 +151,9 @@ class ControlCosimMixin:
         All arguments accept scalars or batches matching ``vehID``. Public fleet
         vehicles are not supported by this command and produce a per-record
         ``UNSUPPORTED_VEHICLE_TYPE`` response.
+        Optional creation-only parameters accept scalars or per-record lists:
+        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
+        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
         """
         if destination_road_id is None:
             raise ValueError("destination_road_id is required")
@@ -193,6 +200,13 @@ class ControlCosimMixin:
             if segment_hint is not None:
                 record["segmentId"] = segment_hint
             msg["data"].append(record)
+
+        parameters = _optional_vehicle_parameters(len(veh_ids), "veh_ids",
+            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
+            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
+            energy_parameters=energy_parameters)
+        for record, values in zip(msg["data"], parameters):
+            record.update(values)
 
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "initializeCoSimVeh", res["messageType"]

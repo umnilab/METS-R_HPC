@@ -35,7 +35,6 @@ class QueryPublicVehiclesMixin:
               'passengerCount': <int> number of passengers currently on board,
               'remainingDistance': <float> connector-inclusive remaining
                                            active-trip distance in meters,
-              'remainingDistanceMiles': <float> remaining active-trip distance in miles,
               'remainingConnectorDistance': <float> connector-only remainder (m),
               'remainingConnectorTravelTime': <float> connector-only remainder (s),
               'currentParkingRoadId': <str | None> original road ID where the

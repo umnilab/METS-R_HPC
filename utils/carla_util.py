@@ -125,7 +125,7 @@ def _observed_route_segment_id(
       candidates = []
       for segment_id in (
             cosim_vehicle.get("segmentId"),
-            *(cosim_vehicle.get("routeRoadIds") or []),
+            *(cosim_vehicle.get("segmentIds") or []),
             *(known_cosim_segments or []),
       ):
             if segment_id not in (None, "") and str(segment_id) not in candidates:
@@ -421,13 +421,15 @@ def release_ready_cosim_vehicles_from_queue(metsr, verbose=False):
             return []
 
       response = metsr.query_cosim_entering_vehicle_queue()
+      tick = response.get("tick")
       queues = response.get("data", [])
       requests = []
       for road_queue in queues:
             road_id = road_queue.get("segmentId")
             entries = road_queue.get("queue", [])
             for entry in entries:
-                  if not entry.get("ready", True):
+                  departure = entry.get("departureTick")
+                  if tick is None or departure is None or departure > tick:
                         continue
                   request = {}
                   veh_id = entry.get("vehicleId")
@@ -768,6 +770,16 @@ def step_carla_metsr_cosim(
                   transform_coords=transform_coords,
             )
             vehicle_states = vehicle_response.get("data", [])
+            # Co-simulation records no longer embed assigned routes. Query the
+            # current paths explicitly and match by identity, not response order.
+            route_response = metsr.query_vehicle_route(id=cosim_ids, private_veh=private_flags)
+            routes = {
+                  (row.get("vehicleId"), row.get("isPrivate")): row.get("segmentIds", [])
+                  for row in route_response.get("data", []) if isinstance(row, dict)
+            }
+            cosim_vehicles = [dict(vehicle, segmentIds=routes.get(
+                  (vehicle.get("vehicleId"), vehicle.get("isPrivate")), []))
+                  for vehicle in cosim_vehicles]
 
       for cosim_id, cosim_vehicle, private_flag, vehicle_state in zip(
             cosim_ids,
@@ -782,7 +794,7 @@ def step_carla_metsr_cosim(
             )
             if cosim_id in state.active_vehicles:
                   route = cosim_vehicle.get(
-                        "routeRoadIds"
+                        "segmentIds"
                   )
                   if route is not None:
                         state.routes[cosim_id] = route
@@ -819,7 +831,7 @@ def step_carla_metsr_cosim(
                   )
                   if actor is not None:
                         route = cosim_vehicle.get(
-                              "routeRoadIds", []
+                              "segmentIds", []
                         )
                         state.coord_maps[cosim_id] = cosim_vehicle.get(
                               "coordinateTrail", []

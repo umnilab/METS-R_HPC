@@ -197,6 +197,7 @@ def _trajectory_manifest_summary(directory, manifest):
         "manifest_path": os.path.join(directory, "manifest.json"),
         "format": manifest.get("format"),
         "version": manifest.get("version"),
+        "vehicle_road_id_encoding": manifest.get("vehicleRoadIdEncoding"),
         "byte_order": manifest.get("byteOrder"),
         "coord_scale": manifest.get("coordScale"),
         "initial_x": manifest.get("initialX"),

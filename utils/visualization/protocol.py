@@ -16,7 +16,7 @@ from utils.primitives import _is_sequence
 _VIZ_STREAM_MAGIC = b"MRTB"
 
 
-_VIZ_STREAM_VERSION = 8
+_VIZ_STREAM_VERSION = 9
 
 
 _VIZ_STREAM_DEFAULT_COORD_SCALE = 100000
@@ -162,6 +162,7 @@ def _viz_manifest(road_id_dictionary, coord_scale, initial_x, initial_y, tick_in
         "chunks": [],
         "activeChunk": None,
         "roadIdDictionary": [str(road_id) for road_id in (road_id_dictionary or [])],
+        "vehicleRoadIdEncoding": "simulationSegmentId",
         "zoneDictionary": list(zone_dictionary or []),
         "chargingStationDictionary": list(charging_station_dictionary or []),
         "busRouteDictionary": [],
@@ -239,6 +240,7 @@ def _viz_vehicle_record_bytes(group_key, record, coord_scale, initial_x, initial
                 _viz_first(record, field, default=fallback), origin, coord_scale,
             )))
         data.extend(_viz_pack_int(_viz_first(record, "vehicleClass", default=-1), default=-1))
+        data.extend(_viz_pack_int(_viz_first(record, "roadId", default=-1), default=-1))
         return data
 
     if group_key != "bus":
@@ -247,6 +249,10 @@ def _viz_vehicle_record_bytes(group_key, record, coord_scale, initial_x, initial
     data.extend(_viz_pack_float(_viz_first(record, "battery", default=0.0)))
     energy_field = "energyConsumed" if group_key == "bus" else "totalEnergyConsumed"
     data.extend(_viz_pack_float(_viz_first(record, energy_field, default=0.0)))
+    # v9 uses an internal simulation segment ID. The query API's segmentId is
+    # an original SUMO ID, and visualizationIndex is a dictionary index; neither
+    # is interchangeable with roadId. Encode unknown internal IDs as -1.
+    data.extend(_viz_pack_int(_viz_first(record, "roadId", default=-1), default=-1))
 
     if group_key == "ev_private":
         data.extend(_viz_pack_int(_viz_first(record, "tripNumber", default=0)))

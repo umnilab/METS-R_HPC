@@ -37,6 +37,8 @@ _REQUIRED_SIM_PROPERTY_DEFAULTS = {
     "LANE_CHANGE_LATERAL_SPEED": 1.0,
     "LANE_CHANGE_MIN_DURATION": 1.0,
     "MAX_ROAD_TRAVERSAL_PATIENCE": 600,
+    "ROUNDABOUT_LATERAL_ACCELERATION": 2.5,
+    "LANE_ACCESS_FILE": "",
 }
 
 
@@ -136,9 +138,11 @@ def modify_property_file(
             found, value = _property_override_value(
                 key, options, port, instance
             )
-            generated_properties.write(
-                f"{key} = {_format_property_value(value if found else default)}\n"
-            )
+            line = f"{key} = {_format_property_value(value if found else default)}\n"
+            if "data/" in line:
+                data_root = (data_path_prefix or src_data_dir).replace("\\", "/").rstrip("/")
+                line = line.replace("data/", data_root + "/")
+            generated_properties.write(line)
 
 
 def force_copytree(src, dst):

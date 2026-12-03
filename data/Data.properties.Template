@@ -55,6 +55,11 @@ LANES_SHAPEFILE = data/NYC/facility/road/lane_fileNYC.shp
 LANES_CSV = data/NYC/facility/road/lane_fileNYC.csv
 
 ## This will override the above network references, example: data/IN/facility/road/indiana-35.net.xml
+# Optional JSON lane policies; empty means unrestricted defaults.
+LANE_ACCESS_FILE =
+# Geometry-derived roundabout speed cap, m/s^2.
+ROUNDABOUT_LATERAL_ACCELERATION = 2.5
+
 NETWORK_FILE = 
 
 ZONES_SHAPEFILE = data/NYC/facility/zone/zone_centroid.shp

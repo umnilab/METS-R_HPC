@@ -4,6 +4,7 @@ from .query_simulation import QuerySimulationMixin
 from .query_vehicles import QueryVehiclesMixin
 from .query_public_vehicles import QueryPublicVehiclesMixin
 from .query_roads import QueryRoadsMixin
+from .query_lanes import QueryLanesMixin
 from .query_zones import QueryZonesMixin
 from .query_requests import QueryRequestsMixin
 from .query_signals import QuerySignalsMixin
@@ -18,6 +19,7 @@ class QueryAPIs(
     QueryVehiclesMixin,
     QueryPublicVehiclesMixin,
     QueryRoadsMixin,
+    QueryLanesMixin,
     QueryZonesMixin,
     QueryRequestsMixin,
     QuerySignalsMixin,

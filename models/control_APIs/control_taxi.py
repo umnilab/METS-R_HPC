@@ -1,6 +1,8 @@
 """Control APIs for taxi."""
 
-from models._api_utils import _batch_field_values, _optional_vehicle_lengths
+from models._api_utils import (
+    _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
+)
 from utils.primitives import (
     _as_list,
     _is_sequence,
@@ -281,12 +283,17 @@ class ControlTaxiMixin:
     # Spawn e-taxis parked at given zone(s).
     # zoneID: zone ID or list of zone IDs; num: number of taxis to spawn per zone.
     # Returns spawned vehicle IDs grouped by zone.
-    def add_taxi(self, zoneID, num, length = None):
+    def add_taxi(self, zoneID, num, length = None, *,
+            vehicle_mass=None, battery_capacity=None, initial_soc=None,
+            meters_per_kwh=None, energy_parameters=None):
         """Spawn parked e-taxis, optionally with a custom length in meters.
 
         ``length`` may be a scalar or one value per zone. When omitted, the
         simulator uses ``DEFAULT_VEHICLE_LENGTH``. Each successful record
         returns the applied ``vehicleLength`` together with the spawned ``vehicleIds``.
+        Optional creation-only parameters accept scalars or per-record lists:
+        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
+        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
         """
         msg = {"messageType": "addTaxi", "data": []}
         zone_ids = _as_list(zoneID)
@@ -297,6 +304,13 @@ class ControlTaxiMixin:
             if vehicle_length is not None:
                 record["vehicleLength"] = vehicle_length
             msg["data"].append(record)
+        parameters = _optional_vehicle_parameters(len(zone_ids), "zone_ids",
+            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
+            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
+            energy_parameters=energy_parameters)
+        for record, values in zip(msg["data"], parameters):
+            record.update(values)
+
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "addTaxi", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]

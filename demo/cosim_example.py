@@ -384,7 +384,9 @@ def manage_active_vehicle_routes(
     for vehicle in cosim_vehicles:
         veh_id = vehicle.get("vehicleId")
         private_veh = vehicle.get("isPrivate", True)
-        route = vehicle.get("routeRoadIds", [])
+        # step_carla_metsr_cosim obtains segmentIds from vehicleRoute. This
+        # policy counts physical roads, excluding intersection connectors.
+        route = [segment for segment in vehicle.get("segmentIds", []) if segment in roads]
         state = vehicle_states.get(veh_id, {})
         current_road = (
             state.get("segmentId")

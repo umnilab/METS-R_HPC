@@ -195,6 +195,9 @@ def _patch_metsr_vis_script_for_tracr(script, stream_url, *, follow_vehicle=Fals
     records already contain the rendered lon/lat coordinates, which also avoids
     applying a second CARLA-to-map coordinate conversion when following ego.
     """
+    from utils.visualization.viewer_compat import patch_binary_v9
+
+    script = patch_binary_v9(script)
     if zoom is not None and (not math.isfinite(float(zoom)) or not 0 <= float(zoom) <= 24):
         raise ValueError("METS-R viewer zoom must be a finite number between 0 and 24")
     patched = script.replace("ws://localhost:8765", stream_url)
@@ -360,6 +363,8 @@ def prepare_local_metsr_vis(directory, viz_url, stream_url, timeout_s=10, *, fol
     import re
     import urllib.parse
 
+    from utils.visualization.viewer_compat import patch_binary_v9
+
     if not stream_url:
         return {"url": viz_url, "status": "METS-R Vis stream URL is not set."}
 
@@ -426,9 +431,14 @@ def prepare_local_metsr_vis(directory, viz_url, stream_url, timeout_s=10, *, fol
         if ok:
             mirrored += 1
             try:
-                chunk_texts.append(_read_cached_text(os.path.join(local_dir, filename)))
-            except Exception:
+                chunk_text = _read_cached_text(os.path.join(local_dir, filename))
+            except (OSError, UnicodeError):
                 pass
+            else:
+                patched_chunk = patch_binary_v9(chunk_text)
+                if patched_chunk != chunk_text:
+                    _write_text(os.path.join(local_dir, filename), patched_chunk)
+                chunk_texts.append(patched_chunk)
         else:
             missing.append({"file": filename, "error": error})
 

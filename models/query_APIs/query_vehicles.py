@@ -103,8 +103,8 @@ class QueryVehiclesMixin:
 
         This reads the route already assigned by METS-R; it does not calculate
         or change a route. Without ``id`` the server returns the public and
-        private vehicle ID indexes. With IDs, each record contains physical
-        ``roadIds``, ``connectorIds``, an interleaved ``segmentIds`` path,
+        private vehicle ID indexes. With IDs, each record contains an interleaved
+        ``segmentIds`` path (physical roads and connectors),
         connector-aware remaining distance, and mean/P90 travel-time metrics.
 
         Parameters

@@ -10,6 +10,7 @@ import threading
 
 import networkx as nx
 
+from models._api_utils import _apply_route_access
 from utils.configuration import _read_property_values
 
 
@@ -24,14 +25,15 @@ class QueryRoutingMixin:
 
     _NETWORK_SHA256_CACHE = {}
 
-    def query_route(self, orig_x, orig_y, dest_x, dest_y, transform_coords = False):
+    def query_route(self, orig_x, orig_y, dest_x, dest_y, transform_coords = False,
+                    *, access_category=None):
         """Query the shortest path between two coordinate pairs.
+
+        ``access_category`` selects lane permissions (default private_gv).
 
         Each query pair returns a connector-aware route record::
 
             {
-              'roadIds': [<physical_road_id>, ...],
-              'connectorIds': [<source>_<target>, ...],
               'segmentIds': [<road>, <connector>, ...],
               'roadDistance': <meters>,
               'connectorDistance': <meters>,
@@ -80,20 +82,22 @@ class QueryRoutingMixin:
                 "transformCoordinates": transform_coord,
             })
 
+        _apply_route_access(msg["data"], access_category)
+
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
 
         assert res["messageType"] == "routesBwCoords", res["messageType"]
         return res
 
-    def query_k_routes(self, orig_x, orig_y, dest_x, dest_y, k, transform_coords = False):
+    def query_k_routes(self, orig_x, orig_y, dest_x, dest_y, k, transform_coords = False,
+                       *, access_category=None):
         """Query the *k* shortest paths between two coordinate pairs.
 
-        Each query pair returns physical-only ``roadIdLists`` plus parallel
-        connector-aware arrays::
+        ``access_category`` selects lane permissions (default private_gv).
+
+        Each query pair returns ordered paths including connectors::
 
             {
-              'roadIdLists': [[<physical_road_id>, ...], ...],
-              'connectorIdLists': [[<connector_id>, ...], ...],
               'segmentIdLists': [[<road_or_connector>, ...], ...],
               'roadDistances': [<meters>, ...],
               'connectorDistances': [<meters>, ...],
@@ -146,18 +150,20 @@ class QueryRoutingMixin:
                 "routeCount": k,
             })
 
+        _apply_route_access(msg["data"], access_category)
+
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "multiRoutesBwCoords", res["messageType"]
         return res
 
-    def query_route_between_roads(self, orig_road, dest_road):
+    def query_route_between_roads(self, orig_road, dest_road, *, access_category=None):
         """Query the shortest path between two roads identified by their SUMO IDs.
+
+        ``access_category`` selects lane permissions (default private_gv).
 
         Each query pair returns a connector-aware route record::
 
             {
-              'roadIds': [<physical_road_id>, ...],
-              'connectorIds': [<source>_<target>, ...],
               'segmentIds': [<road_or_connector>, ...],
               'distance': <meters>,
               'travelTime': <seconds>,
@@ -192,20 +198,21 @@ class QueryRoutingMixin:
                 "destinationRoadId": dest_road,
             })
 
+        _apply_route_access(msg["data"], access_category)
+
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
 
         assert res["messageType"] == "routesBwRoads", res["messageType"]
         return res
 
-    def query_k_routes_between_roads(self, orig_road, dest_road, k):
+    def query_k_routes_between_roads(self, orig_road, dest_road, k, *, access_category=None):
         """Query the *k* shortest paths between two roads.
 
-        Each query pair returns physical-only ``roadIdLists`` plus connector
-        IDs, interleaved paths, and per-route distance/travel-time arrays::
+        ``access_category`` selects lane permissions (default private_gv).
 
-            {'roadIdLists': [[<physical_road_id>, ...], ...],
-             'connectorIdLists': [[<connector_id>, ...], ...],
-             'segmentIdLists': [[<road_or_connector>, ...], ...],
+        Each query pair returns interleaved paths and per-route metrics::
+
+            {'segmentIdLists': [[<road_or_connector>, ...], ...],
              'distances': [<meters>, ...],
              'travelTimes': [<seconds>, ...],
              'travelTimeP90s': [<seconds>, ...],
@@ -241,6 +248,8 @@ class QueryRoutingMixin:
                 "destinationRoadId": dest_road,
                 "routeCount": k,
             })
+
+        _apply_route_access(msg["data"], access_category)
 
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "multiRoutesBwRoads", res["messageType"]

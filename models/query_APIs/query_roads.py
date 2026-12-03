@@ -10,8 +10,9 @@ class QueryRoadsMixin:
     def query_active_roads(self):
         """Query active physical roads and occupied intersection connectors.
 
-        Records use ``segmentId`` and ``segmentType``; connectors report
-        ``laneIndex=-1``.
+        Compact records use ``segmentId``, ``segmentType``, ``vehicleCount``,
+        ``queuedVehicleCount``, and ``status``. Query ``road`` for metrics and
+        geometry; this response has no top-level road/connector ID lists.
         """
         msg = {"messageType": "activeRoads"}
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
@@ -112,9 +113,10 @@ class QueryRoadsMixin:
 
         Co-simulation roads hold this queue until the external simulator calls
         :meth:`enter_road_from_queue`. Without ``roadID`` the server returns
-        the road index. With road IDs, each record includes ``enteringVehicleIDs``
-        and detailed queue entries with visible/private IDs, internal IDs,
-        vehicle type, departure tick, and readiness. The index and lookup also
+        the road index. With road IDs, each record includes ``queue`` entries
+        with visible/private IDs, internal IDs, and ``departureTick``. Compare
+        that deadline with the response-level ``tick``; null means unavailable.
+        Time eligibility alone does not guarantee space to enter. Queries also
         support connector IDs; connector records set ``isConnector=True`` and
         ``laneIndex=None``.
         """

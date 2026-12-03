@@ -42,15 +42,45 @@ class VisualizationProtocolTests(unittest.TestCase):
             [], 42, 100000, 3.25, -4.5, 2, 10,
         )
         header = struct.unpack_from(">4siiddii", packet)
-        self.assertEqual(header, (b"MRTB", 8, 100000, 3.25, -4.5, 2, 10))
+        self.assertEqual(header, (b"MRTB", 9, 100000, 3.25, -4.5, 2, 10))
         self.assertEqual(struct.unpack_from(">i", packet, 36), (42,))
         self.assertEqual((vehicles, links, zones, stations), (0, 0, 0, 0))
         self.assertEqual(manifest["version"], header[1])
         self.assertEqual(manifest["chunkMagic"], header[0].decode("ascii"))
         self.assertEqual(manifest["sparseFrameGroups"], ["zone", "chargingStation"])
         self.assertEqual(manifest["roadIdDictionary"], ["road-1"])
+        self.assertEqual(manifest["vehicleRoadIdEncoding"], "simulationSegmentId")
         self.assertEqual(manifest["zoneDictionary"], [7])
         self.assertEqual(manifest["stepSize"], 0.1)
+
+    def test_v9_vehicle_records_keep_road_id_and_trailing_fields_aligned(self):
+        record = dict(vehicleId=17, vehicleClass=0, x=1.25, y=2.5, roadId=1234,
+                      tripNumber=7, routeId=9, stopZoneIds=[4, 8],
+                      matchedRequests=11, matchedPassengers=12, pickupRequests=13,
+                      pickupPassengers=14, dropoffRequests=15, dropoffPassengers=16)
+        # Offsets and lengths from METS-R SIM's v9 vehicle schemas. Exercise
+        # every frame group, including the bus's variable-length stop tail.
+        for group, road_offset, size, tail in (
+            ("vehicle", 48, 52, ()),
+            ("ev_private", 44, 52, (7,)),
+            *((group, 44, 72, (11, 12, 13, 14, 15, 16)) for group in
+              ("ev_occupied", "ev_relocation", "ev_charging", "ev_attack")),
+            ("bus", 40, 80, (11, 12, 13, 14, 15, 16, 2, 4, 8)),
+        ):
+            with self.subTest(group=group):
+                data = protocol._viz_vehicle_record_bytes(group, record, 100, 0, 0)
+                self.assertEqual(len(data), size)
+                self.assertEqual(struct.unpack_from(">i", data, road_offset)[0], 1234)
+                self.assertEqual(struct.unpack_from(">" + "i" * len(tail), data, road_offset + 4), tail)
+
+    def test_v9_does_not_use_original_segment_id_or_dictionary_index_as_road_id(self):
+        for group, offset in (("vehicle", 48), ("ev_private", 44), ("bus", 40)):
+            with self.subTest(group=group):
+                data = protocol._viz_vehicle_record_bytes(
+                    group, dict(vehicleId=1, x=0, y=0, segmentId="123", visualizationIndex=5),
+                    100, 0, 0,
+                )
+                self.assertEqual(struct.unpack_from(">i", data, offset)[0], -1)
 
     def test_manifest_step_size_is_seconds_per_tick_independent_of_frame_interval(self):
         manifest = protocol._viz_manifest([], 100, 0, 0, 4, 10, step_size=0.05)
@@ -114,7 +144,7 @@ class StreamTests(unittest.TestCase):
         client.query_cosim_vehicle = Mock(return_value={"data": []})
         result = client.render(client_wait_timeout=0)
         packet = websocket.send.call_args.args[0]
-        # v8 header, fifteen scalar frame values, seven empty vehicle groups.
+        # v9 header, fifteen scalar frame values, seven empty vehicle groups.
         link_offset = struct.calcsize(">4siiddii") + 15 * 4 + 7 * 4
         self.assertEqual(struct.unpack_from(">i", packet, link_offset), (1,))
         road_index, count, speed, flow, *_ = struct.unpack_from(">iififii", packet, link_offset + 4)

@@ -87,9 +87,9 @@ class ScenicStreamTests(unittest.TestCase):
             packet = websocket.send.call_args.args[0]
             magic, version, scale, origin_x, origin_y, interval, _ = struct.unpack_from(
                 ">4siiddii", packet)
-            self.assertEqual((magic, version, scale, interval), (b"MRTB", 8, 10_000_000, 2))
+            self.assertEqual((magic, version, scale, interval), (b"MRTB", 9, 10_000_000, 2))
             self.assertEqual(struct.unpack_from(">i", packet, 36)[0], tick)
-            # v8 header, fifteen scalar frame fields, first vehicle-group count.
+            # v9 header, fifteen scalar frame fields, first vehicle-group count.
             offset = struct.calcsize(">4siiddii") + 15 * 4
             self.assertEqual(struct.unpack_from(">i", packet, offset)[0], 1)
             vehicle_id, x0, y0, x1, y1 = struct.unpack_from(">iiiii", packet, offset + 4)

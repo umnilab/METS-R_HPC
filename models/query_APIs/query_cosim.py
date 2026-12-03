@@ -18,7 +18,8 @@ class QueryCosimMixin:
 
         Returns vehicles currently owned by the external co-simulator on roads
         and connectors registered through :meth:`set_cosim_road`. Each entry in
-        ``data`` represents one vehicle::
+        ``data`` represents one vehicle. Assigned routes are available separately
+        through :meth:`query_vehicle_route` (``segmentIds``)::
 
             {
               'vehicleId': <int>   vehicle ID
@@ -30,10 +31,7 @@ class QueryCosimMixin:
                                    False â†’ public vehicle (taxi / bus),
               'coordinateTrail': <list> recent coordinate history (up to 6 entries),
                                    each entry is [x, y, z, bearing, speed],
-              'routeRoadIds': <list> list of upcoming road IDs in the vehicle's
-                                   current planned route,
               'segmentId': <str>   physical or connector segment ID,
-              'connectorId': <str> present while on a connector,
               'onConnector': <bool>,
               'laneIndex':    <int> compact lane index, or None on a connector
             }
@@ -58,7 +56,7 @@ class QueryCosimMixin:
         Sends ``boundaryVehicle`` (the simulator's ``queryBoundaryVeh`` handler)
         with the required top-level ``boundaryDist`` in meters. Each entry in
         ``data`` uses the same bridge schema as :meth:`query_cosim_vehicle`:
-        ``vehicleId``, ``isPrivate``, ``coordinateTrail``, ``routeRoadIds``, and
+        ``vehicleId``, ``isPrivate``, ``coordinateTrail``, and
         road/lane/control fields.
 
         These vehicles are on native physical roads immediately downstream of
@@ -106,8 +104,7 @@ class QueryCosimMixin:
     def query_cosim_roads(self):
         """Query every physical road and connector controlled by co-simulation.
 
-        The response contains ``roadIds``, ``connectorIds``, and full ``data``
-        records using ``segmentId``, ``segmentType``, ``controlMode``, and
+        The response contains ``data`` records using ``segmentId``, ``segmentType``, ``controlMode``, and
         canonical connector source/target and geometry fields.
         """
         msg = {"messageType": "coSimRoad"}
