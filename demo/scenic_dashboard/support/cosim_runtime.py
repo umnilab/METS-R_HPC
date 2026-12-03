@@ -861,11 +861,15 @@ def _verify_carla_opendrive(args: argparse.Namespace, world: Any) -> str:
 
 def _start_stream(client: Any, args: argparse.Namespace) -> str:
     if "step_size" not in inspect.signature(client.start_viz).parameters:
-        # Scenic bundles an older copy of the same visualization client. Use
-        # our startup method so the first browser manifest includes stepSize.
+        # Scenic bundles an older visualization client. Upgrade startup and
+        # rendering together: using only our startup advertises a v9 manifest
+        # while its v8 encoder sends chunks the browser must reject. Include
+        # the public query/wait methods required by the matching renderer.
         from utils.visualization.client import VisualizationMixin
 
-        client.start_viz = types.MethodType(VisualizationMixin.start_viz, client)
+        for name in ("start_viz", "render", "query_visualization_vehicles",
+                     "wait_for_visualization_client"):
+            setattr(client, name, types.MethodType(getattr(VisualizationMixin, name), client))
     scenic_runtime.patch_metsr_client_viz_compat(client)
     tick_interval = 1
     if hasattr(args, "render_every") and hasattr(args, "timestep"):

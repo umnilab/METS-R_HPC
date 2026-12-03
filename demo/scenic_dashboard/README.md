@@ -73,6 +73,15 @@ connector segments as vehicles traverse them, while retaining the physical-road
 inventory and normal vehicle promotion. Restart the dashboard after updating
 [`support/experiment_runner.py`](support/experiment_runner.py).
 
+If the METS-R map shows no vehicles while the simulation reports active traffic,
+an older Scenic client may be sending v8 frames after the dashboard advertises
+a v9 manifest. The viewer rejects these with `Chunk schema version 8 does not
+match manifest version 9.` The dashboard now adapts stream startup and rendering
+together. Update [`support/cosim_runtime.py`](support/cosim_runtime.py) and start
+a new experiment to use the fix. Run
+`python -m unittest demo.scenic_dashboard.tests.test_scenic_stream` to check
+stream compatibility without running the simulators.
+
 ## Dashboard controls
 
 To measure full-map residency and native CARLA streaming/hybrid-physics costs,
