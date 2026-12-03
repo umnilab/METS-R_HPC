@@ -17,7 +17,8 @@ class PanelVisibility:
     """
 
     def __init__(self, session_dir=None, defaults=None, *, keys=PANEL_KEYS, path=None,
-                 filename="dashboard_panels.json", clock=time.monotonic, interval_s=0.25):
+                 filename="dashboard_panels.json", clock=time.monotonic, interval_s=0.25,
+                 disabled=False):
         if isinstance(keys, (str, bytes)):
             raise ValueError("Panel keys must be a sequence of unique nonempty strings")
         self.keys = tuple(keys)
@@ -33,8 +34,13 @@ class PanelVisibility:
             raise ValueError("Panel defaults must be booleans")
         self.clock, self.interval_s = clock, interval_s
         self._next_read = float("-inf")
+        self.disabled = bool(disabled)
+        if self.disabled:
+            self.values = dict.fromkeys(self.keys, False)
 
     def refresh(self, *, force=False):
+        if self.disabled:
+            return dict(self.values)
         now = self.clock()
         if force or now >= self._next_read:
             self._next_read = now + self.interval_s

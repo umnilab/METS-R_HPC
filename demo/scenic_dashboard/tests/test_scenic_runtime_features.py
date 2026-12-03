@@ -366,6 +366,12 @@ class AutopilotTests(unittest.TestCase):
         self.assertIsNone(params["ego_blueprint"])
 
     def test_autopilot_batch_finishes_without_importing_pcla(self):
+        self.run_autopilot_batch(live_visuals=True)
+
+    def test_autopilot_without_visuals_finishes_without_importing_pcla(self):
+        self.run_autopilot_batch(live_visuals=False)
+
+    def run_autopilot_batch(self, *, live_visuals):
         from scenic_integration import controllers
         from demo.scenic_dashboard import support as package
         scenario = SimpleNamespace(generate=Mock(return_value=(object(), None)))
@@ -408,6 +414,7 @@ class AutopilotTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             config = scenic_dashboard.default_config()
+            config["performance"]["live_visuals"] = live_visuals
             config["scenic"].update(ego_controller="autopilot", security_scenario="none", mobility_demand_rate=0)
             config["connection"]["pcla_dir"] = "missing-pcla-directory"
             for key in ("opendrive_map", "sumo_map"):
@@ -428,7 +435,10 @@ class AutopilotTests(unittest.TestCase):
             stack.enter_context(patch.object(scenic_runner, "probe_carla_connection", return_value=dict(
                 resolved_host="127.0.0.1", town_map="Town12")))
             stack.enter_context(patch.object(scenic_runner, "configure_metsr_boundary_api"))
-            stack.enter_context(patch.object(scenic_runner, "_runtime_types", return_value=(Mock(), Observer)))
+            routing = stack.enter_context(patch(
+                "demo.scenic_dashboard.support.town12_traffic.install_destination_routing", return_value=Mock()))
+            dashboard_factory = Mock()
+            stack.enter_context(patch.object(scenic_runner, "_runtime_types", return_value=(dashboard_factory, Observer)))
             stack.enter_context(patch.object(scenic_runner, "_install_native_hooks", return_value=Mock()))
             stack.enter_context(patch("builtins.print"))
             self.assertEqual(scenic_runner.run_batch(config, Path(directory) / "session"), 0)
@@ -437,6 +447,12 @@ class AutopilotTests(unittest.TestCase):
             self.assertTrue(runtimes[0].closed)
             self.assertEqual(compiler.call_args.kwargs["params"]["ego_controller"], "autopilot")
             simulator.destroy.assert_called_once()
+            routing.assert_called_once_with()
+            routing.return_value.assert_called_once_with()
+            if not live_visuals:
+                dashboard_factory.assert_not_called()
+                cosim_runtime._start_stream.assert_not_called()
+                self.assertTrue((Path(directory) / "session/results.csv").is_file())
 
 
 class ObserverArtifactTests(unittest.TestCase):

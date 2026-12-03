@@ -1247,6 +1247,32 @@ test('vanilla autopilot clears incompatible attacks and submits without a PCLA s
   assert.equal(posts[0].body.config.scenic.security_scenario, 'none');
 });
 
+test('live visuals can be disabled and the running batch does not load or reopen panels', async t => {
+  const f = await fixture(t);
+  const {page, field, posts} = f;
+  assert.equal(await field('performance.live_visuals').isChecked(), true);
+  await field('performance.live_visuals').uncheck();
+  await page.locator('#start').click();
+  assert.match(await page.locator('#confirmation-summary').innerText(), /Live visuals & dashboard sync: Off/);
+  await page.locator('#confirm-yes').click();
+  await page.locator('#state[data-state="running"]').waitFor();
+  assert.equal(posts[0].body.config.performance.live_visuals, false);
+  f.setStatus({state:'running', session_id:'no-visuals', live_visuals:false,
+    panels:{live_analysis:false, network_traffic:false, live_v2x:false},
+    analysis_url:'/analysis/index.html'});
+  await page.locator('#visuals-off-note').waitFor({state:'visible'});
+  for (const key of ['live_analysis', 'network_traffic', 'live_v2x']) {
+    assert.equal(await page.locator('#panel-' + key + '-toggle').isDisabled(), true);
+    assert.equal(await page.locator('#panel-' + key + '-toggle').getAttribute('aria-expanded'), 'false');
+  }
+  assert.equal(await page.locator('#analysis-frame').getAttribute('src'), null);
+  assert.equal(f.iframeHeartbeats(), 0);
+  assert.equal(f.panelPosts.length, 0);
+  if (process.env.SCENIC_TEST_SCREENSHOT_DIR) {
+    await page.screenshot({path:path.join(process.env.SCENIC_TEST_SCREENSHOT_DIR, 'no-visuals.png'), fullPage:true});
+  }
+});
+
 test('V2X and video settings retain exact values and are reviewed before submission', async t => {
   const {page, field, posts} = await attackFixture(t);
   await openSettings(page, 'capture');

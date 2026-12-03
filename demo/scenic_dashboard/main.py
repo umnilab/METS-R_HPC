@@ -99,7 +99,7 @@ def default_config() -> dict[str, Any]:
         "dashboard": {"live_analysis": True, "network_traffic": True, "live_v2x": False},
         "profiling": {"enabled": False},
         "diagnostics": {"enabled": False, "sample_hz": 5.0},
-        "performance": {"display_hz": 2.0, "camera_hz": 10.0},
+        "performance": {"live_visuals": True, "display_hz": 2.0, "camera_hz": 10.0},
         "impromptu_vla": deepcopy(IMPROMPTU_DEFAULTS),
         "connection": {
             "carla_host": "127.0.0.1", "carla_port": 2000, "carla_timeout_s": 300.0,
@@ -229,6 +229,7 @@ def validate_config(raw: dict) -> dict:
                        (v2x, "enabled"), (v2x, "require_simu5g"), (v2x, "continuous"),
                        (recording, "enabled"), (config["profiling"], "enabled"),
                        (config["diagnostics"], "enabled"),
+                       (config["performance"], "live_visuals"),
                        *((config["dashboard"], key) for key in DASHBOARD_PANEL_KEYS)):
         if not isinstance(group[key], bool):
             raise ValueError(f"{key} must be a boolean")
@@ -411,7 +412,8 @@ class BatchManager:
         self._launch_error = ""
         self._closing = False
         self._v2x_command_sequence = 0
-        self._panels = deepcopy(self.config["dashboard"])
+        self._panels = {key: value and self.config["performance"]["live_visuals"]
+                        for key, value in self.config["dashboard"].items()}
 
     def start(self, config: dict) -> dict:
         validated = validate_config(config)
@@ -436,7 +438,8 @@ class BatchManager:
             (session / "dashboard_panels.json").write_text(
                 json.dumps(validated["dashboard"], allow_nan=False), encoding="utf-8")
             self.config = validated
-            self._panels = deepcopy(validated["dashboard"])
+            self._panels = {key: value and validated["performance"]["live_visuals"]
+                            for key, value in validated["dashboard"].items()}
             self._session = session
             self._launch_error = ""
             self._process = None
@@ -468,6 +471,8 @@ class BatchManager:
         with self._lock:
             if self._session is None or payload.get("session_id") != self._session.name:
                 raise RuntimeError("The dashboard session changed; refresh before changing panels")
+            if not self.config["performance"]["live_visuals"] and any(panels.values()):
+                raise ValueError("Live visuals and dashboard sync are disabled for this batch")
             target = self._session / "dashboard_panels.json"
             temporary = target.with_suffix(".tmp")
             temporary.write_text(json.dumps(panels, allow_nan=False), encoding="utf-8")
@@ -528,7 +533,8 @@ class BatchManager:
                       "session_id": None, "completed": 0, "total": 0,
                       "analysis_url": None, "results_url": None, "log": "", "results": [],
                       "network_metrics": None, "videos": [], "v2x": None,
-                      "panels": deepcopy(self._panels), "profiling": None}
+                      "panels": deepcopy(self._panels), "profiling": None,
+                      "live_visuals": self.config["performance"]["live_visuals"]}
             session = self._session
             if session is None:
                 return result

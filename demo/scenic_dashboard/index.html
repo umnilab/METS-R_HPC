@@ -275,6 +275,7 @@
       <div id="error" class="error" role="alert" hidden></div>
       <div id="connection-warning" class="error" role="status" hidden></div>
       <div id="panel-warning" class="error" role="alert" hidden></div>
+      <p id="visuals-off-note" class="help" role="status" hidden>Live visuals and dashboard sync are off for this batch. Status, cancellation, and final results remain available.</p>
       <section class="card">
         <div class="card-title"><h2>Experiment status</h2><span id="state" class="state" data-state="idle">Idle</span></div>
         <div class="card-body">
@@ -392,22 +393,24 @@
     const normalizedPanels = (value, fallback = panelPreferences) => Object.fromEntries(
       panelKeys.map(key => [key, typeof value?.[key] === "boolean" ? value[key] : fallback[key]]));
     function applyPanelVisibility() {
+      const liveVisuals = !panelSession || latestStatus?.live_visuals !== false;
+      $("visuals-off-note").hidden = liveVisuals;
       for (const key of panelKeys) {
-        const enabled = panelPreferences[key], [card, content, actions] = panelElements[key];
+        const enabled = liveVisuals && panelPreferences[key], [card, content, actions] = panelElements[key];
         $("panel-" + key + "-toggle").setAttribute("aria-expanded", String(enabled));
-        $("panel-" + key + "-toggle").disabled = !loaded;
+        $("panel-" + key + "-toggle").disabled = !loaded || !liveVisuals;
         $(card).dataset.collapsed = String(!enabled);
         $(content).hidden = !enabled;
         if (actions) $(actions).hidden = !enabled;
       }
-      if (!panelPreferences.live_analysis) {
+      if (!liveVisuals || !panelPreferences.live_analysis) {
         resetAnalysisFit();
         // Removing src navigates to about:blank and stops the embedded dashboard's timers.
         $("analysis-frame").removeAttribute("src");
         $("analysis-frame").hidden = true;
         lastAnalysis = "";
       }
-      if (!panelPreferences.live_v2x) {
+      if (!liveVisuals || !panelPreferences.live_v2x) {
         v2xPanelFresh = false;
         $("v2x-live-controls").disabled = true;
       }
@@ -463,6 +466,7 @@
       } finally { panelWriting = false; }
     }
     function setPanelExpanded(key, expanded) {
+      if (panelSession && latestStatus?.live_visuals === false) return;
       if (panelPreferences[key] === expanded) return;
       panelPreferences = {...panelPreferences, [key]:expanded};
       panelRevision++;
@@ -1086,6 +1090,8 @@
     }
     function setupFields(data) {
       const make = makeField;
+      make("experiment-fields", "performance.live_visuals", "Live visuals & dashboard sync", {type:"checkbox", wide:true,
+        help:"Turn off to run without the live map, preview cameras, telemetry updates, or viewer startup. Simulation control, agent-required sensors, saved results, and explicitly enabled recording/V2X collection continue. Basic status and cancellation stay available. This setting applies to the next batch."});
       make("experiment-fields", "profiling.enabled", "Save profiling results", {type:"checkbox", wide:true,
         help:"Uses Pyinstrument sampling every 10 ms to save an interactive call tree and subsystem timing reports. Measures client worker wall time, including simulator and server waits; it does not measure server CPU/GPU or browser activity. Download the outputs under Trial results after the batch finishes."});
       make("experiment-fields", "diagnostics.enabled", "Save driving diagnostics", {type:"checkbox", wide:true,
@@ -1959,6 +1965,7 @@
       if (analysis) $("analysis-link").href = analysis;
     }
     function renderEnabledPanels(status, only = null) {
+      if (status.live_visuals === false) return;
       // A response sampled while the server still had a panel closed contains no current data.
       const ready = key => panelPreferences[key] && (!only || only === key) && (!panelSession || status.panels?.[key] !== false);
       if (ready("live_analysis")) renderAnalysis(status);
@@ -2023,7 +2030,7 @@
         $("connection-warning").textContent = "Dashboard connection interrupted. Retrying… " + error.message;
         $("connection-warning").hidden = false;
         updateControls();
-      } finally { window.setTimeout(poll, 1000); }
+      } finally { window.setTimeout(poll, latestStatus?.live_visuals === false ? 5000 : 1000); }
     }
     $("configuration").addEventListener("invalid", event => {
       // Native validation visits every invalid input. Only reveal the first one,
@@ -2067,6 +2074,7 @@
           + (usesManagedV2X(pendingConfig.v2x) ? " — fresh managed process per trial" : " at " + pendingConfig.v2x.host + ":" + pendingConfig.v2x.port) : "Disabled"));
         lines.push("Record videos: " + (pendingConfig.recording.enabled ? "Bird's-eye + camera, " + pendingConfig.recording.fps + " FPS, " + (pendingConfig.recording.output_dir || "session videos directory") : "Disabled"));
         lines.push("Client profiling: " + (pendingConfig.profiling.enabled ? "Enabled (wall time includes server waits)" : "Disabled"));
+        lines.push("Live visuals & dashboard sync: " + (pendingConfig.performance.live_visuals ? "On" : "Off (results saved)"));
         lines.push("Congestion reference speed: " + pendingConfig.experiment.free_flow_speed_mps + " m/s");
         if (scenic.security_scenario === "stop_sign_patch") {
           lines.push("Stop signs: " + (experiment.stop_sign_indices.length ? experiment.stop_sign_indices.join(", ") : "up to " + experiment.candidate_limit + ", starting at offset " + experiment.candidate_offset));
@@ -2118,7 +2126,7 @@
         defaults = clone(data.config);
         defaults.experiment.free_flow_speed_mps ??= 13.4;
         defaults.profiling = {enabled:false, ...defaults.profiling};
-        defaults.performance = {display_hz:2, camera_hz:10, ...defaults.performance};
+        defaults.performance = {live_visuals:true, display_hz:2, camera_hz:10, ...defaults.performance};
         defaults.impromptu_vla = {endpoint:"http://127.0.0.1:8010/v1",model:"impromptu-vla-3b",request_timeout_s:120,
           inference_interval_s:.5,max_new_tokens:768,max_speed_mps:13.4,cruise_speed_mps:5,...defaults.impromptu_vla};
         panelPreferences = normalizedPanels(defaults.dashboard);

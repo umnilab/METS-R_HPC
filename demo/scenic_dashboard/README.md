@@ -40,11 +40,38 @@ choose another port, or `--config path/to/config.json` to load saved settings.
 New sessions are saved under `output/scenic_dashboard/sessions/`.
 Press **Ctrl+C** in the dashboard terminal to stop it.
 
+To run without live visuals, uncheck **Live visuals & dashboard sync** in
+**Configure experiment** before starting the batch. This skips viewer startup,
+live maps, preview cameras, telemetry publishing, and panel-control polling.
+Simulation stepping, agent-required sensors, formal trial metrics, and saved
+results continue. Recording and V2X collection still run when explicitly enabled.
+Basic status and cancellation remain available; the browser polls status every
+five seconds, and the worker reports startup, trial boundaries, and completion.
+The equivalent saved setting is `"performance": {"live_visuals": false}`.
+
 If **Start** fails with `No module named 'demo.tracr_demos'`, the checkout has
 an older worker from the dashboard migration. That directory is excluded from
 Git. Update the checkout, including `support/cosim_runtime.py`,
 `support/pcla_dashboard.py`, and `support/scenic_runtime.py`, then restart the
 dashboard. This is a repository dependency issue, not a missing pip package.
+
+If initialization reports `Failed to generate a multi-road trajectory ... from
+mapped segment ...` after upgrading METS-R, an older Scenic router may still
+read `roadIds` while the simulator returns `segmentIds`. The dashboard's route
+adapter supplies the physical-road sequence expected by that router, filtering
+connectors using the simulator's road inventory. It applies to ego, autopilot,
+PCLA, and background traffic, including runs with demand disabled. Update
+[`utils/dashboard/traffic.py`](../../utils/dashboard/traffic.py) and
+[`support/experiment_runner.py`](support/experiment_runner.py), then restart the
+dashboard. Run `python -m unittest demo.scenic_dashboard.tests.test_scenic_traffic`
+in the Scenic/PCLA environment to check the installed router's compatibility.
+
+For `KeyError: 'cont/660/737'` (or another connector ID) in
+`update_bubble_objects`, older Scenic code initialized its vehicle-density
+counter with physical roads only. The dashboard's native hook now counts
+connector segments as vehicles traverse them, while retaining the physical-road
+inventory and normal vehicle promotion. Restart the dashboard after updating
+[`support/experiment_runner.py`](support/experiment_runner.py).
 
 ## Dashboard controls
 

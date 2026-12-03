@@ -228,6 +228,7 @@ def _arguments(config: Mapping[str, Any], session_dir: Path) -> SimpleNamespace:
         diagnostics=deepcopy(config.get("diagnostics", {"enabled": False})),
         v2x=deepcopy(config.get("v2x", {"enabled": False})),
         dashboard=deepcopy(config.get("dashboard", {})),
+        live_visuals=config.get("performance", {}).get("live_visuals", True),
         display_hz=display_hz,
         camera_hz=camera_hz,
         town="Town12", address=connection["carla_host"],
@@ -577,7 +578,8 @@ def _runtime_types(cosim_runtime: Any):
             self.run_base = None
             self.panels = getattr(args, "panel_visibility", None)
             if self.panels is None:
-                self.panels = PanelVisibility(getattr(args, "session_dir", "."), getattr(args, "dashboard", {}))
+                self.panels = PanelVisibility(getattr(args, "session_dir", "."), getattr(args, "dashboard", {}),
+                                              disabled=not getattr(args, "live_visuals", True))
             from utils.dashboard.metrics import NetworkMetricsSampler
             self.network_metrics = NetworkMetricsSampler()
             self.trial_metrics = TrialMetrics(args.free_flow_speed_mps)
@@ -723,11 +725,12 @@ def _runtime_types(cosim_runtime: Any):
             pcla = getattr(ego, "pcla", None)
             if self.tap is None and pcla is not None:
                 self.tap = getattr(self.effects, "stop_sign_tap", None)
-                if self.tap is None:
+                if self.tap is None and (_panel_enabled(self, "live_analysis") or self.recorder is not None):
                     self.tap = InputCameraTap(pcla, capture_enabled=lambda:
                         _panel_enabled(self, "live_analysis") or self.recorder is not None)
                     self._owns_tap = True
-                self.dashboard.configure_camera_views(self.tap.camera_specs)
+                if self.tap is not None and self.dashboard is not None:
+                    self.dashboard.configure_camera_views(self.tap.camera_specs)
             if getattr(self, "ego_vehicle_id", None) is None:
                 try:
                     self.ego_vehicle_id = self.simulation.getMetsrPrivateVehId(ego)
@@ -829,8 +832,9 @@ def _runtime_types(cosim_runtime: Any):
             snapshot = self.panel.latest_vehicle_camera_snapshot
             if snapshot is not None:
                 if not getattr(self, "_observer_camera_configured", False):
-                    self.dashboard.configure_camera_views([
-                        dict(id="ego_front", type="sensor.camera.rgb", width=960, height=540)])
+                    if self.dashboard is not None:
+                        self.dashboard.configure_camera_views([
+                            dict(id="ego_front", type="sensor.camera.rgb", width=960, height=540)])
                     self._observer_camera_configured = True
                 self.camera_views = {"ego_front": ("Ego front camera",
                     (Observer._preview_image(self, "front", snapshot)
@@ -888,7 +892,8 @@ def _runtime_types(cosim_runtime: Any):
                 self._sample_network_metrics(sim_time, **shared)
                 self._publish_network_metrics()
             now = time.monotonic()
-            if (self.stats.steps % self.args.dashboard_every == 0
+            if (getattr(self.args, "live_visuals", True)
+                    and self.stats.steps % self.args.dashboard_every == 0
                     and now - self._last_progress_time >= 0.25):
                 self.progress(self.stats.steps * self.args.timestep)
                 self._last_progress_time = now
@@ -1051,6 +1056,7 @@ def _runtime_types(cosim_runtime: Any):
                     requested_seconds=getattr(self.args, "length", None),
                     completed=row["status"] == "finished"))
             row["display_hz"] = getattr(self.args, "display_hz", None)
+            row["live_visuals"] = getattr(self.args, "live_visuals", True)
             row["camera_hz"] = getattr(self.args, "camera_hz", None)
             row["observer_camera_sensor_tick_s"] = observer_camera_interval(self.args)
             row["carla_runtime"] = getattr(self, "carla_runtime", None)
@@ -1135,6 +1141,8 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runti
     owned_tick_carla = "tick_carla" in vars(simulation_cls)
     original_destroy = getattr(simulation_cls, "destroy", None)
     owned_destroy = "destroy" in vars(simulation_cls)
+    original_bubble_update = getattr(simulation_cls, "update_bubble_objects", None)
+    owned_bubble_update = "update_bubble_objects" in vars(simulation_cls)
     original_factory = controllers.create_scenic_pcla
     original_spawn = None if spawn_utils is None else spawn_utils.prepare_carla_spawn
     original_cleanup_report = getattr(spawn_utils, "report_cleanup_failure", None)
@@ -1245,6 +1253,16 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runti
             result = original_destroy(simulation, *positional, **keywords)
         return result
 
+    def update_bubble_objects(simulation, *positional, **keywords):
+        # Scenic initializes this counter with physical roads each step, but
+        # vehicle segmentIds also include connectors (e.g. cont/660/737).
+        # Count those segments without changing the physical-road inventory or
+        # the native vehicle-promotion decisions below.
+        from collections import Counter
+
+        simulation.road_pop_density = Counter(simulation.road_pop_density)
+        return original_bubble_update(simulation, *positional, **keywords)
+
     def create_pcla(simulation, ego, agent_type, route, route_output):
         runtime = holder.current
         if runtime is not None:
@@ -1316,6 +1334,8 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runti
         simulation_cls.tick_carla = tick_carla
     if callable(original_destroy):
         simulation_cls.destroy = destroy
+    if callable(original_bubble_update):
+        simulation_cls.update_bubble_objects = update_bubble_objects
     controllers.create_scenic_pcla = create_pcla
     if spawn_utils is not None:
         spawn_utils.prepare_carla_spawn = prepare_spawn
@@ -1340,6 +1360,11 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runti
                 simulation_cls.destroy = original_destroy
             else:
                 delattr(simulation_cls, "destroy")
+        if callable(original_bubble_update) and simulation_cls.update_bubble_objects is update_bubble_objects:
+            if owned_bubble_update:
+                simulation_cls.update_bubble_objects = original_bubble_update
+            else:
+                delattr(simulation_cls, "update_bubble_objects")
         if controllers.create_scenic_pcla is create_pcla:
             controllers.create_scenic_pcla = original_factory
         if spawn_utils is not None and spawn_utils.prepare_carla_spawn is prepare_spawn:
@@ -1360,7 +1385,8 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
     session_dir = Path(session_dir).resolve()
     session_dir.mkdir(parents=True, exist_ok=True)
     config = deepcopy(config)
-    panels = PanelVisibility(session_dir, config.get("dashboard", {}))
+    live_visuals = config.get("performance", {}).get("live_visuals", True)
+    panels = PanelVisibility(session_dir, config.get("dashboard", {}), disabled=not live_visuals)
     panels.refresh(force=True)
     rows: list[dict[str, Any]] = []
     simulator = dashboard = runtime = v2x_collector = None
@@ -1484,9 +1510,10 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
         pcla_module = (controllers._import_pcla(args.pcla_dir)
                        if args.ego_controller == "pcla" else None)
         FileDashboard, Observer = _runtime_types(cosim_runtime)
-        dashboard = FileDashboard(Path(args.dashboard_dir), 0, args.viz_url, "", False, args.town)
-        dashboard.panels = panels
-        dashboard.start()
+        if live_visuals:
+            dashboard = FileDashboard(Path(args.dashboard_dir), 0, args.viz_url, "", False, args.town)
+            dashboard.panels = panels
+            dashboard.start()
         progress("initializing", "Connecting CARLA Town12 and METS-R")
         simulator_options = cosim_runtime._simulator_kwargs(args, CosimSimulator, session_dir / "runs" / "pending")
         simulator_options["carla_map"] = connection_info["town_map"]
@@ -1538,12 +1565,14 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             )
         startup_stage("Checking METS-R boundary-vehicle API compatibility")
         configure_metsr_boundary_api(simulator.metsr_client, log=lambda message: print(message, flush=True))
+        from demo.scenic_dashboard.support.town12_traffic import (
+            CITY_CENTER_BOUNDS, traffic_parameters, install_destination_routing,
+        )
+
+        # Ego needs the current route schema even with background demand off.
+        restore_destination_routing = install_destination_routing()
         traffic = None
         if config["scenic"].get("mobility_demand_rate", 0):
-            from demo.scenic_dashboard.support.town12_traffic import (
-                CITY_CENTER_BOUNDS, traffic_parameters, install_destination_routing,
-            )
-
             startup_stage("Selecting Town12 roads for the requested traffic pattern")
             traffic = traffic_parameters(args.sumo_map, config["scenic"].get("traffic_pattern", "uniform"))
             _atomic_json(session_dir / "traffic.json", dict(
@@ -1551,7 +1580,6 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                 mobility_demand_rate=config["scenic"]["mobility_demand_rate"],
                 city_center_bounds=CITY_CENTER_BOUNDS, **traffic,
             ))
-            restore_destination_routing = install_destination_routing()
         startup_stage("Connected to CARLA and METS-R; verifying the Town12 OpenDRIVE map")
         cosim_runtime._verify_carla_opendrive(args, simulator.world)
         args.agent_map_dir = None
@@ -1564,10 +1592,11 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                 simulator.world.get_map(), session_dir.parent.parent / "_agent_map_cache",
                 progress=startup_stage,
             )
-        startup_stage("Starting the METS-R visualization stream")
-        stream = cosim_runtime._start_stream(simulator.metsr_client, args)
-        startup_stage("Preparing the Town12 viewer with ego tracking")
-        dashboard.configure_viewer(stream)
+        if live_visuals:
+            startup_stage("Starting the METS-R visualization stream")
+            stream = cosim_runtime._start_stream(simulator.metsr_client, args)
+            startup_stage("Preparing the Town12 viewer with ego tracking")
+            dashboard.configure_viewer(stream)
         candidates = []
         experiment = config["experiment"]
         if config["scenic"].get("security_scenario") == "stop_sign_patch":
@@ -1589,7 +1618,8 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                 print(f"  Selected {candidate.label}; visual location {candidate.visual_location_text}", flush=True)
         specs = build_run_specs(candidates, config)
         total = len(specs)
-        dashboard.configure_runs(specs)
+        if dashboard is not None:
+            dashboard.configure_runs(specs)
         if args.v2x.get("enabled"):
             from utils.dashboard.v2x import V2XCollector
             from utils.dashboard.bridge_process import managed_bridge_requested
@@ -1652,9 +1682,10 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             runtime.startup_progress = lambda message, spec=spec: startup_stage(
                 f"Run {spec.run_number}/{total}: {message}")
             holder.current = runtime
-            dashboard.begin_run(spec)
-            dashboard.publish(status=f"Compiling run {spec.run_number}/{total}",
-                              telemetry=dict(round=spec.round_number, phase=spec.phase, seed=spec.seed))
+            if dashboard is not None:
+                dashboard.begin_run(spec)
+                dashboard.publish(status=f"Compiling run {spec.run_number}/{total}",
+                                  telemetry=dict(round=spec.round_number, phase=spec.phase, seed=spec.seed))
             try:
                 configure_artifacts = getattr(runtime, "configure_artifacts", None)
                 if callable(configure_artifacts):
@@ -1709,7 +1740,8 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                     completed = len(rows)
                     update_rankings(rows, paired)
                     _write_results(session_dir, rows)
-                    dashboard.update_results(rows)
+                    if dashboard is not None:
+                        dashboard.update_results(rows)
                 runtime = None
         offroad = sum(row.get("status") == "offroad" for row in rows)
         invalid_patch = sum(row.get("status") in ("invalid_patch", "unpatchable") for row in rows)
@@ -1718,8 +1750,9 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             message += f"; {offroad} run(s) ended off road"
         if invalid_patch:
             message += f"; {invalid_patch} attack run(s) lacked sufficient patch evidence"
-        dashboard.publish(status=message, telemetry=dict(state="completed", best_result=best_provider(),
-                                                         completed=completed, total=total))
+        if dashboard is not None:
+            dashboard.publish(status=message, telemetry=dict(state="completed", best_result=best_provider(),
+                                                             completed=completed, total=total))
         progress("completed", message)
         return 0
     except (Cancelled, KeyboardInterrupt) as exc:

@@ -58,6 +58,15 @@ class PanelAPITests(unittest.TestCase):
         self.assertFalse((self.session / "dashboard_panels.tmp").exists())
         self.assertEqual(self.manager.status()["panels"], closed)
 
+    def test_no_visuals_rejects_enabling_live_panels(self):
+        self.manager.config["performance"]["live_visuals"] = False
+        self.post(dict.fromkeys(scenic_dashboard.DASHBOARD_PANEL_KEYS, False))
+        self.assertEqual(self.post(dict.fromkeys(scenic_dashboard.DASHBOARD_PANEL_KEYS, True))[0], 400)
+        snapshot = self.manager.status()
+        self.assertFalse(snapshot["live_visuals"])
+        self.assertFalse(any(snapshot["panels"].values()))
+        self.assertIsNone(snapshot["analysis_url"])
+
     def test_closed_panels_skip_server_data_reads_and_resume_on_reopen(self):
         (self.session / "network_metrics.json").write_text('{"samples": [{"time_s": 1}]}')
         (self.session / "v2x_live.json").write_text('{"state": "active", "run": 1}')

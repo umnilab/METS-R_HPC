@@ -59,6 +59,14 @@ def mock_optimization_installers(stack):
 
 
 class DashboardConfigurationTests(unittest.TestCase):
+    def test_live_visuals_default_and_explicit_disable(self):
+        self.assertTrue(scenic_dashboard.validate_config({})["performance"]["live_visuals"])
+        config = scenic_dashboard.validate_config({"performance": {"live_visuals": False}})
+        self.assertFalse(scenic_runner._arguments(config, Path("unused")).live_visuals)
+        for value in ("false", 0, None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "live_visuals must be a boolean"):
+                scenic_dashboard.validate_config({"performance": {"live_visuals": value}})
+
     def test_cli_timeout_overrides_saved_timeout_only_when_supplied(self):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "config.json"
@@ -760,6 +768,9 @@ class RealDashboardWorkerTests(unittest.TestCase):
     def test_one_trial_publishes_startup_and_completion_through_real_dashboard(self):
         self.run_trial()
 
+    def test_no_visuals_runs_and_saves_results_without_starting_any_viewer(self):
+        self.run_trial(live_visuals=False)
+
     def test_failing_runtime_close_still_restores_all_hooks_and_destroys_simulator(self):
         self.run_trial(close_error=RuntimeError("Camera cleanup failed"))
 
@@ -787,7 +798,7 @@ class RealDashboardWorkerTests(unittest.TestCase):
 
     def run_trial(self, close_error=None, agent_type=None, mobility_rate=2, traffic_pattern="uniform",
                   initial_pose=None, safety_scenario="none", simulation_error=None,
-                  departure_cleanup_failure=False):
+                  departure_cleanup_failure=False, live_visuals=True):
         # Use real dashboard methods: a plain Mock previously hid a missing
         # required telemetry keyword until the user connected real simulators.
         original_directory = Path.cwd()
@@ -897,6 +908,7 @@ class RealDashboardWorkerTests(unittest.TestCase):
             os.environ.pop("WANDB_MODE", None)
             session = Path(directory)
             config = scenic_dashboard.default_config()
+            config["performance"]["live_visuals"] = live_visuals
             config["scenic"].update(
                 ego_controller="pcla", security_scenario="stop_sign_patch",
                 mobility_demand_rate=mobility_rate, traffic_pattern=traffic_pattern,
@@ -918,7 +930,7 @@ class RealDashboardWorkerTests(unittest.TestCase):
             optimization_hooks = mock_optimization_installers(stack)
             stack.enter_context(patch.object(cosim_runtime.RunRuntime, "_carla_module", return_value=object()))
             stack.enter_context(patch.object(cosim_runtime, "_verify_carla_opendrive"))
-            stack.enter_context(patch.object(cosim_runtime, "_start_stream", return_value="ws://127.0.0.1:8769"))
+            start_stream = stack.enter_context(patch.object(cosim_runtime, "_start_stream", return_value="ws://127.0.0.1:8769"))
             prepare_viewer = stack.enter_context(patch.object(
                 cosim_support, "prepare_local_metsr_vis", return_value={
                     "url": "metsr_vis/index.html", "status": "Local viewer ready",
@@ -959,11 +971,11 @@ class RealDashboardWorkerTests(unittest.TestCase):
             self.assertTrue(callable(optimization_hooks.agent_startup.call_args.kwargs["progress"]))
             optimization_hooks.agent_startup.return_value.assert_called_once_with()
             traffic_hooks = optimization_hooks.traffic
+            traffic_hooks.install_destination_routing.assert_called_once_with()
+            traffic_hooks.install_destination_routing.return_value.assert_called_once_with()
             if mobility_rate:
                 traffic_hooks.traffic_parameters.assert_called_once_with(
                     config["connection"]["sumo_map"], traffic_pattern)
-                traffic_hooks.install_destination_routing.assert_called_once_with()
-                traffic_hooks.install_destination_routing.return_value.assert_called_once_with()
                 traffic_data = json.loads((session / "traffic.json").read_text())
                 self.assertEqual(traffic_data["pattern"], traffic_pattern)
                 self.assertEqual(traffic_data["mobility_demand_rate"], mobility_rate)
@@ -973,8 +985,6 @@ class RealDashboardWorkerTests(unittest.TestCase):
                     self.assertEqual(traffic_data[key], list(road_ids))
             else:
                 traffic_hooks.traffic_parameters.assert_not_called()
-                traffic_hooks.install_destination_routing.assert_not_called()
-                traffic_hooks.install_destination_routing.return_value.assert_not_called()
                 self.assertFalse((session / "traffic.json").exists())
             restore_native.assert_called_once_with()
             install_native.assert_called_once()
@@ -1022,6 +1032,14 @@ class RealDashboardWorkerTests(unittest.TestCase):
             self.assertEqual(compiler.call_args.kwargs["params"]["initial_pose"],
                              (0., 0., -math.pi / 2) if automatic_stop_pose else initial_pose)
             calls = [call.kwargs for call in publish.call_args_list]
+            if not live_visuals:
+                start_stream.assert_not_called()
+                prepare_viewer.assert_not_called()
+                publish.assert_not_called()
+                self.assertFalse((session / "analysis").exists())
+                self.assertTrue((session / "results.csv").is_file())
+                self.assertEqual(json.loads((session / "progress.json").read_text())["state"], "completed")
+                return
             if close_error is not None:
                 self.assertEqual(calls[-1]["telemetry"]["state"], "failed")
                 progress = json.loads((session / "progress.json").read_text())

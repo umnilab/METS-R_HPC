@@ -23,6 +23,14 @@ def panels(enabled):
 
 
 class VisibilityReadTests(unittest.TestCase):
+    def test_no_visuals_never_reads_or_reenables_panel_sync(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controls = PanelVisibility(directory, disabled=True)
+            (Path(directory) / "dashboard_panels.json").write_text(json.dumps(dict.fromkeys(PANEL_KEYS, True)))
+            with patch.object(Path, "stat", side_effect=AssertionError("unexpected controls poll")):
+                self.assertEqual(controls.refresh(force=True), dict.fromkeys(PANEL_KEYS, False))
+                self.assertFalse(controls.enabled("live_analysis"))
+
     def test_reads_are_bounded_and_invalid_updates_keep_last_good_values(self):
         with tempfile.TemporaryDirectory() as directory:
             clock = Mock(return_value=0)
@@ -80,6 +88,31 @@ class ObserverVisibilityTests(unittest.TestCase):
             cls.FileDashboard, cls.Observer = scenic_runner._runtime_types(cosim_runtime)
         finally:
             os.chdir(previous)
+
+    def test_no_visuals_skips_policy_preview_capture_without_changing_policy(self):
+        policy = object()
+        ego = SimpleNamespace(pcla=policy)
+        actor = Mock()
+        runtime = SimpleNamespace(
+            _ego=lambda: (ego, actor), initial_actor_pose={}, tap=None, recorder=None,
+            panels=panels(False), dashboard=None, ego_vehicle_id=7, simulation=object(),
+        )
+        self.Observer._ensure_controller(runtime)
+        self.assertIs(ego.pcla, policy)
+        self.assertIsNone(runtime.tap)
+
+    def test_no_visuals_skips_step_progress_sync_but_keeps_trial_observation(self):
+        runtime = SimpleNamespace(
+            _refresh_panels=Mock(), _ensure_controller=Mock(), _ego=lambda: (None, object()),
+            simulation=SimpleNamespace(objects=[SimpleNamespace(name="ego")]),
+            spec=SimpleNamespace(candidate=None), _ordinary_step=Mock(), _record_video=Mock(),
+            stats=SimpleNamespace(steps=20), args=SimpleNamespace(live_visuals=False, timestep=.05, dashboard_every=1),
+            v2x_collector=None, panels=panels(False), progress=Mock(), _last_progress_time=float("-inf"),
+        )
+        self.Observer.after_step(runtime)
+        runtime._ordinary_step.assert_called_once()
+        runtime._record_video.assert_called_once()
+        runtime.progress.assert_not_called()
 
     def test_closed_analysis_preserves_original_stop_outcome_and_formal_score(self):
         point = lambda x: SimpleNamespace(x=x, y=0., z=0.)

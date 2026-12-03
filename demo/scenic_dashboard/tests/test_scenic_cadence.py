@@ -140,7 +140,7 @@ class CadenceTests(unittest.TestCase):
             with self.subTest(rate=rate), self.assertRaises(ValueError):
                 scenic_dashboard.validate_config({"performance": {"camera_hz": rate}})
         validated = scenic_dashboard.validate_config({"performance": {"camera_hz": 5, "display_hz": .5}})
-        self.assertEqual(validated["performance"], {"camera_hz": 5, "display_hz": .5})
+        self.assertEqual(validated["performance"], {"camera_hz": 5, "display_hz": .5, "live_visuals": True})
         legacy = scenic_dashboard.validate_config({"performance": {"display_hz": 2}})
         self.assertEqual(legacy["performance"]["camera_hz"], 10)
         del legacy["performance"]["camera_hz"]

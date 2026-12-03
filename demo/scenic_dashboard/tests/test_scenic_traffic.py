@@ -106,7 +106,9 @@ class DestinationRoutingTests(unittest.TestCase):
         self.simulation = SimpleNamespace(
             spawn_points=[self.outside, self.center, self.unmapped],
             map=SimpleNamespace(get_waypoint=Mock(side_effect=waypoints.get)),
-            metsr_state=SimpleNamespace(metadata=SimpleNamespace(
+            metsr_client=SimpleNamespace(query_route_between_roads=Mock()),
+            metsr_state=SimpleNamespace(valid_roads=["origin", "center-native", "outside-native"],
+                                       metadata=SimpleNamespace(
                 lane_mapping={"7_-1": ("center-native_0",), "7_-2": (":connector_0",),
                               "8_-1": ("outside-native_0",)},
                 lane_indices={"center-native_0": 0, "outside-native_0": 0},
@@ -132,10 +134,33 @@ class DestinationRoutingTests(unittest.TestCase):
     def test_ego_and_hazards_keep_native_routing_and_restore_is_idempotent(self):
         self.obj = SimpleNamespace(name="ego")
         self.route()
-        self.assertIs(self.original.call_args.args[0], self.simulation)
+        proxy = self.original.call_args.args[0]
+        self.assertIs(proxy.spawn_points, self.simulation.spawn_points)
+        self.assertIs(proxy.metsr_state, self.simulation.metsr_state)
         self.restore()
         self.restore()
         self.assertIs(self.routing.choose_destination_route, self.original)
+
+    def test_ego_receives_physical_roads_from_current_response_without_mutating_client(self):
+        self.obj = SimpleNamespace(name="ego")
+        response = {"status": "ok", "data": [{"segmentIds": ["origin", "opaque-connector", "center-native"]}]}
+        query = self.simulation.metsr_client.query_route_between_roads
+        query.return_value = response
+        self.original.side_effect = lambda sim, *_args, **_kwargs: sim.metsr_client.query_route_between_roads(
+            "origin", "center-native")["data"][0].get("roadIds", [])
+        self.assertEqual(self.route(), ["origin", "center-native"])
+        self.assertNotIn("roadIds", response["data"][0])
+        self.assertIs(self.simulation.metsr_client.query_route_between_roads, query)
+
+    def test_legacy_routes_and_query_arguments_are_preserved(self):
+        response = {"data": [{"roadIds": ["origin", "center-native"]}]}
+        query = self.simulation.metsr_client.query_route_between_roads
+        query.return_value = response
+        self.route()
+        client = self.original.call_args.args[0].metsr_client
+        self.assertEqual(client.query_route_between_roads("origin", "center-native", access_category="private_ev"),
+                         response)
+        query.assert_called_once_with("origin", "center-native", access_category="private_ev")
 
     def test_missing_spawns_or_unreachable_destinations_never_fall_back(self):
         self.obj.demand_destination_roads = ("missing",)
@@ -172,13 +197,14 @@ class NativeScenicRoutingTests(unittest.TestCase):
         selected = SimpleNamespace(location=carla.Location(x=1000, y=4800))
         excluded = SimpleNamespace(location=carla.Location(x=0, y=0))
         query = Mock(side_effect=lambda origin, destination: {
-            "data": [{"roadIds": [origin, destination]}],
+            "data": [{"segmentIds": [origin, "opaque-connector", destination]}],
         })
         simulation = SimpleNamespace(
             spawn_points=[excluded, selected],
             map=SimpleNamespace(get_waypoint=lambda point: SimpleNamespace(
                 road_id=7 if point.x == 1000 else 8, lane_id=-1)),
-            metsr_state=SimpleNamespace(metadata=SimpleNamespace(
+            metsr_state=SimpleNamespace(valid_roads=["origin", "center", "outer", "connector-source"],
+                                       metadata=SimpleNamespace(
                 lane_mapping={"7_-1": ("center_0",), "8_-1": ("outer_0",)},
                 lane_indices={"center_0": 0, "outer_0": 0},
             )),
@@ -203,6 +229,43 @@ class NativeScenicRoutingTests(unittest.TestCase):
         finally:
             restore()
         self.assertIs(routing_utils.choose_destination_route, original)
+
+    def test_reported_ego_failure_with_current_api_response(self):
+        """Reproduce the reported failure in the installed Scenic router."""
+        try:
+            from scenic.simulators.metsr import routing_utils
+        except ModuleNotFoundError as error:
+            self.skipTest(f"Native Scenic/CARLA environment unavailable: {error}")
+        query = Mock(return_value={"status": "ok", "data": [{
+            "segmentIds": ["527", "527_528", "528"], "status": "ok",
+        }]})
+        simulation = SimpleNamespace(
+            spawn_points=[SimpleNamespace(location=object())],
+            map=SimpleNamespace(get_waypoint=lambda point: SimpleNamespace(road_id=528, lane_id=-1)),
+            metsr_state=SimpleNamespace(valid_roads=["527", "528"],
+                                       metadata=SimpleNamespace(lane_mapping={"528_-1": ("528_0",)})),
+            metsr_client=SimpleNamespace(query_route_between_roads=query),
+        )
+        class Ego:
+            position = SimpleNamespace(x=674.3098505417639, y=-4511.884196896574)
+
+            def __str__(self):
+                return "ego"
+
+        obj = Ego()
+        placement = dict(route_origin="527", route_query_origin="527", segment_id="527")
+        with patch.object(routing_utils, "identify_nearest_road", return_value="528"), \
+                patch.object(routing_utils.utils, "carlaToScenicPosition", return_value=(0, 0, 0)):
+            with self.assertRaisesRegex(routing_utils.SimulationCreationError, "multi-road trajectory.*mapped segment 527"):
+                routing_utils.choose_destination_route(simulation, obj, placement)
+            self.assertEqual(query.call_count, 100)
+            query.reset_mock()
+            restore = traffic.install_destination_routing()
+            try:
+                self.assertEqual(routing_utils.choose_destination_route(simulation, obj, placement), ["527", "528"])
+                query.assert_called_once_with("527", "528")
+            finally:
+                restore()
 
 
 if __name__ == "__main__":

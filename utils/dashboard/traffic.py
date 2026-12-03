@@ -130,12 +130,47 @@ def traffic_parameters(sumo_map, pattern: str, *, bounds) -> dict[str, tuple[str
     return {"traffic_origin_roads": origin, "traffic_destination_roads": destination}
 
 
+class _DestinationRouteClient:
+    """Expose physical-road routes to Scenic's older destination selector.
+
+    The current API returns interleaved road/connector ``segmentIds``. Scenic's
+    selector still expects physical-only ``roadIds``. Adapt a copy only within
+    that selector, using the simulation's road inventory rather than guessing
+    segment types from their names.
+    """
+
+    def __init__(self, client, physical_roads):
+        self._client = client
+        self._physical_roads = frozenset(str(road) for road in physical_roads)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    def query_route_between_roads(self, *args, **kwargs):
+        response = self._client.query_route_between_roads(*args, **kwargs)
+        if not isinstance(response, dict) or not isinstance(response.get("data"), (list, tuple)):
+            return response
+        records = []
+        for record in response["data"]:
+            if isinstance(record, dict) and "segmentIds" in record:
+                segments = record["segmentIds"]
+                if not isinstance(segments, (list, tuple)):
+                    raise RuntimeError("METS-R route response must contain a segmentIds array")
+                record = dict(record, roadIds=[str(segment) for segment in segments
+                                              if str(segment) in self._physical_roads])
+            records.append(record)
+        return dict(response, data=records)
+
+
 class _DestinationSimulation:
-    """Delegate simulation state while restricting one vehicle's destinations."""
+    """Delegate state, adapting routes and optionally restricting destinations."""
 
     def __init__(self, simulation, spawn_points):
         self._simulation = simulation
         self.spawn_points = spawn_points
+        self.metsr_client = _DestinationRouteClient(
+            simulation.metsr_client, simulation.metsr_state.valid_roads,
+        )
 
     def __getattr__(self, name):
         return getattr(self._simulation, name)
@@ -147,8 +182,9 @@ def install_destination_routing():
     Scenic's current native router samples CARLA spawn points and ignores the
     ordinary ``destination`` object property. This adapter retains that router's
     reachability checks while limiting its candidate points, without changing
-    the simulation's spawn list or routes of ego/safety actors. Call the returned
-    callback in ``finally`` to restore the router after the simulation batch.
+    the simulation's spawn list. All actors, including ego and safety actors,
+    receive the current route response adaptation. Call the returned callback
+    in ``finally`` to restore the router after the simulation batch.
     """
     from scenic.simulators.metsr import routing_utils
 
@@ -161,7 +197,8 @@ def install_destination_routing():
     def choose_destination_route(simulation, obj, placement, attempts=100):
         requested = getattr(obj, "demand_destination_roads", ())
         if not requested:
-            return original(simulation, obj, placement, attempts=attempts)
+            return original(_DestinationSimulation(simulation, simulation.spawn_points),
+                            obj, placement, attempts=attempts)
         road_ids = tuple(sorted({str(road) for road in requested}))
         key = (id(simulation), road_ids)
         if cache and next(iter(cache))[0] != id(simulation):
