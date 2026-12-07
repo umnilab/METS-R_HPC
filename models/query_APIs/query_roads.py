@@ -73,6 +73,59 @@ class QueryRoadsMixin:
         assert res["messageType"] == "road", res["messageType"]
         return res
 
+    def query_traffic_state(self, id, start_length = 0, end_length = 0):
+        """Query live vehicle count, density, and speed on physical roads.
+
+        Parameters
+        ----------
+        id : str | list[str] | tuple[str, ...]
+            Original physical road ID(s). Required; connectors are unsupported.
+        start_length : float | list[float] | tuple[float, ...]
+            Start bound in meters. Non-negative values measure from each lane's
+            entrance; negative values measure backward from its exit.
+        end_length : float | list[float] | tuple[float, ...]
+            End bound in meters. Non-negative values measure backward from each
+            lane's exit; negative values measure from its entrance.
+
+        Both bounds default to zero, selecting the full road. Scalar bounds
+        broadcast across all IDs; sequences must match the number of IDs.
+        For example, ``start_length=-100`` selects the last 100 meters of each
+        lane, while ``end_length=-100`` selects the first 100 meters. The server
+        clips bounds to each lane and includes vehicles at either endpoint.
+        Lanes with an end at or before their start are excluded.
+
+        Successful records contain ``segmentId``, the requested ``startLength``
+        and ``endLength``, ``laneMeters`` (summed selected lane lengths),
+        ``vehicleCount``, ``density`` (vehicles per lane-meter), ``averageSpeed``
+        (m/s), and ``status``. Empty traffic has zero count, density, and speed.
+        Parked vehicles, entering queues, and connector vehicles are excluded.
+
+        The response is returned unchanged. Inspect each record's ``status``:
+        the server can return top-level ``status='ok'`` with per-record errors
+        for missing roads, connectors, non-finite bounds, or intervals with no
+        positive lane length. Unlike :meth:`query_road`, this API has no index
+        query when ``id`` is ``None``.
+        """
+        if id is None:
+            raise ValueError("id cannot be None for query_traffic_state")
+        road_ids = _as_list(id)
+        starts = _batch_field_values(
+            start_length, len(road_ids), "start_length", batch_name="id"
+        )
+        ends = _batch_field_values(
+            end_length, len(road_ids), "end_length", batch_name="id"
+        )
+        msg = {
+            "messageType": "trafficState",
+            "data": [
+                {"segmentId": road_id, "startLength": start, "endLength": end}
+                for road_id, start, end in zip(road_ids, starts, ends)
+            ],
+        }
+        res = self.send_receive_msg(msg, ignore_heartbeats=True)
+        assert res["messageType"] == "trafficState", res["messageType"]
+        return res
+
     def query_connector_path(self, connectorID, connectorPathID = None):
         """Query lane-to-lane paths for one or more intersection connectors.
 
