@@ -892,8 +892,10 @@ def _runtime_types(cosim_runtime: Any):
                 self._sample_network_metrics(sim_time, **shared)
                 self._publish_network_metrics()
             now = time.monotonic()
+            # Progress is a lightweight status write, independent of the map
+            # and camera cadence. A slow AV action must not leave the previous
+            # startup message visible until ten more simulation steps finish.
             if (getattr(self.args, "live_visuals", True)
-                    and self.stats.steps % self.args.dashboard_every == 0
                     and now - self._last_progress_time >= 0.25):
                 self.progress(self.stats.steps * self.args.timestep)
                 self._last_progress_time = now
@@ -1325,6 +1327,9 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runti
         if diagnostic is not None:
             diagnostic.attach(simulation, ego.carlaActor, runtime._carla_module())
             diagnostic.watch_policy(pcla, agent_type)
+        report = getattr(runtime, "startup_progress", None)
+        if callable(report):
+            report("AV model and sensors ready; starting the first action")
         return pcla
 
     simulation_cls.step = step
@@ -1676,7 +1681,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             setSeed(spec.seed)
             runtime = Observer(args, spec, dashboard, best_provider, cancel_path,
                 lambda seconds, spec=spec: progress("running",
-                    f"Run {spec.run_number}/{total}: {spec.phase}, {seconds:.1f}/{args.length:g} s",
+                    f"Run {spec.run_number}/{total}: {spec.phase}, {seconds:.2f}/{args.length:g} s",
                     run=spec.run_number, round=spec.round_number, sim_time_s=seconds))
             runtime.initial_carla_transform = initial_carla_transform
             runtime.startup_progress = lambda message, spec=spec: startup_stage(

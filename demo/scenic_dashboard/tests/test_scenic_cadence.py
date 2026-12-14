@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from demo.scenic_dashboard import main as scenic_dashboard
 from demo.scenic_dashboard.support import experiment_runner as scenic_runner
@@ -88,6 +88,28 @@ class CadenceTests(unittest.TestCase):
         self.assertEqual(runtime._telemetry.call_count, 10)
         self.assertEqual(runtime._record_video.call_count, 103)
         self.assertEqual(runtime._ensure_controller.call_count, 103)
+
+    def test_slow_completed_actions_publish_throttled_progress_before_display_is_due(self):
+        runtime = self.runtime()
+        runtime.args = scenic_runner._arguments(
+            scenic_dashboard.default_config(), Path(runtime.args.session_dir))
+        # Keep every renderer, camera and formal-query cadence beyond these
+        # first three steps so progress cannot accidentally trigger their work.
+        runtime.args.camera_every = runtime.args.trial_metrics_every = 10
+        self.assertEqual(runtime.args.dashboard_every, 10)
+        with patch.object(scenic_runner.time, "monotonic", side_effect=[100., 100.1, 100.3]):
+            self.steps(runtime, 3)
+        self.assertEqual([round(call.args[0], 8) for call in runtime.progress.call_args_list], [.05, .15])
+        self.assertEqual(runtime._last_progress_time, 100.3)
+        client = runtime.simulation.metsr_client
+        client.query_on_road_vehicles.assert_not_called()
+        client.query_cosim_vehicle.assert_not_called()
+        client.query_vehicle.assert_not_called()
+        client.render.assert_not_called()
+        runtime.dashboard.publish.assert_not_called()
+        runtime.dashboard.publish_frames.assert_not_called()
+        runtime._update_camera.assert_not_called()
+        runtime._telemetry.assert_not_called()
 
     def test_camera_only_steps_do_not_query_fleet_render_map_or_recompute_telemetry(self):
         runtime = self.runtime()

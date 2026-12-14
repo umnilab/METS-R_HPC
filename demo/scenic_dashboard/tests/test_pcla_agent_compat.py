@@ -62,6 +62,32 @@ class AgentCompatibilityHookTests(unittest.TestCase):
         self.assertEqual(self.runtime.agent_startup_seconds, self.policy._pcla_startup_timings)
         self.assertIsNot(self.runtime.agent_startup_seconds, self.policy._pcla_startup_timings)
 
+    def test_successful_factory_replaces_sensor_setup_status_before_first_action(self):
+        self.runtime.startup_progress = Mock()
+
+        def construct(*args):
+            self.runtime.startup_progress("Attaching AV sensors and waiting for initial frames")
+            return self.policy
+
+        self.factory.side_effect = construct
+        self.create("custom_agent")
+        self.assertEqual([call.args[0] for call in self.runtime.startup_progress.call_args_list], [
+            "Initializing AV agent custom_agent and its sensors",
+            "Attaching AV sensors and waiting for initial frames",
+            "AV model and sensors ready; starting the first action",
+        ])
+        self.policy.cleanup.assert_not_called()
+
+    def test_failed_factory_does_not_claim_sensors_are_ready(self):
+        self.runtime.startup_progress = Mock()
+        failure = RuntimeError("sensor setup failed")
+        self.factory.side_effect = failure
+        with self.assertRaises(RuntimeError) as raised:
+            self.create("custom_agent")
+        self.assertIs(raised.exception, failure)
+        self.runtime.startup_progress.assert_called_once_with(
+            "Initializing AV agent custom_agent and its sensors")
+
     def test_unsupported_contract_cleans_sensors_and_preserves_the_error(self):
         failure = RuntimeError("Unsupported installed agent contract")
         self.policy.cleanup.side_effect = RuntimeError("Sensor cleanup also failed")

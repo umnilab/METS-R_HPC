@@ -236,7 +236,15 @@ network-speed-only measurements.
 
 ### Diagnosing native-agent driving failures
 
-MindDrive initialization includes a scoped checkpoint compatibility fix. Its
+MindDrive initialization supports PCLA's current `load_minddrive_checkpoint`
+loader and the older `load_checkpoint` interface. The current loader verifies
+all learned weights strictly, checks obsolete rotary buffers against their
+regenerated values, and handles memory-mapped checkpoint IO itself. The adapter
+requires its `PASS` report with zero missing/unexpected keys and preserves it in
+`agent_compatibility.checkpoint_loading.checkpoint_report`. Native loading errors
+propagate without retrying through the older loader.
+
+For older PCLA checkouts, initialization retains a scoped compatibility fix. Its
 vendored detection/map heads can rename `self_attn` keys throughout the shared
 checkpoint when version metadata is absent, including Qwen attention and LoRA
 weights. The native loader then continues with those trained weights omitted.
@@ -252,9 +260,9 @@ vehicle. The shared agent profile now selects and verifies that blueprint;
 leaving it unspecified previously allowed Scenic to sample a different car,
 changing the steering dynamics and camera mounting relative to the body.
 
-The main local MindDrive checkpoint uses private memory mapping where supported
-to reduce peak CPU memory during loading. Tensor values, model precision, and
-native state-dict loading are preserved. The compatibility record includes the
+The legacy adapter uses private memory mapping for the main local checkpoint
+where supported to reduce peak CPU memory during loading. Tensor values, model
+precision, and native state-dict loading are preserved. Its compatibility record includes the
 mapping status; unsupported Torch versions or checkpoint formats report a
 fallback to native loading.
 

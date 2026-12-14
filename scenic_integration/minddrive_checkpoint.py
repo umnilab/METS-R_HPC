@@ -5,11 +5,15 @@ MindDrive's legacy detection/map head migration rewrites every ``self_attn``
 key when checkpoint version metadata is absent, including Qwen/LoRA weights.
 This adapter preserves genuine head migrations while protecting sibling keys.
 It imports no model dependencies and never copies tensor storage.
+
+Recent PCLA versions provide their own strict MindDrive loader. Delegate to it
+directly and retain its verification report instead of applying legacy hooks.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
 from contextlib import contextmanager
+from copy import deepcopy
 import functools
 import inspect
 import os
@@ -158,17 +162,36 @@ def install_minddrive_checkpoint_guard(agent_module):
     """Scope the guard to this agent module's main checkpoint-load binding.
 
     Shared Torch/OpenMMLab functions and native source files are untouched.
-    Head hooks exist only during the load and are restored even if it fails.
+    Prefer PCLA's strict loader when available. Older agents retain the scoped
+    head migration and mmap adapter. Bindings are restored even if loading fails.
     """
-    original = getattr(agent_module, "load_checkpoint", None)
+    binding = ("load_minddrive_checkpoint"
+               if callable(getattr(agent_module, "load_minddrive_checkpoint", None))
+               else "load_checkpoint")
+    original = getattr(agent_module, binding, None)
     if not callable(original):
-        raise RuntimeError("Unsupported MindDrive agent: expected load_checkpoint")
+        raise RuntimeError("Unsupported MindDrive agent: expected load_minddrive_checkpoint or load_checkpoint")
     if getattr(original, _MARKER, False) is True:
         return
 
     @functools.wraps(original)
     def load_checkpoint(model, *args, **kwargs):
         try:
+            if binding == "load_minddrive_checkpoint":
+                # This loader already owns strict learned-weight validation,
+                # equivalent rotary-buffer checks, and memory-mapped IO. Its
+                # return value is a report, not the legacy full checkpoint.
+                report = original(model, *args, **kwargs)
+                if (not isinstance(report, dict) or report.get("status") != "PASS"
+                        or report.get("missing_count") != 0
+                        or report.get("unexpected_count") != 0):
+                    raise RuntimeError("MindDrive checkpoint verification did not pass: "
+                                       "expected a PASS report with no missing or unexpected keys")
+                setattr(model, _MARKER, {"profile": "minddrive-native-strict-v1",
+                                        "status": "applied",
+                                        "loader": binding,
+                                        "checkpoint_report": deepcopy(report)})
+                return report
             filename = args[0] if args else kwargs.get("filename")
             native_load, memory_mapping = _memory_mapped_loader(original, filename)
             with isolated_head_migrations(model) as observations:
@@ -178,8 +201,8 @@ def install_minddrive_checkpoint_guard(agent_module):
                                     "memory_mapping": memory_mapping})
             return result
         finally:
-            if getattr(agent_module, "load_checkpoint", None) is load_checkpoint:
-                agent_module.load_checkpoint = original
+            if getattr(agent_module, binding, None) is load_checkpoint:
+                setattr(agent_module, binding, original)
 
     setattr(load_checkpoint, _MARKER, True)
-    agent_module.load_checkpoint = load_checkpoint
+    setattr(agent_module, binding, load_checkpoint)
