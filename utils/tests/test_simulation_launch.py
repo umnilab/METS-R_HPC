@@ -604,6 +604,56 @@ class OptimizedLauncherTests(unittest.TestCase):
             self.assertIn("N_THREADS = 8", properties[1])
             self.assertIn("N_PARTITION = 4", properties[1])
 
+    def test_charging_defaults_and_overrides_with_current_and_legacy_templates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Data.properties.Legacy").write_text("RANDOM_SEED = 1", encoding="utf-8")
+            for source, template in ((Path(__file__).resolve().parents[2] / "data", "Template"),
+                                     (root, "Legacy")):
+                with self.subTest(template=template):
+                    simulation_setup.modify_property_file(
+                        {}, str(source), directory, 61200, 0, template
+                    )
+                    output = (root / "Data.properties").read_text().splitlines()
+                    self.assertIn("CHARGING_TAPER_START_SOC = 0.8", output)
+                    self.assertIn("CHARGING_TARGET_SOC = 0.9", output)
+
+                    options = SimpleNamespace(
+                        charging_taper_start_soc=[0.7, 1.0], charging_target_soc=0.85
+                    )
+                    for index, taper in enumerate(options.charging_taper_start_soc):
+                        simulation_setup.modify_property_file(
+                            options, str(source), directory, 61200, index, template
+                        )
+                        output = (root / "Data.properties").read_text().splitlines()
+                        self.assertEqual(
+                            [s for s in output if s.startswith("CHARGING_TAPER_START_SOC")],
+                            [f"CHARGING_TAPER_START_SOC = {taper}"],
+                        )
+                        self.assertEqual(
+                            [s for s in output if s.startswith("CHARGING_TARGET_SOC")],
+                            ["CHARGING_TARGET_SOC = 0.85"],
+                        )
+
+    def test_charging_soc_ranges(self):
+        for key in ("CHARGING_TAPER_START_SOC", "CHARGING_TARGET_SOC"):
+            invalid = [-0.1, 1.1, True, "80%", float("nan"), float("inf")]
+            if key == "CHARGING_TARGET_SOC":
+                invalid.append(0)
+            for value in invalid:
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key.lower()):
+                    simulation_setup._property_override_value(key, {key.lower(): value}, 61200, 0)
+            self.assertEqual(
+                simulation_setup._property_override_value(key, {key.lower(): [0.8, 1.0]}, 61200, 1),
+                (True, 1.0),
+            )
+        self.assertEqual(
+            simulation_setup._property_override_value(
+                "CHARGING_TAPER_START_SOC", {"charging_taper_start_soc": 0}, 61200, 0
+            ),
+            (True, 0),
+        )
+
     def test_property_file_aliases_preserve_extensions_and_explicit_overrides(self):
         template = (
             "ZONES_SHAPEFILE = original\n"

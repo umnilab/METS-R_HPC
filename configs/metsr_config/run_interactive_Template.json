@@ -19,6 +19,8 @@
       "dispatching_controlled_by_control_apis": false,
       "repositioning_controlled_by_control_apis": false,
       "charging_controlled_by_control_apis": false,
+      "charging_taper_start_soc": 0.8,
+      "charging_target_soc": 0.9,
       "network_file":null,
       "zone_file":"data/Empty/facility/zone/empty_zone",
       "charging_station_file":"data/Empty/facility/charging_station/empty_cs",

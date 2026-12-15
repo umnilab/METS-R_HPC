@@ -38,6 +38,8 @@ _REQUIRED_SIM_PROPERTY_DEFAULTS = {
     "LANE_CHANGE_MIN_DURATION": 1.0,
     "MAX_ROAD_TRAVERSAL_PATIENCE": 600,
     "ROUNDABOUT_LATERAL_ACCELERATION": 2.5,
+    "CHARGING_TAPER_START_SOC": 0.8,
+    "CHARGING_TARGET_SOC": 0.9,
     "LANE_ACCESS_FILE": "",
 }
 
@@ -86,6 +88,13 @@ def _property_override_value(key, options, port, instance):
         value = True if found else None
     if found and key in {"BT_START_HOUR", "N_THREADS", "N_PARTITION"}:
         value = _instance_value(value, instance)
+    if found and key in {"CHARGING_TAPER_START_SOC", "CHARGING_TARGET_SOC"}:
+        value = _instance_value(value, instance)
+        is_target = key == "CHARGING_TARGET_SOC"
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not 0 <= value <= 1 or (is_target and value == 0)):
+            interval = "(0, 1]" if is_target else "[0, 1]"
+            raise ValueError(f"{key.lower()} must be a number in {interval}")
     if found and key == "BT_START_HOUR":
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError("bt_start_hour must be a non-negative integer")

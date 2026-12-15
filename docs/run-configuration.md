@@ -71,7 +71,32 @@ Keep the launch group open until every worker finishes. Exiting the
 | `thin_run` | Mount shared inputs read-only and write each run's properties separately. The default copies the data tree. |
 | `docker_image`, `docker_cpus`, `docker_memory`, `jvm_options` | Select a simulator image and tune resources per container. |
 
-For reproducibility, retain the JSON file and its parents, the HPC commit,
+### Set charging behavior
+
+Use fractions of battery capacity for both settings. The launcher writes
+`charging_taper_start_soc` to `CHARGING_TAPER_START_SOC` and
+`charging_target_soc` to `CHARGING_TARGET_SOC` in each run's
+`Data.properties`. By default, charging power starts decreasing at 80%
+(`0.8`) and the session ends at 90% (`0.9`).
+
+Each field accepts a number or a list in simulation order. For example,
+add these fields to the two-seed experiment to compare two charging curves.
+
+```json
+{
+  "charging_taper_start_soc": [0.7, 1.0],
+  "charging_target_soc": 0.85
+}
+```
+
+Both runs stop at 85%. The first reduces power after 70%. The second
+charges at rated power throughout. The taper start can range from 0 to 1.
+Setting it at or above the target disables tapering. The target must be
+greater than 0 and at most 1.
+
+### Record the experiment
+
+Retain the JSON file and its parents, the HPC commit,
 the resolved simulator image digest, the seeds and each generated properties
 file. An image tag can change between runs. Use `docker_image` with an
 immutable digest to repeat a specific build.
