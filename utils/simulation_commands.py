@@ -11,7 +11,7 @@ from .configuration import (
 )
 
 
-DEFAULT_METSR_SIM_IMAGE = "ennuilei/mets-r_sim:latest"
+DEFAULT_METSR_SIM_IMAGE = "ghcr.io/umnilab/mets-r_sim:java25"
 
 
 DEFAULT_METSR_SIM_APPCONTAINER_IMAGE = f"docker://{DEFAULT_METSR_SIM_IMAGE}"
@@ -72,7 +72,7 @@ def _shell_args(value):
     return [str(value)]
 
 
-def _build_batch_java_command(options, index, sim_dir, classpath_separator=":"):
+def _build_batch_java_command(options, index, sim_dir, classpath_separator=":", *, container=False):
     """Build an argv command and optional scoped JFR recording without starting Java."""
     jvm_options = _launcher_value(
         options,
@@ -168,16 +168,29 @@ def _build_batch_java_command(options, index, sim_dir, classpath_separator=":"):
             jfr_args.append("-XX:+UnlockCommercialFeatures")
         jfr_args.append("-XX:StartFlightRecording=" + ",".join(recording_options))
 
-    java_executable = _launcher_value(options, ("java_executable",))
+    # The standalone image supplies Java on PATH. Legacy templates still
+    # specify a Java 8 installation and Repast directories absent from it.
+    standalone = container and not _coerce_bool(
+        _launcher_value(options, ("container_use_repast",), default=False)
+    )
+    java_executable = _launcher_value(
+        options, ("java_executable",), default="java" if standalone else None
+    )
     if not java_executable:
         java_path = str(_launcher_value(options, ("java_path",), default="") or "")
         java_executable = java_path.rstrip("/\\") + "/java" if java_path else "java"
-    scenario_dir = str(options.sim_dir).rstrip("/\\") + "/mets_r.rs"
     command = [
         str(java_executable),
         *_shell_args(jvm_options),
         *_shell_args(extra_options),
         *jfr_args,
+    ]
+    recording = {"enabled": enabled, "filename": filename}
+    if standalone:
+        return command + ["-jar", "/opt/metsr/mets-r.jar"], recording
+
+    scenario_dir = str(options.sim_dir).rstrip("/\\") + "/mets_r.rs"
+    return command + [
         "-cp",
         get_classpath2(options, False, separator=classpath_separator),
         "repast.simphony.batch.BatchMain",
@@ -185,8 +198,7 @@ def _build_batch_java_command(options, index, sim_dir, classpath_separator=":"):
         scenario_dir + "/batch_params.xml",
         "-interactive",
         scenario_dir,
-    ]
-    return command, {"enabled": enabled, "filename": filename}
+    ], recording
 
 
 def _launcher_resources(options, backend, index):

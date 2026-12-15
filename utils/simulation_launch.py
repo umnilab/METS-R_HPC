@@ -112,6 +112,9 @@ def run_simulations_in_background(options):
 def run_simulation_in_docker(options):
     """Launch METS-R SIM containers and return scoped container handles.
 
+    The Java 25 image runs the standalone JAR. For a legacy image, set
+    ``docker_image`` and ``container_use_repast=True`` together.
+
     Supported overrides include ``docker_image``, ``docker_cpus``,
     ``docker_memory``, ``docker_cpuset_cpus``, ``jvm_options``, and the JFR
     options accepted by the Java command builder. All commands are argv lists and
@@ -174,7 +177,7 @@ def run_simulation_in_docker(options):
                     "Thin-run Data.properties is missing; call prepare_sim_dirs() "
                     f"before launching ({property_file})"
                 )
-            java_command, jfr = _build_batch_java_command(options, i, sim_dir)
+            java_command, jfr = _build_batch_java_command(options, i, sim_dir, container=True)
             resources = _launcher_resources(options, "docker", i)
             resources["jfr"] = jfr
             command = [
@@ -279,6 +282,7 @@ def run_simulation_in_docker(options):
 def run_simulation_in_appcontainer(options):
     """Launch METS-R SIM with Apptainer/Singularity and return process handles.
 
+    Set ``container_use_repast=True`` with a legacy Repast image.
     Kafka/docker-compose services are not started by this mode. CPU and memory
     limits use the runtime's Docker-compatible cgroup flags when configured.
     """
@@ -367,7 +371,7 @@ def run_simulation_in_appcontainer(options):
                     "Thin-run Data.properties is missing; call prepare_sim_dirs() "
                     f"before launching ({property_file})"
                 )
-            java_command, jfr = _build_batch_java_command(options, i, sim_dir)
+            java_command, jfr = _build_batch_java_command(options, i, sim_dir, container=True)
             resources = _launcher_resources(options, "appcontainer", i)
             resources["jfr"] = jfr
             command = [

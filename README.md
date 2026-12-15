@@ -82,6 +82,71 @@ belong in `utils/visualization/`. The client explicitly initializes visualizatio
 restores it after a restart, and stops it on close. Stateless configuration and
 path helpers, log readers, and launch utilities belong in the modules below.
 
+### December 2026 simulator APIs
+
+The client follows [METS-R SIM's updated response schema](https://github.com/umnilab/METS-R_SIM#query-response-schema).
+Routes now use `segmentIds` (or `segmentIdLists` for K routes), including physical
+roads and connectors. Fetch assigned routes with `query_vehicle_route()`;
+`query_cosim_vehicle()` and `query_boundary_vehicle()` no longer include routes.
+`activeRoads` and `coSimRoad` identify segments through their `data` records.
+Distances are in meters, and ordinary vehicle responses report `entryWaitSeconds`.
+For entering queues, compare each item's `departureTick` with the response's
+`tick`; a null deadline means entry is unavailable. Time eligibility does not
+guarantee an entrance gap.
+
+New lane APIs are `query_lane_access(lanes=None)` and
+`set_access_controlled_lane(policies)`. Use existing physical SUMO lane IDs:
+
+```python
+client.set_access_controlled_lane({
+    "laneOrigId": "edge_0",  # replace with a lane in your network
+    "defaultAllowedVehicles": ["all"],
+    "rules": [{"beginTick": 100, "endTick": 200,
+               "allowedVehicles": ["bus", "microtransit"]}],
+})
+permissions = client.query_lane_access("edge_0")
+```
+
+Policies replace the entire previous policy. Mixed results have response status
+`partial`; inspect each record for errors. Route queries accept
+`access_category="bus"` (also `private_gv`, `private_ev`, `taxi`, or `microtransit`).
+Without a category, the simulator routes for private gasoline vehicles.
+
+`add_taxi`, `add_bus`, `generate_trip`, `generate_trip_between_roads`, and
+`initialize_cosim_vehicle` now accept keyword-only `vehicle_mass` (kg),
+`battery_capacity` (kWh), `initial_soc` (fraction 0–1), `meters_per_kwh`, and
+`energy_parameters` (a dictionary using the simulator's coefficient names).
+Values may be scalar or one per request record. Omitted values preserve defaults;
+new trips for existing vehicles retain their original parameters. `add_bus`
+also accepts `service_type="MICROTRANSIT"` or `"FIXED_ROUTE"`.
+
+Run configurations can set `lane_access_file` to a JSON policy file under
+`data/`, and `roundabout_lateral_acceleration` in m/s² (default 2.5).
+
+Recorded simulator trajectories and the live client stream use binary **v9**, which includes each
+vehicle's `roadId` as an internal simulation segment ID. It is not an index into
+`roadIdDictionary`. Older v8 recordings omitted those bytes even when advertised
+in their schemas. The manifest summary exposes `vehicle_road_id_encoding` for
+v9. Live query responses do not expose the internal ID, so live frames use `-1`
+when it is unavailable. Link records still use dictionary indices.
+
+The locally mirrored dashboard viewer automatically adapts its manifest
+validation and binary worker for v9, including cached viewer assets. Existing
+v8 recordings remain readable. A separately hosted viewer must also support v9.
+
+Run the opt-in Docker compatibility check with:
+
+```bash
+python clients/tests/smoke_latest_sim.py
+```
+
+It pulls `ghcr.io/umnilab/mets-r_sim:java25`, starts an isolated Town05 instance without
+CARLA or Kafka, exercises queries, stepping, vehicle creation, lane policies,
+snapshot restoration, live binary streaming, and recorded trajectory output,
+then removes its own container.
+The report at `output/latest_sim_validation.json` records the exact image digest,
+completed checks, and console errors. See [verification details](clients/tests/README.md).
+
 [`utils/util.py`](utils/util.py) exposes the implementation functions directly
 for notebooks and experiment scripts: read configuration, prepare directories,
 launch runs, and start/stop visualization. It adds no forwarding wrappers.

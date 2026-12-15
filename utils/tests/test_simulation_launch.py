@@ -52,7 +52,25 @@ class _FakeProcess:
 
 
 class OptimizedLauncherTests(unittest.TestCase):
-    def test_docker_uses_argv_latest_image_resources_jvm_jfr_and_scoped_cleanup(self):
+    def test_standalone_container_needs_no_repast_paths(self):
+        options = SimpleNamespace(java_executable="/custom/java", jvm_options="-Xmx2G")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            command, _ = simulation_commands._build_batch_java_command(
+                options, 0, ".", container=True
+            )
+        self.assertEqual(command, ["/custom/java", "-Xmx2G", "-jar", "/opt/metsr/mets-r.jar"])
+
+    def test_legacy_container_uses_local_repast_command(self):
+        options = _launcher_options(".")
+        options.container_use_repast = True
+        with mock.patch.dict(os.environ, {}, clear=True):
+            build = simulation_commands._build_batch_java_command
+            command, _ = build(options, 0, ".", container=True)
+            self.assertEqual(command, build(options, 0, ".")[0])
+        self.assertEqual(command[0], "/opt/jdk/bin/java")
+        self.assertIn("repast.simphony.batch.BatchMain", command)
+
+    def test_docker_uses_java25_image_resources_jvm_jfr_and_scoped_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             sim_dir = Path(directory)
             options = _launcher_options(sim_dir)
@@ -112,9 +130,12 @@ class OptimizedLauncherTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     simulation_commands.DEFAULT_METSR_SIM_IMAGE,
-                    "ennuilei/mets-r_sim:latest",
+                    "ghcr.io/umnilab/mets-r_sim:java25",
                 )
                 self.assertEqual(handle.image, simulation_commands.DEFAULT_METSR_SIM_IMAGE)
+                self.assertEqual(command[command.index(handle.image) + 1], "java")
+                self.assertEqual(command[-2:], ["-jar", "/opt/metsr/mets-r.jar"])
+                self.assertNotIn("-cp", command)
                 self.assertNotIn("@sha256:", handle.image)
                 self.assertLess(
                     command.index("--pull=always"),
@@ -384,7 +405,7 @@ class OptimizedLauncherTests(unittest.TestCase):
             self.assertEqual(process.kill_calls, 0)
             self.assertEqual(process.wait_calls, [3])
 
-    def test_appcontainer_defaults_to_latest_docker_image(self):
+    def test_appcontainer_defaults_to_java25_docker_image(self):
         with tempfile.TemporaryDirectory() as directory:
             sim_dir = Path(directory)
             options = _launcher_options(sim_dir)
@@ -403,9 +424,11 @@ class OptimizedLauncherTests(unittest.TestCase):
             command = popen.call_args.args[0]
             self.assertEqual(
                 simulation_commands.DEFAULT_METSR_SIM_APPCONTAINER_IMAGE,
-                "docker://ennuilei/mets-r_sim:latest",
+                "docker://ghcr.io/umnilab/mets-r_sim:java25",
             )
             self.assertEqual(handle.image, simulation_commands.DEFAULT_METSR_SIM_APPCONTAINER_IMAGE)
+            self.assertEqual(command[command.index(handle.image) + 1:],
+                             ["java", "-Xms1G", "-Xmx3G", "-jar", "/opt/metsr/mets-r.jar"])
             self.assertIn(handle.image, command)
             self.assertNotIn("@sha256:", handle.image)
 
