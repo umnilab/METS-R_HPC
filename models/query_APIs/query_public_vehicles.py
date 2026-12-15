@@ -125,9 +125,9 @@ class QueryPublicVehiclesMixin:
         Notes
         -----
         Bus trip states are the same integer codes as other vehicles
-        (see :meth:`query_vehicle`), but buses only use:
-          ``BUS_TRIP (3)``, ``CHARGING_TRIP (4)``, and
-          ``CHARGING_RETURN_TRIP (9)`` during normal operation.
+        (see :meth:`query_vehicle`). During normal operation buses use
+        ``BUS_TRIP (3)``, ``CHARGING_TRIP (4)``, and
+        ``CHARGING_RETURN_TRIP (9)``.
 
         Parameters
         ----------

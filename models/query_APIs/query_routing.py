@@ -47,6 +47,7 @@ class QueryRoutingMixin:
               'liveEvidenceSegmentCount': <int>,
               'priorOnlySegmentCount': <int>
             }
+
         The server returns ``'error'`` if no path was found.
 
         Parameters
