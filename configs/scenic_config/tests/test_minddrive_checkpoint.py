@@ -209,6 +209,132 @@ class MinddriveCheckpointTests(unittest.TestCase):
         self.assertEqual(result._pcla_input_contract["checkpoint_compatibility"], audit)
 
 
+class ModernMinddriveCheckpointTests(unittest.TestCase):
+    @staticmethod
+    def report():
+        return {"status": "PASS", "missing_count": 0, "unexpected_count": 0,
+                "loaded_entries": 7, "mapped_keys": [{"source": "module.weight", "target": "weight"}],
+                "regenerated_rotary_keys": ["lm_head.rotary_emb.inv_freq"]}
+
+    def test_modern_loader_is_preferred_and_its_exact_result_is_preserved(self):
+        report = self.report()
+        original = Mock(return_value=report)
+        legacy = Mock(side_effect=AssertionError("must not use legacy loader"))
+        module = SimpleNamespace(load_minddrive_checkpoint=original, load_checkpoint=legacy)
+        # The fixed native loader owns its model validation; no legacy head
+        # objects or MMCV loader registry are necessary for this interface.
+        model = SimpleNamespace()
+        with patch("scenic_integration.minddrive_checkpoint.isolated_head_migrations",
+                   side_effect=AssertionError("must not wrap native head migrations")), \
+                patch("scenic_integration.minddrive_checkpoint._memory_mapped_loader",
+                      side_effect=AssertionError("must not inspect legacy mmap registry")):
+            install_minddrive_checkpoint_guard(module)
+            result = module.load_minddrive_checkpoint(model, Path("native.pth"))
+        self.assertIs(result, report)
+        original.assert_called_once_with(model, Path("native.pth"))
+        legacy.assert_not_called()
+        self.assertIs(module.load_minddrive_checkpoint, original)
+        self.assertIs(module.load_checkpoint, legacy)
+        audit = model._pcla_minddrive_checkpoint_guard
+        self.assertEqual(audit, {"profile": "minddrive-native-strict-v1", "status": "applied",
+                                 "loader": "load_minddrive_checkpoint", "checkpoint_report": report})
+        self.assertIsNot(audit["checkpoint_report"], report)
+        report["mapped_keys"][0]["source"] = "changed after load"
+        self.assertEqual(audit["checkpoint_report"]["mapped_keys"][0]["source"], "module.weight")
+
+    def test_installation_is_idempotent_and_each_completed_load_restores_binding(self):
+        original = Mock(side_effect=lambda *args, **kwargs: self.report())
+        module = SimpleNamespace(load_minddrive_checkpoint=original)
+        for _ in range(2):
+            install_minddrive_checkpoint_guard(module)
+            wrapped = module.load_minddrive_checkpoint
+            install_minddrive_checkpoint_guard(module)
+            self.assertIs(module.load_minddrive_checkpoint, wrapped)
+            model = SimpleNamespace()
+            module.load_minddrive_checkpoint(model, filename="native.pth")
+            self.assertIs(module.load_minddrive_checkpoint, original)
+            self.assertEqual(model._pcla_minddrive_checkpoint_guard["status"], "applied")
+        self.assertEqual(original.call_count, 2)
+
+    def test_invalid_reports_abort_and_restore_without_legacy_fallback(self):
+        invalid = [None, [], {}, {"status": "PASS"},
+                   {"status": "ERROR", "missing_count": 0, "unexpected_count": 0},
+                   {"status": "PASS", "missing_count": 1, "unexpected_count": 0},
+                   {"status": "PASS", "missing_count": 0, "unexpected_count": 1},
+                   {"status": "PASS", "missing_count": None, "unexpected_count": 0},
+                   {"status": "PASS", "missing_count": "0", "unexpected_count": 0}]
+        for report in invalid:
+            with self.subTest(report=report):
+                original = Mock(return_value=report)
+                legacy = Mock(side_effect=AssertionError("must not fall back"))
+                module = SimpleNamespace(load_minddrive_checkpoint=original, load_checkpoint=legacy)
+                model = SimpleNamespace()
+                install_minddrive_checkpoint_guard(module)
+                with self.assertRaises(RuntimeError):
+                    module.load_minddrive_checkpoint(model, "native.pth")
+                original.assert_called_once_with(model, "native.pth")
+                legacy.assert_not_called()
+                self.assertIs(module.load_minddrive_checkpoint, original)
+                self.assertFalse(hasattr(model, "_pcla_minddrive_checkpoint_guard"))
+
+    def test_native_exception_and_error_report_are_preserved_without_retry(self):
+        failure = RuntimeError("native learned-weight validation failed")
+        report = {"status": "ERROR", "missing_count": 1, "missing_keys": ["action_expert.weight"]}
+        def native_load(model, filename):
+            model.pcla_checkpoint_report = report
+            raise failure
+        original = Mock(side_effect=native_load)
+        legacy = Mock(side_effect=AssertionError("must not retry legacy load"))
+        module = SimpleNamespace(load_minddrive_checkpoint=original, load_checkpoint=legacy)
+        model = SimpleNamespace()
+        install_minddrive_checkpoint_guard(module)
+        with self.assertRaises(RuntimeError) as raised:
+            module.load_minddrive_checkpoint(model, "native.pth")
+        self.assertIs(raised.exception, failure)
+        self.assertIs(model.pcla_checkpoint_report, report)
+        self.assertIs(module.load_minddrive_checkpoint, original)
+        original.assert_called_once_with(model, "native.pth")
+        legacy.assert_not_called()
+        self.assertFalse(hasattr(model, "_pcla_minddrive_checkpoint_guard"))
+
+    def test_fresh_agent_imports_support_the_modern_loader_without_old_symbol(self):
+        for _ in range(2):
+            report = self.report()
+            original = Mock(return_value=report)
+            module = SimpleNamespace(Config=type("Config", (), {}), load_minddrive_checkpoint=original)
+            loader = SimpleNamespace(exec_module=lambda module: None)
+            _AgentConfigLoader(loader, "minddrive", Path("."), selector="minddrive_3b").exec_module(module)
+            self.assertIsNot(module.load_minddrive_checkpoint, original)
+            self.assertIs(module.load_minddrive_checkpoint(SimpleNamespace(), "native.pth"), report)
+            self.assertIs(module.load_minddrive_checkpoint, original)
+            self.assertFalse(hasattr(module, "load_checkpoint"))
+
+    def test_no_supported_loader_reports_both_accepted_contracts(self):
+        for module in (SimpleNamespace(), SimpleNamespace(load_minddrive_checkpoint=None, load_checkpoint=7)):
+            with self.subTest(module=module), self.assertRaises(RuntimeError) as raised:
+                install_minddrive_checkpoint_guard(module)
+            self.assertIn("load_checkpoint", str(raised.exception))
+            self.assertIn("load_minddrive_checkpoint", str(raised.exception))
+
+    def test_controller_retains_modern_strict_report_in_input_contract(self):
+        from scenic_integration import controllers
+        contracts = importlib.import_module("scenic_integration.agent_contracts")
+        setup = importlib.import_module("scenic_integration.agent_setup")
+        module = SimpleNamespace(load_minddrive_checkpoint=Mock(return_value=self.report()))
+        model = SimpleNamespace()
+        install_minddrive_checkpoint_guard(module)
+        module.load_minddrive_checkpoint(model, "native.pth")
+        host = SimpleNamespace(agent_instance=SimpleNamespace(model=model))
+        with patch.dict(os.environ, {"METSR_MINDDRIVE_CAMERA_PROFILE": "native_pcla"}), \
+                patch.object(contracts, "validate_world_contract", return_value={}), \
+                patch.object(setup, "native_agent_imports", return_value=contextlib.nullcontext()):
+            result = controllers._construct_pcla(lambda *args: host, "minddrive_3b", None, "route.xml", None)
+        self.assertIs(result, host)
+        audit = result._pcla_input_contract["checkpoint_compatibility"]
+        self.assertEqual(audit["profile"], "minddrive-native-strict-v1")
+        self.assertEqual(audit["checkpoint_report"]["status"], "PASS")
+
+
 _NATIVE_ROOTS = [Path(value) for value in (os.environ.get("PCLA_HOME"),
                                          "D:/git/PCLA", "/mnt/d/git/PCLA") if value]
 _NATIVE = next((root / "pcla_agents/minddrive/mmcv" for root in _NATIVE_ROOTS
@@ -241,9 +367,10 @@ class InstalledMinddriveCheckpointTests(unittest.TestCase):
         future = ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0)
         exec(compile(ast.fix_missing_locations(ast.Module(body=[future, method], type_ignores=[])),
                      str(path), "exec"), namespace)
-        model, checkpoint, expected = make_fixture(classes)
-        with self.assertRaisesRegex(RuntimeError, "lm_head.*attentions"):
-            namespace["load_state_dict"](model, checkpoint, strict=True)
+        # Installed PCLA may already contain the prefix fix. The synthetic
+        # unsafe-head regression above reproduces the original corruption;
+        # this check requires the compatibility guard to work with either
+        # installed head implementation, without requiring it to be broken.
         model, checkpoint, expected = make_fixture(classes)
         output = io.StringIO()
         with isolated_head_migrations(model), contextlib.redirect_stdout(output):
@@ -403,6 +530,112 @@ class MemoryMappedCheckpointTests(unittest.TestCase):
         self.assertIs(native["CheckpointLoader"]._schemes[""], local)
         self.assertNotIn("_load_from_state_dict", vars(model.pts_bbox_head))
         self.assertNotIn("_load_from_state_dict", vars(model.map_head))
+
+
+@unittest.skipUnless(_NATIVE.is_dir()
+                     and (_NATIVE / "utils/minddrive_checkpoint.py").is_file()
+                     and importlib.util.find_spec("torch") is not None,
+                     "Installed strict MindDrive loader and Torch are needed")
+class InstalledStrictMinddriveCheckpointTests(unittest.TestCase):
+    def setUp(self):
+        import torch
+        self.torch = torch
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "tiny-driving-checkpoint.pth"
+        diagnostics = patch.dict(os.environ, {"PCLA_DIAGNOSTICS_DIR": str(Path(self.temp.name) / "diagnostics")})
+        diagnostics.start()
+        self.addCleanup(diagnostics.stop)
+
+        # Execute the actual installed IO/strict-loader source with its real
+        # recursive loader, bypassing only CUDA/MMCV package initialization.
+        io_path = _NATIVE.parents[2] / "pcla_functions/checkpoint_io.py"
+        spec = importlib.util.spec_from_file_location("pcla_checkpoint_io_for_tests", io_path)
+        native_io = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(native_io)
+        source = _NATIVE / "utils/minddrive_checkpoint.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        tree.body = [node for node in tree.body
+                     if not (isinstance(node, ast.ImportFrom)
+                             and node.module in {"pcla_functions.checkpoint_io", "checkpoint"})]
+        namespace = {"load_local_checkpoint": native_io.load_local_checkpoint,
+                     "load_state_dict": _native_checkpoint_namespace(torch)["load_state_dict"]}
+        exec(compile(tree, str(source), "exec"), namespace)
+        self.original = namespace["load_minddrive_checkpoint"]
+        self.prefix = namespace["_QWEN_ROOT"]
+
+    def fixture(self):
+        torch = self.torch
+        model = torch.nn.Module()
+        node = model
+        for name in self.prefix.rstrip(".").split("."):
+            child = torch.nn.Module()
+            node.add_module(name, child)
+            node = child
+        node.action_expert = torch.nn.Linear(2, 2, bias=False)
+        node.rotary_emb = torch.nn.Module()
+        node.rotary_emb.register_buffer("inv_freq", torch.tensor([1.0, 0.01]), persistent=False)
+        return model
+
+    def test_real_strict_loader_preserves_weights_rotary_validation_and_diagnostics(self):
+        torch = self.torch
+        model = self.fixture()
+        weight = self.prefix + "action_expert.weight"
+        rotary = self.prefix + "layers.0.self_attn.rotary_emb.inv_freq"
+        expected = torch.full((2, 2), 4.0)
+        state = OrderedDict([("module." + weight, expected),
+                             ("module." + rotary, torch.tensor([1.0, 0.01]))])
+        torch.save({"state_dict": state}, self.path)
+        before = self.path.read_bytes()
+        module = SimpleNamespace(load_minddrive_checkpoint=self.original)
+        install_minddrive_checkpoint_guard(module)
+        with contextlib.redirect_stdout(io.StringIO()), patch.object(torch, "load", wraps=torch.load) as disk_load:
+            report = module.load_minddrive_checkpoint(model, self.path)
+        self.assertTrue(disk_load.call_args.kwargs["mmap"])
+        self.assertEqual(disk_load.call_args.kwargs["map_location"], "cpu")
+        self.assertIs(report, model.pcla_checkpoint_report)
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["missing_count"], 0)
+        self.assertEqual(report["unexpected_count"], 0)
+        self.assertEqual(report["mapped_count"], 2)
+        self.assertEqual(report["regenerated_rotary_keys"], [rotary])
+        self.assertTrue(torch.equal(model.get_parameter(weight), expected))
+        self.assertEqual(model._pcla_minddrive_checkpoint_guard["checkpoint_report"], report)
+        self.assertIsNot(model._pcla_minddrive_checkpoint_guard["checkpoint_report"], report)
+        self.assertIs(module.load_minddrive_checkpoint, self.original)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertTrue((Path(self.temp.name) / "diagnostics/checkpoint_load.json").is_file())
+
+    def test_real_checkpoint_faults_abort_and_leave_native_error_report(self):
+        torch = self.torch
+        for fault in ("missing_weight", "unexpected_weight", "weight_shape", "rotary_values"):
+            with self.subTest(fault=fault):
+                model = self.fixture()
+                state = model.state_dict()
+                weight = self.prefix + "action_expert.weight"
+                if fault == "missing_weight":
+                    del state[weight]
+                elif fault == "unexpected_weight":
+                    state[self.prefix + "wrong_expert.weight"] = torch.zeros(2, 2)
+                elif fault == "weight_shape":
+                    state[weight] = torch.zeros(3, 3)
+                else:
+                    state[self.prefix + "layers.0.self_attn.rotary_emb.inv_freq"] = torch.zeros(2)
+                torch.save({"state_dict": state}, self.path)
+                legacy = Mock(side_effect=AssertionError("must not retry strict failures"))
+                module = SimpleNamespace(load_minddrive_checkpoint=self.original, load_checkpoint=legacy)
+                install_minddrive_checkpoint_guard(module)
+                with self.assertRaises(RuntimeError) as raised:
+                    module.load_minddrive_checkpoint(model, self.path)
+                report = model.pcla_checkpoint_report
+                self.assertEqual(report["status"], "ERROR")
+                self.assertEqual(report["error"], str(raised.exception))
+                if fault == "missing_weight":
+                    self.assertEqual(report["missing_count"], 1)
+                    self.assertEqual(report["missing_keys"], [weight])
+                self.assertFalse(hasattr(model, "_pcla_minddrive_checkpoint_guard"))
+                self.assertIs(module.load_minddrive_checkpoint, self.original)
+                legacy.assert_not_called()
 
 
 if __name__ == "__main__":
