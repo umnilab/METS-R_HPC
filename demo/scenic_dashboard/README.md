@@ -1080,9 +1080,23 @@ versions do not replace PCLA's dependencies. From the repository root:
 ```bash
 conda create -n impromptu-vla python=3.10
 conda activate impromptu-vla
-python -m pip install -r demo/tracr_demos/requirements-impromptu.txt
-python demo/tracr_demos/serve_impromptu.py --download-model /path/to/checkpoints
-python demo/tracr_demos/serve_impromptu.py --model-path /path/to/checkpoints/3B_AD_finetune
+python -m pip install -r demo/scenic_dashboard/requirements-impromptu.txt
+python demo/scenic_dashboard/serve_impromptu.py --download-model /path/to/checkpoints
+python demo/scenic_dashboard/serve_impromptu.py --model-path /path/to/checkpoints/3B_AD_finetune
+```
+
+Skip `--download-model` if you already have the checkpoint. The
+[server](serve_impromptu.py) and its [dependencies](requirements-impromptu.txt)
+are part of this dashboard. Keep the model files outside the repository.
+
+To check the local processor, tokenizer and HTTP interface without loading GPU
+weights, run these tests in the inference environment from the repository root.
+
+```bash
+export IMPROMPTU_TEST_MODEL_PATH=/path/to/checkpoints/3B_AD_finetune
+python -m unittest demo.scenic_dashboard.tests.test_impromptu_processor \
+  demo.scenic_dashboard.tests.test_serve_impromptu \
+  demo.scenic_dashboard.tests.test_impromptu_integration
 ```
 
 The explicit download command retrieves only inference files from the
@@ -1127,7 +1141,7 @@ precision; its occurrence during an attack is not by itself proof of attack
 causality. Restart the updated server with the existing checkpoint:
 
 ```bash
-python demo/tracr_demos/serve_impromptu.py --model-path /path/to/checkpoints/3B_AD_finetune --dtype auto
+python demo/scenic_dashboard/serve_impromptu.py --model-path /path/to/checkpoints/3B_AD_finetune --dtype auto
 ```
 
 The server prints its selected precision, and Scenic dashboard saves the advertised dtype
@@ -1146,6 +1160,12 @@ Keep that server running, then launch Scenic dashboard from the existing PCLA en
 conda activate PCLA
 python demo/scenic_dashboard/main.py --pcla-dir /path/to/PCLA --config demo/scenic_dashboard/examples/pcla_impromptu.json
 ```
+
+For a clean 20-second Town12 approach, use
+[`pcla_baseline_impromptu_vla.json`](examples/pcla_baseline_impromptu_vla.json)
+as the `--config` file. Start METS-R on port 4001 with
+`configs/metsr_config/run_cosim_CARLAT12_20hz.json`. This preset disables
+background traffic and image attacks and selects stop-sign index 98.
 
 Select **AV agent → Impromptu VLA 3B — experimental CARLA adapter**. In
 **Connections & GPU**, the defaults are endpoint `http://127.0.0.1:8010/v1`,
@@ -1198,8 +1218,9 @@ jump, with the offending waypoint/time/coordinates and parsed rejected plan
 saved in the inference audit. The forward-driving tracker invalidates its old
 plan and applies full braking before failing the trial. Increasing the token
 limit cannot fix a complete reverse prediction. The prompt states the vehicle's
-forward-gear constraint, but this does not guarantee valid model output. See the
-[saved reverse-prediction diagnosis](pcla_agent_audit.md#impromptu-reverse-prediction-failure).
+forward-gear constraint, but this does not guarantee valid model output.
+Inspect `trajectory_validation` in the trial's `*_impromptu_vla.jsonl` file
+for the rejected coordinates.
 
 The request adds a driving goal to follow the route and accelerate smoothly from
 rest when the road ahead is clear, while obeying stop signs and other traffic

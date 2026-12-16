@@ -1,0 +1,11 @@
+# Install in a separate Python 3.10 environment, not the PCLA environment.
+# Install the CUDA-enabled torch build appropriate to the server GPU/driver.
+# Versions follow the released Impromptu-VLA environment; only inference deps.
+torch==2.7.1
+torchvision==0.22.1
+transformers==4.52.3
+accelerate==1.7.0
+huggingface-hub==0.33.0
+safetensors==0.5.3
+Pillow==11.2.1
+# Optional, only for experimental --load-in-4bit: pip install bitsandbytes
