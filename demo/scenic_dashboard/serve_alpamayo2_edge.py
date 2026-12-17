@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import io
 import json
 import logging
+import sys
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -124,6 +127,7 @@ def default_checkpoint() -> Path:
 
 def check_runtime():
     """Initialize CPU BLAS before checkpoint loading and verify native BF16 support."""
+    print("Importing PyTorch for the CPU and CUDA checks...", flush=True)
     import torch
 
     # A successful import alone does not exercise oneMKL's lazy initialization.
@@ -180,6 +184,9 @@ class EdgeBackend:
 
 class AlpamayoServer(HTTPServer):
     """Serialize requests to bound decoded image memory and GPU usage."""
+
+    # Windows SO_REUSEADDR can allow a second live listener on the same port.
+    allow_reuse_address = sys.platform != "win32"
 
     def __init__(self, address, backend):
         self.backend = backend
@@ -243,6 +250,27 @@ class AlpamayoHandler(BaseHTTPRequestHandler):
         self._json(200, result)
 
 
+def _matching_listener(args):
+    """Only reuse a verified loopback server running the requested pinned model."""
+    if args.host not in ("127.0.0.1", "localhost") or args.model_path is not None:
+        return False
+    connection = HTTPConnection("127.0.0.1", args.port, timeout=3)
+    try:
+        connection.request("GET", "/v1/health")
+        response = connection.getresponse()
+        if response.status != 200:
+            return False
+        info = json.loads(response.read(8192))
+    except (OSError, HTTPException, ValueError):
+        return False
+    finally:
+        connection.close()
+    return (isinstance(info, dict) and info.get("ready") is True
+            and info.get("model") == MODEL_ID and info.get("revision") == MODEL_REVISION
+            and info.get("dtype") == "bfloat16" and info.get("attention") == "sdpa"
+            and info.get("seed") == args.seed and info.get("seed_schedule") == args.seed_schedule)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-runtime", action="store_true",
@@ -264,9 +292,23 @@ def main(argv=None):
         if args.check_runtime:
             check_runtime()
             return 0
-        print(f"Loading {MODEL_ID} on CUDA. Wait for the ready message before starting a trial.", flush=True)
-        backend = EdgeBackend(args.model_path, args.seed, args.seed_schedule)
-        with AlpamayoServer((args.host, args.port), backend) as server:
+        # Reserve the address before importing torch or allocating GPU memory.
+        # No handler runs until the backend has finished loading.
+        try:
+            server = AlpamayoServer((args.host, args.port), None)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            if _matching_listener(args):
+                print(f"{MODEL_ID} already ready at http://{args.host}:{args.port}/v1. "
+                      "Keep the existing server running.", flush=True)
+                return 0
+            logger.error("Port %d is in use. Could not verify a matching Alpamayo server. "
+                         "Check the existing process or choose another --port.", args.port)
+            return 1
+        with server:
+            print(f"Loading {MODEL_ID} on CUDA. Wait for the ready message before starting a trial.", flush=True)
+            server.backend = EdgeBackend(args.model_path, args.seed, args.seed_schedule)
             print(f"{MODEL_ID} ready at http://{args.host}:{args.port}/v1", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:

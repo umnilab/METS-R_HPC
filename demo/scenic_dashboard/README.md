@@ -1163,11 +1163,26 @@ Start the [launcher](start_alpamayo2_edge.sh) from the repository root.
 bash demo/scenic_dashboard/start_alpamayo2_edge.sh
 ```
 
+The server reserves its port before importing PyTorch. If it prints
+**already ready**, the existing local server reported the pinned model,
+revision, precision, attention backend and requested seed settings. The
+second command exits successfully. Keep the original server running and
+start the trial. A busy port with an unverified server, a different
+configuration or an explicit `--model-path` produces an error. A new server
+is ready only after the **ready** message or a successful health check.
+
 The launcher uses Python's isolated mode to ignore inherited `PYTHONPATH`,
-`PYTHONHOME` and user site packages. Before loading the model it runs a CPU
-matrix multiplication and checks for native CUDA BF16 support. If you see
-`Intel oneMKL FATAL ERROR: Cannot load .../libtorch_cpu.so`, run this check
-in a fresh WSL terminal from the repository root.
+`PYTHONHOME` and user site packages. On WSL with the standard CUDA driver,
+the launched process also clears `LD_PRELOAD` and `TORCH_USE_RTLD_GLOBAL`
+and sets `LD_LIBRARY_PATH` to `/usr/lib/wsl/lib`. This keeps libraries from a
+separate Conda installation out of the wheel's native library search.
+Your shell environment is unchanged.
+
+Before loading the model the server runs a CPU matrix multiplication and
+checks for native CUDA BF16 support. If you see
+`Intel oneMKL FATAL ERROR: Cannot load .../libtorch_cpu.so`, use this check
+from the repository root. It always tests the local environment, even while
+another server is running.
 
 ```bash
 bash demo/scenic_dashboard/start_alpamayo2_edge.sh --check-runtime

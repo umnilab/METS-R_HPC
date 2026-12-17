@@ -5,7 +5,10 @@ import importlib.util
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from http.client import HTTPConnection
@@ -85,6 +88,24 @@ class ServerTests(unittest.TestCase):
             np.testing.assert_array_equal(sample[key], [data[key]])
         self.assertEqual(sample["nav_text"], [data["navigation"]])
 
+    def test_launcher_reuses_only_matching_ready_server_before_torch_import(self):
+        self.backend.metadata = {"seed": 43, "seed_schedule": "fixed", "revision": serving.MODEL_REVISION,
+                                 "dtype": "bfloat16", "attention": "sdpa"}
+        argv = ["--port", str(self.server.server_port)]
+        with patch.object(serving, "EdgeBackend", side_effect=AssertionError("duplicate load")) as backend, \
+                patch("builtins.print") as message:
+            self.assertEqual(serving.main(argv), 0)
+            self.assertIn("already ready", message.call_args.args[0])
+            for extra in (["--seed", "42"], ["--seed-schedule", "increment"],
+                          ["--model-path", "local-copy"]):
+                with self.subTest(extra=extra), self.assertLogs(serving.__name__, level="ERROR"):
+                    self.assertEqual(serving.main(argv + extra), 1)
+            self.backend.metadata["revision"] = "different"
+            with self.assertLogs(serving.__name__, level="ERROR"):
+                self.assertEqual(serving.main(argv), 1)
+            backend.assert_not_called()
+        self.assertEqual(self.request(path="/v1/health")[0], 200)
+
     def test_increment_requires_explicit_index_and_keeps_it_out_of_model_inputs(self):
         self.backend.metadata["seed_schedule"] = "increment"
         data = observation()
@@ -137,7 +158,48 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("private server detail", result["error"])
 
 
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("bash"), "Linux Bash launcher")
+class LauncherTests(unittest.TestCase):
+    def test_launcher_forwards_arguments_and_isolates_only_its_child(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "checkout with spaces"
+            dashboard = root / "demo/scenic_dashboard"
+            dashboard.mkdir(parents=True)
+            launcher = dashboard / "start_alpamayo2_edge.sh"
+            shutil.copyfile(Path(serving.__file__).with_name(launcher.name), launcher)
+            python = root / ".local/alpamayo2-edge/upstream/.venv/bin/python"
+            python.parent.mkdir(parents=True)
+            python.write_text(
+                '#!/usr/bin/env bash\n'
+                'printf "%s\\n" "$@" "${LD_LIBRARY_PATH-}" "${TORCH_USE_RTLD_GLOBAL-unset}"\n'
+                'exit 17\n'
+            )
+            python.chmod(0o700)
+            env = dict(os.environ, LD_LIBRARY_PATH="/other/env/lib", TORCH_USE_RTLD_GLOBAL="0")
+            args = ["--model-path", "model with spaces", "--check-runtime"]
+            result = subprocess.run(["bash", str(launcher), *args], cwd=temporary, env=env,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 17, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertEqual(lines[:-2], ["-I", "-u", str(dashboard / "serve_alpamayo2_edge.py"), *args])
+            if ("microsoft" in os.uname().release.lower()
+                    and os.access("/usr/lib/wsl/lib/libcuda.so.1", os.R_OK)):
+                self.assertEqual(lines[-2:], ["/usr/lib/wsl/lib", "unset"])
+            else:
+                self.assertEqual(lines[-2:], ["/other/env/lib", "0"])
+
+
 class BackendTests(unittest.TestCase):
+    def test_model_load_error_releases_reserved_port(self):
+        # Use an ephemeral loopback port and the real HTTP server lifecycle.
+        with serving.AlpamayoServer(("127.0.0.1", 0), None) as temporary:
+            port = temporary.server_port
+        with patch.object(serving, "EdgeBackend", side_effect=RuntimeError("test load failure")), \
+                self.assertLogs(serving.__name__, level="ERROR"):
+            self.assertEqual(serving.main(["--port", str(port)]), 1)
+        with serving.AlpamayoServer(("127.0.0.1", port), None) as retry:
+            self.assertEqual(retry.server_port, port)
+
     def test_check_runtime_exits_without_loading_checkpoint_or_opening_port(self):
         with patch.object(serving, "check_runtime") as check, patch.object(
                 serving, "EdgeBackend") as backend, patch.object(serving, "AlpamayoServer") as server:
