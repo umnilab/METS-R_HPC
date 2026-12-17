@@ -25,6 +25,8 @@ const catalog = {
     {selector: 'unmeasured_agent', label: 'unmeasured_agent — no comparable benchmark', group: 'unbenchmarked', available: true, steps_per_wall_second: null, benchmark_runs: 0, note: 'No comparable benchmark.'},
     {selector: 'impromptu_vla', label: 'Impromptu VLA 3B — experimental CARLA adapter', group: 'unbenchmarked', builtin: true, available: true, steps_per_wall_second: null, benchmark_runs: 0, rgb_camera_inputs: true,
       note: 'Requires a separately configured model-server endpoint and the 3B_AD_finetune checkpoint. Upstream uses NeuroNCAP; the CARLA adapter is experimental with no CARLA performance benchmark.', camera_note: 'Camera attacks modify the image sent to the model server.'},
+    {selector: 'alpamayo2_edge', label: 'NVIDIA Alpamayo 2 Edge — experimental CARLA adapter', group: 'unbenchmarked', builtin: true, available: true, steps_per_wall_second: null, benchmark_runs: 0, rgb_camera_inputs: true,
+      note: 'Requires a separate model server running nvidia/Alpamayo2-Edge.'},
     {selector: 'missing_agent', label: 'missing_agent — missing agent/config assets', group: 'unavailable', available: false, steps_per_wall_second: null, benchmark_runs: 0, note: 'Missing agent file.'},
   ],
   method: 'Completed simulation steps divided by simulation-loop wall seconds.',
@@ -315,6 +317,128 @@ test('unsupported Orion is excluded and a saved selection must be replaced', asy
   assert.equal(posts.length, 0);
   await selector.selectOption('tfv6_visiononly');
   assert.equal(await selector.evaluate(element => element.validationMessage), '');
+});
+
+test('Alpamayo settings appear only for this controller and reach the validated request', async t => {
+  const {page, field, posts} = await attackFixture(t, config => { delete config.alpamayo2_edge; });
+  const selector = field('scenic.pcla_agent');
+  const endpoint = field('alpamayo2_edge.endpoint');
+  const warmup = field('alpamayo2_edge.warmup_speed_mps');
+  const mode = field('alpamayo2_edge.warmup_mode');
+  assert.equal(await endpoint.isDisabled(), true);
+  assert.equal(await warmup.isDisabled(), true);
+  assert.equal(await mode.isDisabled(), true);
+  await selector.selectOption('alpamayo2_edge');
+  assert.match(await page.locator('#agent-behavior-note').innerText(), /separate Alpamayo 2 Edge model server/);
+  await page.setViewportSize({width:1280, height:720});
+  const sidebar = await page.locator('.sidebar').boundingBox();
+  assert.ok(sidebar.y + sidebar.height <= 720, 'Alpamayo settings must fit above 720 px, got ' + (sidebar.y + sidebar.height));
+  await page.locator('#start').click();
+  assert.match(await page.locator('#confirmation-summary').innerText(), /First 2 simulation seconds: hold the brake/);
+  await page.locator('#confirm-no').click();
+  await openSettings(page, 'connection');
+  assert.equal(await endpoint.inputValue(), 'http://127.0.0.1:8011/v1');
+  assert.equal(await warmup.inputValue(), '0');
+  assert.equal(await mode.inputValue(), 'fixed');
+  await mode.selectOption('settled');
+  const steering = field('alpamayo2_edge.steering_mode');
+  assert.equal(await steering.inputValue(), 'bearing');
+  await steering.selectOption('curvature');
+  assert.equal(await field('impromptu_vla.endpoint').isDisabled(), true);
+  const settings = {endpoint:'https://gpu.example.invalid/v1', request_timeout_s:80,
+    inference_interval_s:.3, max_speed_mps:3.5, warmup_speed_mps:5};
+  for (const [key, value] of Object.entries(settings)) await field('alpamayo2_edge.' + key).fill(String(value));
+  settings.steering_mode = 'curvature';
+  settings.warmup_mode = 'settled';
+  await closeSettings(page, 'connection');
+  await selector.selectOption('impromptu_vla');
+  assert.equal(await endpoint.isDisabled(), true);
+  assert.equal(await warmup.isDisabled(), true);
+  assert.equal(await mode.isDisabled(), true);
+  await selector.selectOption('alpamayo2_edge');
+  assert.equal(await endpoint.inputValue(), settings.endpoint);
+  assert.equal(await mode.inputValue(), settings.warmup_mode);
+  await page.locator('#start').click();
+  const summary = await page.locator('#confirmation-summary').innerText();
+  assert.ok(summary.includes('nvidia/Alpamayo2-Edge'));
+  assert.ok(summary.includes(settings.endpoint));
+  assert.match(summary, /Settled warm-up \(2–5 simulation seconds\): route PID warm-up targeting 3\.5 m\/s/);
+  assert.match(summary, /After warm-up: track only Alpamayo trajectories/);
+  assert.match(summary, /Steering: Low-speed curvature/);
+  assert.match(summary, /Inference interval: 0.3 simulation seconds/);
+  assert.match(summary, /Controller speed cap: 3\.5 m\/s/);
+  await page.locator('#confirm-yes').click();
+  await page.locator('#state[data-state="running"]').waitFor();
+  assert.deepEqual(posts[0].body.config.alpamayo2_edge, settings);
+  assert.equal(posts[0].body.config.scenic.pcla_agent, 'alpamayo2_edge');
+});
+
+test('Alpamayo settled preset reserves extra trial time only when moving', async t => {
+  const {page, field} = await attackFixture(t, config => {
+    config.scenic.pcla_agent = 'alpamayo2_edge';
+    config.scenic.length = 5;
+    config.alpamayo2_edge = {warmup_mode:'settled', warmup_speed_mps:3};
+  });
+  const durationError = () => field('scenic.length').evaluate(input => input.validationMessage);
+  const mode = field('alpamayo2_edge.warmup_mode');
+  assert.equal(await mode.inputValue(), 'settled');
+  assert.match(await durationError(), /longer than 5 s/);
+  await openSettings(page, 'connection');
+  await mode.selectOption('fixed');
+  assert.equal(await durationError(), '');
+  await closeSettings(page, 'connection');
+  await page.locator('#start').click();
+  assert.match(await page.locator('#confirmation-summary').innerText(), /First 2 simulation seconds: route PID warm-up targeting 3 m\/s/);
+  await page.locator('#confirm-no').click();
+  await openSettings(page, 'connection');
+  await mode.selectOption('settled');
+  assert.match(await durationError(), /longer than 5 s/);
+  await field('alpamayo2_edge.warmup_speed_mps').fill('0');
+  assert.equal(await durationError(), '');
+  await closeSettings(page, 'connection');
+  await page.locator('#start').click();
+  assert.match(await page.locator('#confirmation-summary').innerText(), /First 2 simulation seconds: hold the brake/);
+});
+
+test('Alpamayo checks its inputs, timing, and endpoint before submitting a trial', async t => {
+  const app = await attackFixture(t, config => {
+    config.scenic.pcla_agent = 'alpamayo2_edge';
+    config.alpamayo2_edge = {endpoint:'https://saved.example.invalid/v1', warmup_speed_mps:2.25};
+  });
+  const {page, field, posts} = app;
+  const validation = path => field(path).evaluate(input => input.validationMessage);
+  await selectThreat(app, 'sensor_spoofing');
+  assert.match(await validation('scenic.pcla_agent'), /CARLA ego poses/);
+  await selectThreat(app, 'adversarial_perception');
+  assert.equal(await validation('scenic.pcla_agent'), '');
+  await openSettings(page, 'simulation');
+  await field('scenic.timestep').fill('.075');
+  assert.match(await validation('scenic.timestep'), /divides 0.1 s/);
+  await field('scenic.timestep').fill('.05');
+  await field('scenic.length').fill('2');
+  assert.match(await validation('scenic.length'), /longer than 2 s/);
+  await field('scenic.length').fill('20');
+  await closeSettings(page, 'simulation');
+  await openSettings(page, 'connection');
+  const endpoint = field('alpamayo2_edge.endpoint');
+  assert.equal(await endpoint.inputValue(), 'https://saved.example.invalid/v1');
+  await endpoint.fill('http://user:pass@gpu.example.invalid/v1');
+  assert.match(await validation('alpamayo2_edge.endpoint'), /no credentials/);
+  await endpoint.fill('http://127.0.0.1:8011/v1');
+  const warmup = field('alpamayo2_edge.warmup_speed_mps');
+  assert.equal(await warmup.inputValue(), '2.25');
+  assert.equal(await field('alpamayo2_edge.warmup_mode').inputValue(), 'fixed');
+  await warmup.fill('-1');
+  assert.match(await validation('alpamayo2_edge.warmup_speed_mps'), /at least 0/);
+  await warmup.fill('5.01');
+  assert.match(await validation('alpamayo2_edge.warmup_speed_mps'), /at most 5/);
+  await warmup.fill('0');
+  await field('alpamayo2_edge.inference_interval_s').fill('.25');
+  assert.match(await validation('alpamayo2_edge.inference_interval_s'), /multiple of 0.1 s/);
+  await closeSettings(page, 'connection', true);
+  await page.locator('#start').click();
+  assert.equal(await page.locator('#connection-settings-dialog').isVisible(), true);
+  assert.equal(posts.length, 0);
 });
 
 test('Impromptu model settings are conditional, preserved and reviewed before submission', async t => {
@@ -1998,6 +2122,84 @@ test('real Live analysis shows only ego controls and readable generated text wit
   await panelButton(page,'live_analysis').click();
   await frame.locator('.metric').first().waitFor();
   await waitUntil(()=>f.analysisRequests()>stopped);
+});
+
+test('Live tracking distinguishes route, prediction, target and signed steering', async t => {
+  const analysis=generatedAnalysisFixture();
+  const tracking={prediction_frame:42729,control_frame:42738,plan_age_s:.45,
+    target_forward_m:6.5,target_right_m:-.51,path_ego_m:[[0,0],[6.5,-.51],[14.7,14.39]],
+    navigation:'Turn right in 12m',navigation_status:'approaching',status:'tracking'};
+  Object.assign(analysis.state.telemetry,{requested_steer:.074,applied_steer:-.016,
+    generated_text:'Turn right at the intersection.',tracking});
+  const f=await fixture(t,()=>{},analysis), {page}=f;
+  f.setStatus({state:'running',session_id:'tracking',analysis_url:'/analysis/index.html'});
+  const frame=page.frameLocator('#analysis-frame');
+  await frame.locator('#tracking-chart').waitFor();
+  assert.equal(await frame.locator('#requested-steer').innerText(),'+0.074 right');
+  assert.equal(await frame.locator('#applied-steer').innerText(),'−0.016 left');
+  assert.equal(await frame.locator('#tracking-target').innerText(),'0.8 s target · 0.51 m left · 6.50 m ahead');
+  assert.equal(await frame.locator('#tracking-end').innerText(),'Path end · 14.39 m right');
+  assert.equal(await frame.locator('#tracking-cue').innerText(),'');
+  assert.match(await frame.locator('#tracking-route').innerText(),/Turn right in 12m/);
+  assert.match(await frame.locator('#tracking-frames').innerText(),/0.45 s.*42729.*42738/);
+  const points=await frame.locator('#tracking-path').evaluate(node=>Array.from(node.points,p=>[p.x,p.y]));
+  const cx=Number(await frame.locator('#tracking-point').getAttribute('cx'));
+  assert.ok(Math.abs(cx-points[1][0])<.01 && cx<points[0][0],'selected target is left of the ego');
+  assert.ok(points[2][0]>points[0][0] && points[2][1]<points[0][1],'plan ends ahead and to the right');
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:844});
+    assert.equal(await frame.locator('#tracking-panel').evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+    if(process.env.SCENIC_TEST_SCREENSHOT_DIR)
+      await frame.locator('#ego-plan').screenshot({path:path.join(process.env.SCENIC_TEST_SCREENSHOT_DIR,`tracking-${width}.png`)});
+  }
+  analysis.state.telemetry={tracking:{status:'warmup'},applied_steer:0};
+  await frame.locator('#tracking-chart').waitFor({state:'hidden'});
+  assert.equal(await frame.locator('#tracking-target').innerText(),'');
+  assert.equal(await frame.locator('#tracking-end').innerText(),'');
+  assert.equal(await frame.locator('#steering-comparison').isVisible(),false);
+  analysis.state.telemetry={applied_steer:0};
+  await frame.locator('#ego-plan').waitFor({state:'hidden'});
+});
+
+test('Live tracking labels native model axes and held LMDrive controls', async t => {
+  const analysis=generatedAnalysisFixture();
+  const tracking={prediction_frame:20,control_frame:21,source:'lmdrive.waypoints',frame:'model_reference',
+    axes:['right','backward'],path_native_m:[[.2,-1],[.3,-3]],aim_native_m:[.25,2],aim_axes:['right','forward'],
+    reused_previous_control:true,pid_steer:.1,instruction_input:'Turn right. <b>Here.</b>'};
+  analysis.state.telemetry={tracking,requested_steer:.08,applied_steer:.08,generated_text:'Stay left.'};
+  const f=await fixture(t,()=>{},analysis), {page}=f;
+  f.setStatus({state:'running',session_id:'native-tracking',analysis_url:'/analysis/index.html'});
+  const frame=page.frameLocator('#analysis-frame');
+  await frame.locator('#tracking-chart').waitFor();
+  assert.match(await frame.locator('#tracking-heading').innerText(),/LMDrive.*Reused control.*Previous path/);
+  const cue=frame.locator('#tracking-cue');
+  assert.equal(await cue.innerText(),'Instruction at prediction · Turn right. <b>Here.</b>');
+  assert.equal(await cue.locator('b').count(),0);
+  assert.match(await frame.locator('#tracking-route').innerText(),/Model reference.*right, backward/);
+  assert.match(await frame.locator('#tracking-target').innerText(),/PID aim.*0.25 m right.*2.00 m ahead/);
+  assert.equal(await frame.locator('#tracking-end').innerText(),'');
+  assert.equal(await frame.locator('#tracking-ego').isVisible(),false);
+  assert.equal(await frame.locator('#tracking-model').isVisible(),true);
+  const points=await frame.locator('#tracking-path').evaluate(node=>Array.from(node.points,p=>[p.x,p.y]));
+  assert.ok(points[1][1]<points[0][1],'negative raw backward displacement renders forward');
+  Object.assign(tracking,{prediction_frame:22,control_frame:22,source:'minddrive.path_waypoint',
+    axes:['right','forward'],path_native_m:[[.2,1],[.3,3]],reused_previous_control:false,
+    command_curr:4,command_near:2,
+    pid_steer:-.01,steer_terms_before_clip:{proportional:.02,integral:-.03,derivative:0}});
+  await frame.getByRole('heading',{name:/MindDrive.*Predicted path/}).waitFor();
+  assert.equal(await cue.innerText(),'Current command to model · Follow lane\nNext planner waypoint · Turn right');
+  assert.match(await frame.locator('#tracking-route').innerText(),/Model reference.*right, forward/);
+  assert.equal(await frame.locator('#tracking-end').innerText(),'');
+  assert.match(await frame.locator('#tracking-status').innerText(),/PID steering.*left.*I -0.030/);
+  assert.deepEqual(await frame.locator('#tracking-path').evaluate(node=>Array.from(node.points,p=>[p.x,p.y])),points);
+  Object.assign(tracking,{command_curr:-1,command_near:undefined});
+  await frame.getByText('Current command to model · Follow lane (fallback)',{exact:true}).waitFor();
+  delete tracking.command_curr;
+  await cue.waitFor({state:'hidden'});
+  assert.equal(await cue.textContent(),'');
+  analysis.state.telemetry={generated_text:'Stay left.'};
+  await frame.locator('#tracking-panel').waitFor({state:'hidden'});
+  assert.equal(await cue.textContent(),'');
 });
 
 test('historical Live analysis hides its trial table without rewriting saved files', async t => {

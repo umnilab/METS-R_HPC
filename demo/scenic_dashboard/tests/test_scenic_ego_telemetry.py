@@ -38,6 +38,54 @@ class EgoControlTelemetryTests(unittest.TestCase):
             "applied_throttle": None, "applied_brake": None, "applied_steer": None,
         })
 
+    def test_current_plan_and_command_are_separate_from_applied_steering_and_text(self):
+        actor = Mock()
+        actor.get_control.return_value = SimpleNamespace(throttle=.1, brake=0., steer=-.2)
+        tracking = dict(prediction_frame=42729, control_frame=42738, plan_age_s=.45,
+                        target_forward_m=6.5, target_right_m=-.28,
+                        path_ego_m=[[6.5, -.28], [14.7, 23.7]], navigation="Turn right in 12m",
+                        navigation_status="approaching", status="tracking")
+        agent = SimpleNamespace(latest_tracking=dict(tracking, requested_steer=.07, prompt="hidden"),
+                                latest_generated_text="Turn right.", model=Mock())
+        ego = ego_for(agent)
+        ego.pcla._pcla_input_contract = {"last_carla_frame": 42738}
+        output = ego_telemetry(actor, ego)
+        self.assertEqual(output["tracking"], tracking)
+        self.assertEqual(output["requested_steer"], .07)
+        self.assertEqual(output["applied_steer"], -.2)
+        self.assertEqual(output["generated_text"], "Turn right.")
+        self.assertEqual(filter_ego_telemetry(output), output)
+        self.assertEqual(actor.mock_calls, [unittest.mock.call.get_control()])
+        agent.model.assert_not_called()
+        ego.pcla._pcla_input_contract["last_carla_frame"] += 1
+        output = ego_telemetry(actor, ego)
+        self.assertNotIn("tracking", output)
+        self.assertNotIn("requested_steer", output)
+        agent.latest_tracking = None
+        ego.pcla.latest_requested_steer = 0.
+        output = ego_telemetry(actor, ego)
+        self.assertEqual(output["requested_steer"], 0.)
+        self.assertNotIn("tracking", output)
+
+    def test_partial_tracking_does_not_invent_a_target_or_bridge_an_invalid_point(self):
+        for path in ([], [[1, 2]] * 65, [[1, 2], [3, math.nan], [4, 5]], [[0, 1], None]):
+            with self.subTest(path=path):
+                tracking = dict(path_ego_m=path, plan_age_s=-.1, prediction_frame=True,
+                                target_forward_m=3., target_right_m=math.inf, status="warmup",
+                                navigation=dict(prompt="unavailable"))
+                payload = filter_ego_telemetry({"tracking": tracking})
+                self.assertEqual(payload, {"tracking": {"status": "warmup"}})
+                json.dumps(payload, allow_nan=False)
+
+    def test_tracking_does_not_coerce_model_objects_while_publishing(self):
+        class ModelValue:
+            def __float__(self):
+                raise AssertionError("Unexpected device transfer")
+
+        tracking = dict(path_ego_m=[[1, 0], [2, ModelValue()]], target_right_m=ModelValue(),
+                        target_forward_m=1., plan_age_s=ModelValue())
+        self.assertEqual(filter_ego_telemetry({"tracking": tracking}), {})
+
     def test_filter_excludes_run_network_attack_and_prompt_fields(self):
         filtered = filter_ego_telemetry(dict(
             run=2, phase="attack", congestion_score_s=10, network_speed_kmh=12,
@@ -207,6 +255,51 @@ class DashboardStartupImportTests(unittest.TestCase):
 
 
 class ObserverEgoTelemetryTests(unittest.TestCase):
+    def test_native_path_uses_only_enabled_current_diagnostics_with_known_model_axes(self):
+        Observer = scenic_runner._runtime_types(SimpleNamespace(ScenicDashboard=object, RunRuntime=object))[1]
+        runtime = object.__new__(Observer)
+        runtime.args = SimpleNamespace(pcla_agent="lmdrive_llava")
+        actor = Mock()
+        actor.get_control.return_value = SimpleNamespace(throttle=.5, brake=0., steer=.1)
+        ego = ego_for(SimpleNamespace(latest_tracking={"status": "do not use agent data"}))
+        ego.pcla._pcla_input_contract = {"last_carla_frame": 101}
+        runtime._ego = lambda: (ego, actor)
+        self.assertNotIn("tracking", runtime._telemetry(actor))
+        tracking = dict(frame="model_reference", axes=["right", "backward"], source="lmdrive.waypoints",
+                        path_native_m=[[.2, -1.], [.3, -3.]], aim_native_m=[.25, 2.], aim_axes=["right", "forward"],
+                        prediction_frame=100, control_frame=101, reused_previous_control=True,
+                        instruction_input="Take the first right.")
+        runtime.driving_diagnostics = SimpleNamespace(latest_tracking=tracking)
+        payload = runtime._telemetry(actor)
+        self.assertEqual(payload["tracking"], tracking)
+        self.assertEqual(filter_ego_telemetry(payload), payload)
+        for invalid in (dict(control_frame=102), dict(reused_previous_control=False), dict(axes=["right", "forward"])):
+            runtime.driving_diagnostics.latest_tracking = dict(tracking, **invalid)
+            self.assertNotIn("tracking", runtime._telemetry(actor))
+
+    def test_native_navigation_only_for_its_source_and_valid_cues(self):
+        tracking = dict(frame="model_reference", axes=["right", "backward"], source="lmdrive.waypoints",
+                        path_native_m=[[.2, -1.], [.3, -3.]], prediction_frame=10, control_frame=10,
+                        instruction_input="L" * 800, command_curr=4., command_near=2.,
+                        navigation={"prompt": "hidden"})
+        def snapshot(**values):
+            return filter_ego_telemetry({"tracking": dict(tracking, **values)})["tracking"]
+
+        lm = snapshot()
+        self.assertEqual(lm["instruction_input"], "L" * 512)
+        for key in ("command_curr", "command_near", "navigation"):
+            self.assertNotIn(key, lm)
+        self.assertNotIn("instruction_input", snapshot(instruction_input=" "))
+        tracking.update(source="minddrive.path_waypoint", axes=["right", "forward"])
+        mind = snapshot()
+        self.assertEqual((mind["command_curr"], mind["command_near"]), (4, 2))
+        self.assertNotIn("instruction_input", mind)
+        self.assertNotIn("navigation", mind)
+        for invalid in (None, True, 0, 2.5, 7, "2", math.nan):
+            partial = snapshot(command_near=invalid)
+            self.assertEqual(partial["command_curr"], 4)
+            self.assertNotIn("command_near", partial)
+
     def test_live_analysis_no_longer_samples_network_or_trial_metadata(self):
         class BaseRuntime:
             def _telemetry(self, actor):

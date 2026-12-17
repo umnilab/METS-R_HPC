@@ -197,6 +197,10 @@
     @media (max-width: 1000px) { main { grid-template-columns: 330px minmax(0, 1fr); gap: 12px; padding: 12px; } .analysis-shell, #analysis-frame, .empty-analysis { min-height: 530px; } }
     @media (min-width: 761px) {
       .configuration-toggle::before { content: "◂"; }
+      /* Make room for the agent notice without clipping it or moving Start below a 720p screen. */
+      #config-fields:has(#agent-behavior-note:not([hidden])) :is(#experiment-fields, #quick-options, #configuration-settings) { row-gap: 6px; }
+      #config-fields:has(#agent-behavior-note:not([hidden])) #quick-options { margin-top: 6px; }
+      #config-fields:has(#agent-behavior-note:not([hidden])) #configuration-summary { margin-block: 6px; }
       main[data-configuration-collapsed="true"] { grid-template-columns: 52px minmax(0, 1fr); }
       main[data-configuration-collapsed="true"] #configuration > .card-title { padding: 0; }
       main[data-configuration-collapsed="true"] #configuration > .card-title h2 { width: 100%; }
@@ -257,7 +261,7 @@
               <div id="connection-fields" class="fields"></div>
               <div id="capture-fields" class="fields"></div>
               <div id="capture-settings-help" hidden><p class="help">V2X saves message delivery results for each trial. Auto starts a fresh owned bridge per trial for all four backends. External bridges must already be running with the selected backend.</p><p id="simu5g-capacity-note" class="help" hidden></p><p class="help">Videos save both ego bird's-eye and camera views to the machine running main.py; completed files in the session directory can also be downloaded below.</p></div>
-              <section id="gpu-requirements" hidden><h3>AV agents and the 12 GB GPU budget</h3><p id="gpu-selected" class="help"></p><p class="help">CARLA rendering and the agent share GPU memory. Unmeasured entries are not guarantees that an agent fits; a benchmark's execution speed does not establish its peak VRAM use.</p><div class="table-wrap"><table><thead><tr><th>Agent</th><th>GPU requirement</th><th>Shared 12 GB GPU</th></tr></thead><tbody id="gpu-requirements-body"></tbody></table></div></section>
+              <section id="gpu-requirements" hidden><h3>AV agents and the 12 GB GPU budget</h3><p id="gpu-selected" class="help"></p><p class="help">If CARLA and inference share a GPU, budget memory for both. For a separate model GPU, check each device independently. Benchmark speed alone cannot establish peak memory use.</p><div class="table-wrap"><table><thead><tr><th>Agent</th><th>GPU requirement</th><th>Shared 12 GB GPU</th></tr></thead><tbody id="gpu-requirements-body"></tbody></table></div></section>
               <div id="scenic-settings-fields" class="fields">
                 <label class="field wide"><span>Poses and legacy attack parameters (JSON object)</span><textarea id="scenic-extras" spellcheck="false" rows="13"></textarea></label>
                 <p id="scenic-settings-help" class="help">Includes initial_pose, an optional pcla_route file, attack_behavior, attack_target and attack timing. Safety scenarios set ego placement, so initial_pose must stay null when a safety scenario is selected. Legacy local_commuter_poses must stay empty with mobility demand; background arrivals use the selected traffic pattern.</p>
@@ -818,15 +822,20 @@
     function usesImpromptu() {
       return selectedValue("scenic.ego_controller") === "pcla" && selectedValue("scenic.pcla_agent") === "impromptu_vla";
     }
-    function impromptuEndpointError(value) {
+    function usesAlpamayo() {
+      return selectedValue("scenic.ego_controller") === "pcla" && selectedValue("scenic.pcla_agent") === "alpamayo2_edge";
+    }
+    function modelEndpointError(value) {
       try {
         const url = new URL(value);
-        if (["http:", "https:"].includes(url.protocol) && url.hostname && !url.username && !url.password
-            && !url.search && !url.hash && url.port !== "0" && !/\s/.test(value)) return "";
+        if (/^https?:\/\/[^/@]+(?:\/|$)/i.test(value) && url.hostname && !url.username && !url.password
+            && url.port !== "0" && !/[\s\u0000-\u001f\\?#]/.test(value)) return "";
       } catch {}
-      return "Impromptu endpoint requires HTTP(S), a host, and no credentials, query or fragment. Set an optional IMPROMPTU_API_KEY in the worker environment.";
+      return "Model endpoint requires HTTP(S), a host, and no credentials, query or fragment.";
     }
-    function cameraCompatibilityError(selector, threat, parameters) {
+    function agentThreatError(selector, threat, parameters) {
+      if (selector === "alpamayo2_edge" && threat === "sensor_spoofing")
+        return "Alpamayo 2 Edge uses CARLA ego poses and camera images. Speedometer, GNSS and IMU spoofing cannot affect its inputs. Choose a different threat or agent.";
       const noRGB = (agentCatalog?.non_rgb_selectors || []).includes(selector)
         || (agentCatalog?.agents || []).some(agent => agent.selector === selector && agent.rgb_camera_inputs === false);
       const needsCamera = threat === "adversarial_perception" || (threat === "stop_sign_patch" && parameters.stop_sign?.enabled !== false);
@@ -897,7 +906,7 @@
       if (agentInput && cameraNote) {
         // An invalid draft in another dialog must not clear the agent error.
         // The checkbox also mirrors the last readable JSON enablement above.
-        const error = autopilot ? "" : unsupportedAgentError(agentInput.value) || cameraCompatibilityError(agentInput.value, threat, {
+        const error = autopilot ? "" : unsupportedAgentError(agentInput.value) || agentThreatError(agentInput.value, threat, {
           stop_sign: {enabled: $("scenic-test_parameters-stop_sign-enabled").checked}
         });
         agentInput.setCustomValidity(error);
@@ -915,9 +924,10 @@
         : gpuDescription((agentCatalog?.agents || []).find(agent => agent.selector === selectedValue("scenic.pcla_agent")));
       const behaviorNote = $("agent-behavior-note");
       if (behaviorNote) {
-        behaviorNote.hidden = !usesImpromptu() && (autopilot || threat !== "stop_sign_patch" || !/^tfv4_aim(?:_|$)/.test(agentInput?.value || ""));
-        behaviorNote.textContent = usesImpromptu()
-          ? "Experimental CARLA adapter; no CARLA performance benchmark. Configure a separate Impromptu model server in Connections & GPU before running."
+        const model = usesAlpamayo() ? "Alpamayo 2 Edge" : usesImpromptu() ? "Impromptu" : "";
+        behaviorNote.hidden = !model && (autopilot || threat !== "stop_sign_patch" || !/^tfv4_aim(?:_|$)/.test(agentInput?.value || ""));
+        behaviorNote.textContent = model
+          ? "Experimental CARLA adapter. Configure a separate " + model + " model server in Connections & GPU before running."
           : "AIM has no dedicated stop-sign detector. Verify a clean stopping baseline before interpreting attack outcomes.";
       }
       const inferenceInput = $("impromptu_vla-inference_interval_s");
@@ -1161,10 +1171,25 @@
       make("traffic-fields", "scenic.traffic_pattern", "Traffic pattern", {choices: Object.entries(trafficPatternLabels).map(([value, label]) => ({value, label})), wide: true,
         help: () => trafficPatternHelp[selectedValue("scenic.traffic_pattern")], describe: () => trafficPatternHelp[selectedValue("scenic.traffic_pattern")]});
       make("traffic-fields", "scenic.mobility_demand_rate", "Mobility demand rate (veh/sec)", {...number(0, 20, .1, "Requested background arrivals per simulation second throughout the trial. Fractional rates are allowed; zero disables background traffic. Actual arrivals depend on available roads and spawn space. Ego and safety hazards are additional actors."), min: 0});
-      make("traffic-fields", "scenic.length", "Trial duration (s)", positive(5, 300, 1, "Maximum simulated duration of each trial. This is simulation time, not the elapsed time the computer needs to run it."));
+      make("traffic-fields", "scenic.length", "Trial duration (s)", {
+        ...positive(5, 300, 1, "Maximum simulated duration of each trial. This is simulation time, not the elapsed time the computer needs to run it."),
+        validate: value => {
+          if (!usesAlpamayo()) return "";
+          const settled = selectedValue("alpamayo2_edge.warmup_mode") === "settled" && Number(selectedValue("alpamayo2_edge.warmup_speed_mps")) > 0;
+          if (settled && Number(value) <= 5) return "Alpamayo 2 Edge needs a trial longer than 5 s to allow for a settled warm-up.";
+          return Number(value) <= 2 ? "Alpamayo 2 Edge needs a trial longer than 2 s to collect input history." : "";
+        }
+      });
       make("traffic-fields", "scenic.weather", "Weather", {choices: data.weather_presets.map(value => ({value, label: value.replace(/([a-z])([A-Z])/g, "$1 $2")})),
         help: "CARLA weather preset used for every trial and both baseline/attack phases. Clear Noon gives a dry daylight starting point; choose other conditions explicitly."});
-      make("traffic-fields", "scenic.timestep", "Simulation timestep (s)", positive(.01, .2, .005, "Simulation seconds per control tick. Match the selected AV agent and METS-R clock; 0.05 s corresponds to a 20 Hz control loop."));
+      make("traffic-fields", "scenic.timestep", "Simulation timestep (s)", {
+        ...positive(.01, .2, .005, "Simulation seconds per control tick. Match the selected AV agent and METS-R clock; 0.05 s corresponds to a 20 Hz control loop."),
+        validate: value => {
+          const timestep = Number(value), ticks = Math.round(.1 / timestep);
+          return usesAlpamayo() && (!Number.isFinite(ticks) || ticks < 1 || Math.abs(ticks * timestep - .1) > 1e-8)
+            ? "Alpamayo 2 Edge requires a timestep that divides 0.1 s evenly. Try 0.05 s for both clocks." : "";
+        }
+      });
       make("traffic-fields", "scenic.bubble_size", "CARLA bubble radius (m)", positive(20, 300, 5, "Radius around ego simulated in CARLA. Safety scenarios require at least the placement gap plus 15 m."));
       make("traffic-fields", "scenic.allow_bubble_spawns", "Allow background arrivals inside ego bubble", {type: "checkbox", wide: true, help: "Allow new background arrivals inside the CARLA bubble. When disabled, exclude every road with any area overlapping a bubble road or intersection, including partially covered roads. Shared boundaries alone do not exclude a road."});
       make("traffic-fields", "scenic.background_tracking_hz", "Background tracking (Hz; -1 = off)", {min: -1, wide: true,
@@ -1226,7 +1251,7 @@
       connection("metsr_sim_dir", "METS-R simulation directory", {type:"text",wide:true,optional:true});
       connection("pcla_dir", "PCLA directory", {type:"text",wide:true,optional:true,help:"Directory containing your PCLA installation. After changing it, use Refresh agent list above to update available selectors without changing the form configuration."});
       const impromptu = (key, label, options) => make("connection-fields", "impromptu_vla." + key, label, {...options, when:usesImpromptu});
-      impromptu("endpoint", "Impromptu model-server endpoint", {type:"url",wide:true,validate:impromptuEndpointError,
+      impromptu("endpoint", "Impromptu model-server endpoint", {type:"url",wide:true,validate:modelEndpointError,
         help:"Base HTTP(S) endpoint of the separately running model server, usually ending in /v1. Start it with the Impromptu 3B_AD_finetune checkpoint before the experiment. Authentication, if needed, comes from IMPROMPTU_API_KEY in the worker environment; do not put credentials in this URL."});
       impromptu("model", "Impromptu served model ID", {type:"text",wide:true,
         validate:value => !value.trim() || /[\u0000-\u001f]/.test(value) ? "Impromptu model must be a nonempty model ID without control characters." : "",
@@ -1241,6 +1266,25 @@
         help:"Driving goal sent to the model, limited by the speed cap and traffic rules. This does not change the measured speed/history or override a predicted stop."});
       impromptu("max_speed_mps", "Impromptu controller speed cap (m/s)", {min:.01,max:70,
         help:"Upper speed bound used when converting the predicted trajectory to CARLA controls."});
+      const alpamayo = (key, label, options) => make("connection-fields", "alpamayo2_edge." + key, label, {...options, when:usesAlpamayo});
+      alpamayo("endpoint", "Alpamayo 2 Edge model-server endpoint", {type:"url",wide:true,validate:modelEndpointError,
+        help:"Start the separate nvidia/Alpamayo2-Edge server before running. Enter its base URL as seen by the simulation worker. The server receives images from six cameras, CARLA ego poses and route instructions."});
+      alpamayo("request_timeout_s", "Alpamayo request timeout (wall seconds)", {min:.01,max:1800,
+        help:"Maximum wall time for each model request. The simulation waits for each prediction."});
+      alpamayo("inference_interval_s", "Alpamayo inference interval (simulation s)", {min:.1,max:2,
+        validate:value => Math.abs(Number(value) * 10 - Math.round(Number(value) * 10)) > 1e-8
+          ? "Alpamayo inference interval must be a multiple of 0.1 s." : "",
+        help:"Request a new trajectory every 0.1 to 2 simulation seconds in 0.1 s increments. Control continues at each simulation tick."});
+      alpamayo("max_speed_mps", "Alpamayo controller speed cap (m/s)", {min:.01,max:70,
+        help:"Limit the target speed during optional warm-up and when tracking the predicted trajectory in CARLA."});
+      alpamayo("steering_mode", "Alpamayo steering", {
+        choices:[{value:"bearing",label:"Target bearing"},{value:"curvature",label:"Low-speed curvature (experimental)"}],
+        help:"Curvature uses the measured wheel geometry to track the predicted path at low speed. It blends back to bearing control between 3 and 5 m/s of target speed."});
+      alpamayo("warmup_speed_mps", "Alpamayo warm-up speed (m/s)", {min:0,max:5,
+        help:"At 0 the car holds the brake for 2 seconds in either mode. At positive speeds, the PID follows the route up to the speed cap without checking for obstacles. Use a clear approach."});
+      alpamayo("warmup_mode", "Alpamayo warm-up mode", {
+        choices:[{value:"fixed",label:"Fixed (2 s)"},{value:"settled",label:"Settled (experimental, 2–5 s)"}],
+        help:"Fixed hands control to Alpamayo after 2 seconds. With a positive warm-up speed, Settled aligns the rear axle with the route and aims for 2 seconds of stable motion. It hands over by 5 seconds, or earlier if the route or speed limits further warm-up. Use a trial longer than 5 seconds for this option."});
       connection("opendrive_map", "Town12 OpenDRIVE (.xodr)", {type:"text",wide:true});
       connection("sumo_map", "Town12 SUMO network (.net.xml)", {type:"text",wide:true});
       connection("viz_stream_host", "Stream bind host", {type:"text"});
@@ -1354,7 +1398,7 @@
         rgbHex(stop.background_rgb, "Stop-sign background color");
         rgbHex(stop.text_rgb, "Stop-sign text color");
       }
-      const cameraError = config.scenic.ego_controller === "autopilot" ? "" : unsupportedAgentError(config.scenic.pcla_agent) || cameraCompatibilityError(config.scenic.pcla_agent, config.scenic.security_scenario, config.scenic.test_parameters);
+      const cameraError = config.scenic.ego_controller === "autopilot" ? "" : unsupportedAgentError(config.scenic.pcla_agent) || agentThreatError(config.scenic.pcla_agent, config.scenic.security_scenario, config.scenic.test_parameters);
       if (cameraError) throw new Error(cameraError);
       if (config.scenic.safety_scenario === "none" && config.scenic.security_scenario !== "none" && config.scenic.test_parameters.trigger?.mode !== "time") throw new Error("Distance/TTC triggers require a vehicle positioning scenario. Choose Elapsed time, or select a positioning scenario.");
       const extras = currentScenicExtras();
@@ -1490,7 +1534,7 @@
       // Existing sessions retain their generated HTML. Repair only this known, same-origin layout.
       try {
         const frame = $("analysis-frame"), doc = frame.contentDocument;
-        if (!doc?.getElementById("metrics") || doc.querySelector('[data-ego-controls-version="1"]')) return;
+        if (!doc?.getElementById("metrics") || doc.querySelector('[data-ego-controls-version]')) return;
         if (doc.getElementById("tracr-analysis-table-compat")) return;
         const style = doc.createElement("style"); style.id = "tracr-analysis-table-compat";
         style.textContent = `
@@ -2069,6 +2113,19 @@
             "Inference interval: " + model.inference_interval_s + " simulation seconds",
             "Desired cruise speed: " + Math.min(model.cruise_speed_mps, model.max_speed_mps) + " m/s (limited by speed cap and traffic rules)",
             "Controller speed cap: " + model.max_speed_mps + " m/s");
+        } else if (usesAlpamayo()) {
+          const model = pendingConfig.alpamayo2_edge;
+          const warmupSpeed = Math.min(model.warmup_speed_mps, model.max_speed_mps);
+          const settled = model.warmup_mode === "settled" && warmupSpeed > 0;
+          lines.splice(2, 0, "nvidia/Alpamayo2-Edge (experimental CARLA adapter)",
+            "Model endpoint: " + model.endpoint + " (" + model.request_timeout_s + " s timeout)",
+            "Inputs: six RGB cameras, CARLA ego poses and route instructions",
+            (settled ? "Settled warm-up (2–5 simulation seconds): " : "First 2 simulation seconds: ")
+              + (warmupSpeed > 0 ? "route PID warm-up targeting " + warmupSpeed + " m/s" : "hold the brake"),
+            "After warm-up: track only Alpamayo trajectories",
+            "Steering: " + (model.steering_mode === "curvature" ? "Low-speed curvature (experimental)" : "Target bearing"),
+            "Inference interval: " + model.inference_interval_s + " simulation seconds",
+            "Controller speed cap: " + model.max_speed_mps + " m/s");
         }
         lines.push("V2X: " + (pendingConfig.v2x.enabled ? v2xBackendLabels[pendingConfig.v2x.backend]
           + (usesManagedV2X(pendingConfig.v2x) ? " — fresh managed process per trial" : " at " + pendingConfig.v2x.host + ":" + pendingConfig.v2x.port) : "Disabled"));
@@ -2129,6 +2186,8 @@
         defaults.performance = {live_visuals:true, display_hz:2, camera_hz:10, ...defaults.performance};
         defaults.impromptu_vla = {endpoint:"http://127.0.0.1:8010/v1",model:"impromptu-vla-3b",request_timeout_s:120,
           inference_interval_s:.5,max_new_tokens:768,max_speed_mps:13.4,cruise_speed_mps:5,...defaults.impromptu_vla};
+        defaults.alpamayo2_edge = {endpoint:"http://127.0.0.1:8011/v1",request_timeout_s:120,
+          inference_interval_s:.5,max_speed_mps:13.4,warmup_speed_mps:0,warmup_mode:"fixed",steering_mode:"bearing",...defaults.alpamayo2_edge};
         panelPreferences = normalizedPanels(defaults.dashboard);
         if (!defaults.v2x.enabled) panelPreferences.live_v2x = false;
         panelConfirmed = {...panelPreferences};

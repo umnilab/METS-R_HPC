@@ -38,9 +38,11 @@ class AgentCatalogTests(unittest.TestCase):
         self.assertEqual(catalog["warnings"], [])
         agents = catalog["agents"]
         self.assertEqual([a["selector"] for a in agents], [
-            "tfv6_visiononly", "minddrive_3b", "custom_new", "lbc_lb", "impromptu_vla", "missing_asset"])
+            "tfv6_visiononly", "minddrive_3b", "custom_new", "lbc_lb",
+            "alpamayo2_edge", "impromptu_vla", "missing_asset"])
         self.assertEqual([a["group"] for a in agents], [
-            "benchmarked", "benchmarked", "unbenchmarked", "unbenchmarked", "unavailable", "unavailable"])
+            "benchmarked", "benchmarked", "unbenchmarked", "unbenchmarked",
+            "unavailable", "unavailable", "unavailable"])
         self.assertAlmostEqual(agents[0]["steps_per_wall_second"], 2.431541430456879)
         self.assertEqual(agents[0]["benchmark_runs"], 3)
         self.assertIsNone(agents[3]["steps_per_wall_second"])
@@ -55,7 +57,8 @@ class AgentCatalogTests(unittest.TestCase):
         entry = {"agent": "agent.py", "config": "weights"}
         self.registry({"orion": {"base": entry, "custom": entry}, "orioncustom": {"safe": entry}})
         catalog = pcla_agents.pcla_catalog(self.root)
-        self.assertEqual([agent["selector"] for agent in catalog["agents"]], ["orioncustom_safe", "impromptu_vla"])
+        self.assertEqual([agent["selector"] for agent in catalog["agents"]],
+                         ["orioncustom_safe", "alpamayo2_edge", "impromptu_vla"])
         self.assertEqual(catalog["unsupported_families"], ["orion"])
         self.assertEqual(pcla_agents.gpu_profile("orion_base")["status"], "unsupported")
 
@@ -74,7 +77,8 @@ class AgentCatalogTests(unittest.TestCase):
         for name in ("model0.ckpt", "model1.ckpt", "seed2.bin"):
             (self.root / name).touch()
         agents = {a["selector"]: a for a in pcla_agents.pcla_catalog(self.root)["agents"]}
-        self.assertEqual(set(agents), {"carl_carl_0", "carl_carl_1", "new_variant_2", "new_variant_9", "impromptu_vla"})
+        self.assertEqual(set(agents), {"carl_carl_0", "carl_carl_1", "new_variant_2", "new_variant_9",
+                                       "alpamayo2_edge", "impromptu_vla"})
         self.assertTrue(agents["carl_carl_0"]["available"])
         self.assertTrue(agents["new_variant_2"]["available"])
         self.assertFalse(agents["new_variant_9"]["available"])
@@ -85,8 +89,8 @@ class AgentCatalogTests(unittest.TestCase):
         self.registry({"lbc": {"lb": entry}})
         with patch.dict("os.environ", {"PCLA_HOME": str(self.root)}):
             catalog = pcla_agents.pcla_catalog(self.root / "missing")
-        self.assertEqual([agent["selector"] for agent in catalog["agents"]], ["impromptu_vla"])
-        self.assertFalse(catalog["agents"][0]["available"])
+        self.assertEqual({agent["selector"] for agent in catalog["agents"]}, {"impromptu_vla", "alpamayo2_edge"})
+        self.assertFalse(any(agent["available"] for agent in catalog["agents"]))
         self.assertIn("missing", catalog["registry_path"])
         self.assertIn("Cannot read PCLA registry", catalog["warnings"][0])
         self.assertEqual(set(catalog["non_rgb_selectors"]), pcla_agents.NON_RGB_PCLA_SELECTORS)
@@ -100,7 +104,7 @@ class AgentCatalogTests(unittest.TestCase):
                 if selector in pcla_agents.NON_RGB_PCLA_SELECTORS:
                     self.assertIs(agent["rgb_camera_inputs"], False)
                     self.assertIn("privileged", agent["camera_note"])
-                elif selector == "impromptu_vla":
+                elif selector in {"impromptu_vla", "alpamayo2_edge"}:
                     self.assertIs(agent["rgb_camera_inputs"], True)
                     self.assertIn("model server", agent["camera_note"])
                 else:
@@ -164,20 +168,29 @@ class AgentCatalogTests(unittest.TestCase):
         self.assertEqual(agents["private_new"]["shared_12gb"], "unknown")
         json.dumps(catalog, allow_nan=False)
 
-    def test_impromptu_builtin_is_present_without_registry_or_host(self):
+    def test_builtins_are_present_without_registry_or_host(self):
         with patch.object(pcla_agents, "_registry_root", return_value=None):
             catalog = pcla_agents.pcla_catalog()
-        self.assertEqual([entry["selector"] for entry in catalog["agents"]], ["impromptu_vla"])
-        entry = catalog["agents"][0]
+        agents = {entry["selector"]: entry for entry in catalog["agents"]}
+        self.assertEqual(set(agents), {"impromptu_vla", "alpamayo2_edge"})
+        for entry in agents.values():
+            self.assertFalse(entry["available"])
+            self.assertEqual(entry["group"], "unavailable")
+            self.assertIn("PCLA.py sensor host is missing", entry["note"])
+            self.assertIn("no CARLA performance benchmark", entry["note"])
+            self.assertTrue(entry["rgb_camera_inputs"])
+            self.assertNotIn("Custom agent", entry["gpu"]["note"])
+        entry = agents["impromptu_vla"]
         self.assertEqual(entry["label"], "Impromptu VLA 3B — experimental CARLA adapter")
-        self.assertFalse(entry["available"])
-        self.assertEqual(entry["group"], "unavailable")
-        self.assertIn("PCLA.py sensor host is missing", entry["note"])
         self.assertIn("separately configured model-server endpoint", entry["note"])
         self.assertIn("NeuroNCAP", entry["note"])
-        self.assertIn("no CARLA performance benchmark", entry["note"])
-        self.assertTrue(entry["rgb_camera_inputs"])
-        self.assertNotIn("Custom agent", entry["gpu"]["note"])
+        entry = agents["alpamayo2_edge"]
+        self.assertIn("NVIDIA Alpamayo 2 Edge", entry["label"])
+        self.assertIn("six cameras", entry["note"])
+        self.assertIn("16 GB", entry["gpu"]["requirement"])
+        self.assertIn("12.06 GiB", entry["gpu"]["note"])
+        self.assertEqual(entry["gpu"]["shared_12gb"], "not_recommended")
+        self.assertEqual(entry["gpu"]["source"], "https://huggingface.co/nvidia/Alpamayo2-Edge")
 
     def test_impromptu_host_presence_does_not_claim_model_readiness_or_benchmark(self):
         (self.root / "PCLA.py").touch()
@@ -198,19 +211,22 @@ class AgentCatalogTests(unittest.TestCase):
         self.assertEqual(gpu["source"], "https://github.com/ahydchh/Impromptu-VLA")
         self.assertIn("3B_AD_finetune", gpu["weights_source"])
 
-    def test_impromptu_builtin_cannot_be_overridden_or_ranked_by_external_metadata(self):
+    def test_builtins_cannot_be_overridden_or_ranked_by_external_metadata(self):
         (self.root / "PCLA.py").touch()
-        self.registry({"impromptu": {"vla": {"agent": "absent.py", "config": "absent"}}})
+        assets = {"agent": "absent.py", "config": "absent"}
+        self.registry({"impromptu": {"vla": assets}, "alpamayo2": {"edge": assets}})
         benchmark = self.root / "benchmark.json"
+        saved = {"status": "finished", "total_steps": 100, "total_loop_s": 1, "n_runs": 1}
         benchmark.write_text(json.dumps({"source_directory": "fixture", "agents": {
-            "impromptu_vla": {"status": "finished", "total_steps": 100, "total_loop_s": 1, "n_runs": 1}}}))
+            "impromptu_vla": saved, "alpamayo2_edge": saved}}))
         catalog = pcla_agents.pcla_catalog(self.root, benchmark_path=benchmark)
-        self.assertEqual(len(catalog["agents"]), 1)
-        entry = catalog["agents"][0]
-        self.assertTrue(entry["builtin"])
-        self.assertTrue(entry["available"])
-        self.assertEqual(entry["group"], "unbenchmarked")
-        self.assertIsNone(entry["steps_per_wall_second"])
+        self.assertCountEqual([entry["selector"] for entry in catalog["agents"]], ["impromptu_vla", "alpamayo2_edge"])
+        for entry in catalog["agents"]:
+            self.assertTrue(entry["builtin"])
+            self.assertTrue(entry["available"])
+            self.assertEqual(entry["group"], "unbenchmarked")
+            self.assertIsNone(entry["steps_per_wall_second"])
+            self.assertIn("model readiness has not been checked", entry["note"])
 
 
 class ControlProfileTests(unittest.TestCase):

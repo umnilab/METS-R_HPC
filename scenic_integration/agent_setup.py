@@ -298,15 +298,21 @@ def native_agent_imports(pcla_cls, selector: str):
             f"Missing installed {family} assets for {selector}: {', '.join(missing)}"
         )
 
-    owns_watchdog = "PCLA_WATCHDOG_SEC" not in os.environ
-    if owns_watchdog:
-        os.environ["PCLA_WATCHDOG_SEC"] = "900"
+    defaults = {"PCLA_WATCHDOG_SEC": "900"}
+    if family == "lmdrive":
+        # LMDrive's original PID uses the first 0.5 s waypoint interval.
+        # PCLA's optional recovery mode can replace it with a faster later
+        # interval, even at a predicted stop. Select the upstream PID at setup.
+        defaults["PCLA_LMDRIVE_CONTROLLER"] = "upstream"
+    scoped = {key: value for key, value in defaults.items() if key not in os.environ}
     try:
+        os.environ.update(scoped)
         with agent_imports(*agent_import_directories(agent_dir)), \
                 lmdrive_inference_imports(agent_dir), \
                 agent_config_paths(pcla_cls, root, agent_file, selector=selector), \
                 lmdrive_sensor_attributes(pcla_cls, selector):
             yield
     finally:
-        if owns_watchdog and os.environ.get("PCLA_WATCHDOG_SEC") == "900":
-            os.environ.pop("PCLA_WATCHDOG_SEC", None)
+        for key, value in scoped.items():
+            if os.environ.get(key) == value:
+                os.environ.pop(key, None)

@@ -390,6 +390,18 @@ class ServingModelTests(unittest.TestCase):
                     patch.object(serving, "ImpromptuServer"), patch("builtins.print"):
                 self.assertEqual(serving.main(["--model-path", "/local/checkpoint", *arguments]), 0)
                 self.assertEqual(backend.call_args.kwargs["dtype"], expected)
+                self.assertEqual(backend.call_args.args[0], Path("/local/checkpoint"))
+
+    def test_default_download_and_serving_locations_match(self):
+        weights = Path(__file__).resolve().parents[3] / "pretrained_weight"
+        with patch.object(serving, "download_model") as download, \
+                patch.object(serving, "TransformersBackend") as backend, \
+                patch.object(serving, "ImpromptuServer"), patch("builtins.print"):
+            self.assertEqual(serving.main(["--download-model"]), 0)
+            backend.assert_not_called()
+            self.assertEqual(serving.main([]), 0)
+        download.assert_called_once_with(weights)
+        self.assertEqual(backend.call_args.args[0], weights / "3B_AD_finetune")
 
     def test_real_transformers_greedy_config_validates_without_sampling_warnings(self):
         try:

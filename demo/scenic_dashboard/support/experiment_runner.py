@@ -745,7 +745,9 @@ def _runtime_types(cosim_runtime: Any):
             from utils.dashboard.telemetry import ego_telemetry
 
             ego, _ = self._ego()
-            return ego_telemetry(actor, ego, agent_name=getattr(self.args, "pcla_agent", None))
+            diagnostic = getattr(self, "driving_diagnostics", None)
+            return ego_telemetry(actor, ego, agent_name=getattr(self.args, "pcla_agent", None),
+                                 diagnostic_tracking=getattr(diagnostic, "latest_tracking", None))
 
         def _outcome(self):
             diagnostic = getattr(self, "driving_diagnostics", None)
@@ -1290,12 +1292,12 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runti
         if runtime is not None:
             runtime.agent_input_contract = getattr(pcla, "_pcla_input_contract", {})
             runtime.agent_startup_seconds = dict(getattr(pcla, "_pcla_startup_timings", {}))
-        if agent_type == "impromptu_vla" and runtime is not None:
+        if agent_type in ("impromptu_vla", "alpamayo2_edge") and runtime is not None:
             run_base = getattr(runtime, "run_base", None)
             if run_base is not None:
                 try:
                     pcla.agent_instance.set_audit_path(
-                        Path(run_base).with_name(Path(run_base).name + "_impromptu_vla.jsonl"))
+                        Path(run_base).with_name(Path(run_base).name + f"_{agent_type}.jsonl"))
                 except Exception:
                     pcla.cleanup(destroy_vehicle=False)
                     raise
@@ -1405,7 +1407,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
     restore_route_planner_cache = lambda: None
     restore_polygon_sampling = lambda: None
     restore_destination_routing = lambda: None
-    restore_impromptu_settings = lambda: None
+    restore_model_settings = lambda: None
     completed = total = 0
     cancel_path = session_dir / "cancel.requested"
     startup_timings = StartupTimings(session_dir / "startup_timings.json")
@@ -1454,14 +1456,18 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                     f"{label} map is missing: {map_path}. Select the Town12 OpenDRIVE/SUMO "
                     "pair matching your CARLA server in the dashboard connection settings."
                 )
+        selector = config["scenic"].get("pcla_agent")
         if (config["scenic"]["ego_controller"] == "pcla"
-                and config["scenic"]["pcla_agent"] == "impromptu_vla"):
-            from scenic_integration.impromptu_vla import install_settings, preflight
-
-            startup_stage("Checking the Impromptu VLA model server")
-            settings = config.get("impromptu_vla", {})
-            restore_impromptu_settings = install_settings(settings)
-            _atomic_json(session_dir / "impromptu_vla.json", preflight(settings))
+                and selector in ("impromptu_vla", "alpamayo2_edge")):
+            if selector == "alpamayo2_edge":
+                from scenic_integration import alpamayo2_edge as adapter
+                startup_stage("Checking the Alpamayo 2 Edge model server")
+            else:
+                from scenic_integration import impromptu_vla as adapter
+                startup_stage("Checking the Impromptu VLA model server")
+            settings = config.get(selector, {})
+            restore_model_settings = adapter.install_settings(settings)
+            _atomic_json(session_dir / f"{selector}.json", adapter.preflight(settings))
         import scenic
         from scenic import setDebuggingOptions
         from scenic.core.utils import setSeed
@@ -1787,7 +1793,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
                 except Exception:
                     traceback.print_exc()
             restore_hooks()
-            restore_impromptu_settings()
+            restore_model_settings()
             restore_destination_routing()
             restore_agent_startup()
             restore_carla_map_cache()

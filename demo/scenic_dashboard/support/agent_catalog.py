@@ -39,6 +39,12 @@ def unsupported_agent_error(selector: str) -> str:
 
 
 _GPU_NOTES = {
+    "alpamayo2": (
+        "https://huggingface.co/nvidia/Alpamayo2-Edge",
+        "NVIDIA reports 12.06 GiB peak process memory on an H100 with BF16, FlashAttention 2 "
+        "and six trajectory candidates. The dashboard adapter's peak is unmeasured. "
+        "Allow separate memory for CARLA and the six RGB cameras.",
+    ),
     "impromptu": ("https://github.com/ahydchh/Impromptu-VLA", "Requires a separately configured model server and the 3B_AD_finetune checkpoint. Published safetensor weights total about 7.51 GB (6.99 GiB); this is file storage, not peak inference VRAM. Add vision activations, generation cache, server workspaces and CARLA if sharing a GPU. A shared 12 GB fit is unverified."),
     "carl": ("https://github.com/autonomousvision/CaRL", "CaRL/Roach are useful first candidates to profile; privileged BEV inputs do not support camera attacks."),
     "plant2": ("https://github.com/autonomousvision/plant2", "Privileged planner; profile map rasterization and model memory together."),
@@ -90,6 +96,9 @@ def gpu_profile(selector: str) -> dict[str, Any]:
     elif family == "impromptu":
         result.update(requirement="Separate CUDA model server; peak VRAM unmeasured",
                       weights_source="https://huggingface.co/aaaaaap/ImpromptuVLAModel/tree/main/3B_AD_finetune")
+    elif family == "alpamayo2":
+        result.update(requirement="Separate CUDA model server. NVIDIA recommends at least 16 GB for its test setup.",
+                      shared_12gb="not_recommended", weights_source=source)
     return result
 
 
@@ -128,8 +137,8 @@ _CAVEAT = (
     "asset checks only establish that its referenced agent/config paths exist, "
     "not that every dependency or weight is ready. Autoware requires a separate "
     "ROS 2/Docker setup and is excluded. Orion is unsupported and excluded. "
-    "Impromptu VLA is an experimental CARLA adapter with no CARLA performance "
-    "benchmark; its model server and checkpoint require separate setup. "
+    "Impromptu VLA and Alpamayo 2 Edge are experimental CARLA adapters. Each "
+    "requires a separate model server and checkpoint. "
     "Other custom selectors remain accepted."
 )
 
@@ -144,23 +153,38 @@ def _registry_root(pcla_dir: str | Path | None) -> Path | None:
     return None
 
 
-def _impromptu_catalog_entry(root: Path | None) -> dict[str, Any]:
+_BUILTIN_ADAPTERS = {
+    "impromptu_vla": (
+        "Impromptu VLA 3B",
+        "Requires a separately configured model-server endpoint and the 3B_AD_finetune checkpoint. "
+        "Upstream closed-loop evaluation uses NeuroNCAP.",
+    ),
+    "alpamayo2_edge": (
+        "NVIDIA Alpamayo 2 Edge",
+        "Requires a separate model server running nvidia/Alpamayo2-Edge. "
+        "The agent needs two seconds of images from six cameras and CARLA ego poses. "
+        "A settled rolling start can take up to five seconds. "
+        "Speedometer, GNSS and IMU spoofing have no effect.",
+    ),
+}
+
+
+def _builtin_catalog_entry(root: Path | None, selector: str) -> dict[str, Any]:
     """Report adapter/host presence separately from model-server readiness."""
+    name, description = _BUILTIN_ADAPTERS[selector]
     host_available = root is not None and (root / "PCLA.py").is_file()
     host_note = ("PCLA sensor host found; model readiness has not been checked. " if host_available else
                  "PCLA.py sensor host is missing; configure the PCLA directory. ")
     return {
-        "selector": "impromptu_vla",
-        "label": "Impromptu VLA 3B — experimental CARLA adapter",
+        "selector": selector,
+        "label": f"{name} — experimental CARLA adapter",
         "group": "unbenchmarked" if host_available else "unavailable",
         "steps_per_wall_second": None, "benchmark_runs": 0,
         "available": host_available, "builtin": True,
-        "note": (host_note + "Requires a separately configured model-server endpoint and the "
-                 "3B_AD_finetune checkpoint. Upstream closed-loop evaluation uses NeuroNCAP; "
-                 "this CARLA adapter is experimental and has no CARLA performance benchmark."),
+        "note": host_note + description + " This adapter has no CARLA performance benchmark.",
         "rgb_camera_inputs": True,
-        "camera_note": "Uses RGB camera input; camera attacks modify the image sent to the model server.",
-        "gpu": gpu_profile("impromptu_vla"),
+        "camera_note": "Camera attacks modify the RGB images sent to the model server.",
+        "gpu": gpu_profile(selector),
     }
 
 
@@ -171,8 +195,10 @@ def pcla_catalog(pcla_dir: str | Path | None = None, *,
     A supplied directory is authoritative. Missing/invalid registries yield a
     warning while retaining built-in adapters and configured custom values.
     """
+    root = _registry_root(pcla_dir)
     result: dict[str, Any] = {
-        "agents": [], "method": _METHOD, "scope": _SCOPE, "caveat": _CAVEAT,
+        "agents": [_builtin_catalog_entry(root, selector) for selector in _BUILTIN_ADAPTERS],
+        "method": _METHOD, "scope": _SCOPE, "caveat": _CAVEAT,
         "source": "", "registry_path": None, "warnings": [],
         "non_rgb_selectors": sorted(NON_RGB_PCLA_SELECTORS),
         "unsupported_families": sorted(UNSUPPORTED_AGENT_FAMILIES),
@@ -191,8 +217,6 @@ def pcla_catalog(pcla_dir: str | Path | None = None, *,
         result["source"] = ""
         result["warnings"].append(f"Saved benchmark unavailable: {exc}")
 
-    root = _registry_root(pcla_dir)
-    result["agents"].append(_impromptu_catalog_entry(root))
     if root is None:
         result["warnings"].append("PCLA registry not found. Set the PCLA directory and refresh the agent list.")
         return result
@@ -207,7 +231,7 @@ def pcla_catalog(pcla_dir: str | Path | None = None, *,
         return result
 
     for selector, entry in registry.items():
-        if selector == "impromptu_vla" or unsupported_agent_error(selector):
+        if selector in _BUILTIN_ADAPTERS or unsupported_agent_error(selector):
             continue
         saved = measurements.get(selector, {})
         rate = None

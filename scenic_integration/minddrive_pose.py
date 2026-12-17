@@ -24,7 +24,12 @@ from .minddrive_projection import (
 
 MODE_ENV = "METSR_MINDDRIVE_POSE"
 MODES = ("native", "gnss_lidar_origin")
-_RUN_STEP_AST = "9ee84202683a5f1f1df1476f28a68148b3977c2e04b970553bb90f88e1a4c0ca"
+# PCLA 36faec2 adds only a post-control _record_diagnostics call to the
+# audited run_step. Keep both exact bodies subject to live-code verification.
+_RUN_STEP_AST_HASHES = (
+    "9ee84202683a5f1f1df1476f28a68148b3977c2e04b970553bb90f88e1a4c0ca",
+    "0bfa96831278a8eb3e70f9189c34213a8079c4656ce94427a9b7a7c8431bc4ee",
+)
 _MARKER = "_metsr_minddrive_pose_restore"
 _MISSING = object()
 
@@ -42,7 +47,7 @@ def _verify_native(method):
         raise RuntimeError("Unsupported MindDrive pose: unexpected run_step structure")
     module.body[0].decorator_list = []
     digest = _ast_hash(module.body[0])
-    if digest != _RUN_STEP_AST:
+    if digest not in _RUN_STEP_AST_HASHES:
         raise RuntimeError(f"Unsupported MindDrive pose run_step AST {digest}; use native mode")
     module, _ = _method_context(module, function)
     compiled = compile(module, function.__code__.co_filename, "exec",

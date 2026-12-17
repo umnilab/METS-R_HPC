@@ -34,6 +34,7 @@ from scenic_integration.config import (  # noqa: E402
     SAFETY_SCENARIOS, SECURITY_SCENARIOS, resolve_test_parameters, validate_test_modes,
 )
 from scenic_integration.demand import demand_budget  # noqa: E402
+from scenic_integration import alpamayo2_edge  # noqa: E402
 from scenic_integration.impromptu_vla import (  # noqa: E402
     DEFAULT_SETTINGS as IMPROMPTU_DEFAULTS, validate_settings as validate_impromptu_settings,
 )
@@ -101,6 +102,7 @@ def default_config() -> dict[str, Any]:
         "diagnostics": {"enabled": False, "sample_hz": 5.0},
         "performance": {"live_visuals": True, "display_hz": 2.0, "camera_hz": 10.0},
         "impromptu_vla": deepcopy(IMPROMPTU_DEFAULTS),
+        "alpamayo2_edge": deepcopy(alpamayo2_edge.DEFAULT_SETTINGS),
         "connection": {
             "carla_host": "127.0.0.1", "carla_port": 2000, "carla_timeout_s": 300.0,
             "metsr_host": "localhost", "metsr_port": 4000,
@@ -192,6 +194,7 @@ def validate_config(raw: dict) -> dict:
     if "live_v2x" not in raw.get("dashboard", {}):
         config["dashboard"]["live_v2x"] = config["v2x"]["enabled"]
     config["impromptu_vla"] = validate_impromptu_settings(config["impromptu_vla"])
+    config["alpamayo2_edge"] = alpamayo2_edge.validate_settings(config["alpamayo2_edge"])
     scenic, exp, conn = (config[name] for name in ("scenic", "experiment", "connection"))
     _number(exp["free_flow_speed_mps"], "free_flow_speed_mps", positive=True)
     v2x, recording = config["v2x"], config["recording"]
@@ -258,6 +261,16 @@ def validate_config(raw: dict) -> dict:
         if (scenic["pcla_agent"] == "impromptu_vla"
                 and config["impromptu_vla"]["inference_interval_s"] < scenic["timestep"]):
             raise ValueError("Impromptu-VLA inference_interval_s must be at least the simulation timestep")
+        if scenic["pcla_agent"] == "alpamayo2_edge":
+            alpamayo2_edge.ticks_per_sample(scenic["timestep"])
+            model = config["alpamayo2_edge"]
+            if model["warmup_mode"] == "settled" and model["warmup_speed_mps"] > 0 and scenic["length"] <= 5:
+                raise ValueError("Alpamayo 2 Edge needs a run longer than 5 seconds to allow for a settled warm-up")
+            if scenic["length"] <= 2:
+                raise ValueError("Alpamayo 2 Edge needs a run longer than 2 seconds to collect camera history")
+            if scenic["security_scenario"] == "sensor_spoofing":
+                raise ValueError("Alpamayo 2 Edge uses CARLA poses and cameras only. "
+                                 "Speedometer, GNSS and IMU spoofing are unsupported.")
     profile = control_profile(scenic["pcla_agent"]) if scenic["ego_controller"] == "pcla" else None
     if profile and not math.isclose(scenic["timestep"], profile.timestep, rel_tol=0, abs_tol=1e-9):
         raise ValueError(f"{scenic['pcla_agent']} requires a {profile.timestep:g}-second timestep "

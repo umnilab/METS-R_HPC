@@ -48,6 +48,16 @@ and running without Kafka.
 | Connect another simulator or service | [CARLA and Scenic](docs/carla.md) · [Kafka and V2X](docs/v2x.md) |
 | Extend the client or run tests | [Development](docs/development.md) |
 
+## Local model weights
+
+Keep each local checkpoint, including its tokenizer and configuration, in a
+separate folder under `pretrained_weight/`. Git tracks only the empty directory
+placeholder. The Scenic dashboard uses
+[`pretrained_weight/Alpamayo2-Edge/`](demo/scenic_dashboard/README.md#nvidia-alpamayo-2-edge)
+and [`pretrained_weight/3B_AD_finetune/`](demo/scenic_dashboard/README.md#impromptu-vla-experimental-carla-adapter).
+An existing InternVL2-1B checkpoint belongs in `pretrained_weight/InternVL2-1B/`.
+Simulation logs and results go in `output/`.
+
 ## License
 
 Copyright © 2026 UMNILAB. Licensed under [Creative Commons Attribution 4.0 International](LICENSE).

@@ -1,4 +1,4 @@
-"""Instance-local corrections for controlled Scenic dashboard PCLA experiments.
+"""Instance-local compatibility settings for Scenic and PCLA experiments.
 
 The installed LMDrive agent injects misleading navigation independently of the
 experiment's threat setting. SimLingo and TFv4/TFv5 store a startup brake for
@@ -8,7 +8,9 @@ sensor processing, and inference cadence; they do not edit the PCLA checkout.
 
 from collections import deque
 from functools import wraps
+import inspect
 import math
+import re
 from typing import Any
 
 
@@ -88,6 +90,44 @@ def _disable_misleading_navigation(agent: Any, selector: str) -> None:
         agent.curr_instruction = ""
 
 
+def _correct_lmdrive_overlay(agent: Any) -> bool:
+    """Repair swapped captions in affected LMDrive displays and saved JPEGs."""
+    import ast
+    import textwrap
+
+    display = getattr(agent, "_hic", None)
+    render = getattr(display, "run_interface", None)
+    if not callable(render):
+        return False
+    # Match only the offending assignment. A fixed upstream checkout or an
+    # unknown implementation must pass through without a second swap.
+    try:
+        source = inspect.getsource(inspect.unwrap(agent.run_step))
+        tree = ast.parse(textwrap.dedent(source))
+    except (AttributeError, OSError, SyntaxError, TypeError, ValueError):
+        return False
+    broken = ast.parse(
+        "display_data['meta_control'] = 'Throttle: %.2f. Steer: %.2f. Brake: %.2f' "
+        "% (control.steer, control.throttle, control.brake)"
+    ).body[0]
+    if not any(ast.dump(node) == ast.dump(broken)
+               for node in ast.walk(tree) if isinstance(node, ast.Assign)):
+        return False
+    caption = re.compile(r"Throttle: (-?\d+\.\d{2})\. Steer: (-?\d+\.\d{2})\. Brake: (-?\d+\.\d{2})")
+
+    @wraps(render)
+    def corrected(input_data):
+        label = input_data.get("meta_control")
+        match = caption.fullmatch(label) if isinstance(label, str) else None
+        if match:
+            steer, throttle, brake = match.groups()
+            input_data = dict(input_data, meta_control=f"Throttle: {throttle}. Steer: {steer}. Brake: {brake}")
+        return render(input_data)
+
+    display.run_interface = corrected
+    return True
+
+
 def configure_agent(agent: Any, selector: str) -> dict[str, Any]:
     """Configure only this Scenic dashboard agent, returning JSON-safe correction metadata.
 
@@ -134,6 +174,8 @@ def configure_agent(agent: Any, selector: str) -> dict[str, Any]:
 
         agent._init = initialize_without_misleading
         profile["misleading_navigation_disabled"] = True
+        profile["controller_mode"] = getattr(agent, "controller_mode", "unreported")
+        profile["control_overlay_corrected"] = _correct_lmdrive_overlay(agent)
     elif selector == "tfv6_visiononly":
         config = getattr(agent, "training_config", None)
         if str(getattr(config, "torch_float_type", None)) != "torch.float16":

@@ -34,6 +34,7 @@ import warnings
 MODEL_REPOSITORY = "aaaaaap/ImpromptuVLAModel"
 MODEL_REVISION = "33aa6f34af6eb2ed81d8148c7dfc32c81471caa4"
 MODEL_SUBFOLDER = "3B_AD_finetune"
+WEIGHTS_DIR = Path(__file__).resolve().parents[2] / "pretrained_weight"
 DEFAULT_MODEL_NAME = "impromptu-vla-3b"
 DEFAULT_MAX_IMAGE_PIXELS = 262144
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
@@ -508,9 +509,10 @@ def download_model(directory: Path) -> Path:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model-path", type=Path, help="Local 3B_AD_finetune checkpoint directory.")
-    parser.add_argument("--download-model", type=Path,
-                        help="Download only pinned 3B inference files to this directory, then exit.")
+    parser.add_argument("--model-path", type=Path,
+                        help=f"Local checkpoint directory (default: {WEIGHTS_DIR / MODEL_SUBFOLDER}).")
+    parser.add_argument("--download-model", type=Path, nargs="?", const=WEIGHTS_DIR,
+                        help=f"Download pinned 3B inference files and exit (default directory: {WEIGHTS_DIR}).")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8010)
     parser.add_argument("--model-name", default=DEFAULT_MODEL_NAME)
@@ -522,8 +524,6 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.download_model is not None and args.model_path is not None:
         parser.error("Use --download-model separately from --model-path.")
-    if args.download_model is None and args.model_path is None:
-        parser.error("Serving requires --model-path; use --download-model for an explicit download.")
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535.")
     if not 28 * 28 <= args.max_image_pixels <= 1024 * 1024:
@@ -537,7 +537,8 @@ def main(argv=None) -> int:
             return 0
         if args.load_in_4bit:
             print("Experimental NF4 mode: model quality and GPU memory use require local validation.", flush=True)
-        backend = TransformersBackend(args.model_path, max_image_pixels=args.max_image_pixels,
+        model_path = args.model_path or WEIGHTS_DIR / MODEL_SUBFOLDER
+        backend = TransformersBackend(model_path, max_image_pixels=args.max_image_pixels,
                                       load_in_4bit=args.load_in_4bit, dtype=args.dtype)
         with ImpromptuServer((args.host, args.port), backend, model_name=args.model_name,
                              max_image_pixels=args.max_image_pixels) as server:

@@ -1,6 +1,7 @@
 """Native policy observations preserve execution and bound copied predictions."""
 import ast
 from collections import deque
+from contextlib import nullcontext
 import importlib.util
 import json
 import os
@@ -365,6 +366,106 @@ class PolicyDiagnosticsTests(unittest.TestCase):
         self.assertEqual(prediction["points"], [[50, 60], [52, 61]])
         restore()
 
+    def test_alpamayo_tracks_an_older_world_plan_against_current_route_and_control(self):
+        navigation = dict(status="approaching", progress_m=18., route_error_m=.6, heading_error_deg=-7.,
+                          maneuver="RIGHT", distance_to_maneuver_m=14.)
+        tracking = dict(prediction_frame=100, control_frame=104, plan_age_s=.2, target_forward_m=6.,
+                        target_speed_mps=7.5, navigation_status="approaching",
+                        target_right_m=-.4, requested_steer=-.08, status="tracking", navigation="Turn right in 16m")
+        contract = {"last_carla_frame": 104}
+        agent = SimpleNamespace(_trajectory=[[10., 25.], [15., 26.]], _prediction_time=5.,
+                                navigation_diagnostics=dict(navigation),
+                                latest_tracking=dict(tracking, path_ego_m=object()))
+        request = control(steer=-.08)
+        host = SimpleNamespace(agent_instance=agent, get_action=lambda: request, _pcla_input_contract=contract)
+        records = []
+        restore = install_policy_diagnostics(host, "alpamayo2_edge", records.append)
+        try:
+            self.assertIs(host.get_action(), request)
+            contract["last_carla_frame"] = 105
+            agent.navigation_diagnostics.update(status="off_route", distance_to_maneuver_m=None)
+            agent.latest_tracking.update(requested_steer=.7)
+            host.get_action()  # Previous tracking data must not appear as a new control.
+            contract["last_carla_frame"] = 106
+            agent.latest_tracking.update(control_frame=106, steering_mode="curvature", pursuit_steer=-.055)
+            host.get_action()
+            contract["last_carla_frame"] = 107
+            agent.latest_tracking = agent._trajectory = None
+            agent.navigation_diagnostics = {"status": "finished", "route_error_m": float("nan")}
+            host.get_action()
+        finally:
+            restore()
+        first, stale, curvature, finished = records
+        self.assertEqual(curvature["stages"][0]["steering_mode"], "curvature")
+        self.assertEqual(curvature["stages"][0]["pursuit_steer"], -.055)
+        self.assertEqual(first["navigation"], navigation)
+        self.assertEqual(first["stages"], [dict(stage="trajectory_tracking", **tracking)])
+        self.assertIsInstance(first["stages"][0]["control_frame"], int)
+        self.assertEqual(first["requested_control"]["steer"], -.08)
+        self.assertEqual(first["predictions"][0]["frame"], "carla_world")
+        self.assertEqual(first["predictions"][0]["points"], [[10., 25.], [15., 26.]])
+        self.assertEqual(stale["navigation"]["status"], "off_route")
+        self.assertIsNone(stale["navigation"]["distance_to_maneuver_m"])
+        self.assertEqual(stale["stages"], [])
+        self.assertEqual(finished["navigation"]["status"], "finished")
+        self.assertIsNone(finished["navigation"]["route_error_m"])
+        self.assertEqual(finished["predictions"], [])
+        self.assertEqual(finished["stages"], [])
+        json.dumps(records, allow_nan=False)
+
+    def test_lmdrive_records_navigation_during_reuse_without_repeating_model_output(self):
+        shared = control(steer=.16)
+        tick = Mock(side_effect=[dict(next_command=2, target_point=[1, -4]),
+                                 dict(next_command=4, target_point=[0, -5]), {}])
+        metadata = dict(angle=.1, aim=(.5, 2), speed=.05, desired_speed=2.,
+                        raw_desired_speed=.02, speed_boost_applied=True, controller_mode="pcla")
+        pid = Mock(return_value=(.2, .4, 0, metadata))
+        agent = SimpleNamespace(tick=tick, control_pid=pid, curr_instruction="Turn right")
+        contract = {"last_carla_frame": 100}
+
+        def action():
+            agent.tick()
+            if contract["last_carla_frame"] == 100:
+                agent.control_pid(waypoints=Array([[.25, -1], [.75, -3]]), velocity=.05)
+            return shared if contract["last_carla_frame"] < 102 else control(steer=.16)
+
+        records = []
+        host = SimpleNamespace(agent_instance=agent, get_action=action, _pcla_input_contract=contract)
+        restore = install_policy_diagnostics(host, "lmdrive_llama", records.append)
+        try:
+            for frame in (100, 101, 102):
+                contract["last_carla_frame"] = frame
+                if frame < 102:
+                    self.assertIs(host.get_action(), shared)
+                else:
+                    self.assertIsNot(host.get_action(), shared)
+        finally:
+            restore()
+        first, held, equal_but_new = records
+        self.assertEqual(first["navigation"]["instruction_input"], "Turn right")
+        self.assertEqual(first["navigation"]["target_point_native"], [1, -4])
+        self.assertEqual(first["predictions"][0]["axes"], ["right", "backward"])
+        self.assertEqual(first["predictions"][0]["points"], [[.25, -1], [.75, -3]])
+        stage = first["stages"][0]
+        self.assertEqual(stage["aim_axes"], ["right", "forward"])
+        self.assertEqual(stage["raw_target_speed_mps"], .02)
+        self.assertTrue(stage["speed_boost_applied"])
+        self.assertEqual(stage["controller_mode"], "pcla")
+        self.assertEqual(stage["output"]["steer"], .2)
+        self.assertEqual(first["requested_control"]["steer"], .16)
+        self.assertEqual(held["navigation"]["command_next"], 4)
+        self.assertNotIn("instruction_input", held["navigation"])
+        self.assertEqual(held["predictions"], [])
+        self.assertEqual(held["stages"], [])
+        self.assertTrue(held["reused_previous_control"])
+        self.assertEqual(held["control_prediction_frame"], 100)
+        self.assertFalse(equal_but_new["reused_previous_control"])
+        self.assertIsNone(equal_but_new["control_prediction_frame"])
+        self.assertIs(agent.tick, tick)
+        self.assertIs(agent.control_pid, pid)
+        pid.assert_called_once()
+        json.dumps(records, allow_nan=False)
+
     def test_minddrive_pid_metadata_retains_native_units_and_speed_error(self):
         metadata = dict(desired_speed=4., speed=1.5, delta=.25,
                         angle=.2, angle_target=-.3, angle_final=.2, angle_last=.1,
@@ -392,6 +493,7 @@ class PolicyDiagnosticsTests(unittest.TestCase):
         self.assertEqual(stage["target_speed_mps"], 4.)
         self.assertEqual(stage["clipped_speed_error_mps"], .25)
         self.assertEqual(stage["aim_native"], [.5, 3.5])
+        self.assertEqual(stage["aim_axes"], ["right", "forward"])
         self.assertEqual(stage["target_native"], [-2., 8.])
         native_pid.assert_called_once()
 
@@ -571,6 +673,11 @@ class PolicyDiagnosticsTests(unittest.TestCase):
 
 _NATIVE_ROOTS = [Path(value) for value in (os.environ.get("PCLA_HOME"),
                                          "D:/git/PCLA", "/mnt/d/git/PCLA") if value]
+_LMDRIVE_AGENT = next(
+    (root / "pcla_agents/lmdrive/lmdriver_agent.py" for root in _NATIVE_ROOTS
+     if (root / "pcla_agents/lmdrive/lmdriver_agent.py").is_file()),
+    Path("missing-native-lmdrive-agent"),
+)
 _MINDDRIVE_PID = next(
     (root / "pcla_agents/minddrive/team_code/pid_controller_de.py" for root in _NATIVE_ROOTS
      if (root / "pcla_agents/minddrive/team_code/pid_controller_de.py").is_file()),
@@ -581,6 +688,101 @@ _TFV6_UTILS = next(
      if (root / "pcla_agents/transfuserv6/lead/data_loader/carla_dataset_utils.py").is_file()),
     Path("missing-native-tfv6-utils"),
 )
+
+
+def _load_native_definitions(path, namespace, names, owner=None):
+    """Exercise installed CPU control code without importing a GPU model stack."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    if owner:
+        tree = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner)
+    definitions = [n for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef)) and n.name in names]
+    for node in definitions:
+        node.decorator_list = []
+    exec(compile(ast.Module(body=definitions, type_ignores=[]), str(path), "exec"), namespace)
+
+
+@unittest.skipUnless(_LMDRIVE_AGENT.is_file() and importlib.util.find_spec("numpy"),
+                     "Installed LMDrive source and NumPy are needed")
+class InstalledLMDriveDiagnosticsTests(unittest.TestCase):
+    def test_native_run_step_reflects_forward_axis_scales_steering_and_holds_odd_frames(self):
+        import numpy as np
+        from scenic_integration.agent_compat import configure_agent
+
+        # Replace only the model, sensors, display and tensor transport. The
+        # installed run_step, both PIDs and their config determine the actions.
+        torch = Mock()
+        torch.cuda.amp.autocast.return_value = nullcontext()
+        namespace = dict(np=np, deque=deque, torch=torch, carla=SimpleNamespace(VehicleControl=control),
+                         cv2=Mock(), Image=Mock(), SAVE_PATH=None)
+        _load_native_definitions(_LMDRIVE_AGENT, namespace, ("run_step", "control_pid"), "LMDriveAgent")
+        _load_native_definitions(_LMDRIVE_AGENT.parent / "pid_controller.py", namespace, ("PIDController",))
+        _load_native_definitions(_LMDRIVE_AGENT.parent / "lmdriver_config_llava.py", namespace, ("GlobalConfig",))
+        config = namespace["GlobalConfig"]()
+        pid = namespace["PIDController"]
+        image = np.zeros((1, 1, 3), dtype=np.uint8)
+        tick = dict(speed=np.float64(1.), next_command=2, target_point=[1., -10.], lidar=None, num_points=0,
+                    rgb_front=image, rgb_left=image, rgb_right=image, rgb_rear=image)
+        planner = SimpleNamespace(command2instruct=Mock(return_value="Turn right"), command2mislead=Mock(return_value=""),
+                                  pos2notice=Mock(return_value=""), traffic_notice=Mock(return_value=""))
+        agent = SimpleNamespace(initialized=True, step=18, tick=Mock(return_value=tick), config=config,
+                                turn_controller=pid(config.turn_KP, config.turn_KI, config.turn_KD, config.turn_n),
+                                speed_controller=pid(config.speed_KP, config.speed_KI, config.speed_KD, config.speed_n),
+                                _instruction_planner=planner, _route_planner=SimpleNamespace(route=[]),
+                                curr_instruction="", remaining_misleading_frames=0, agent_use_notice=False,
+                                rgb_front_transform=Mock(), rgb_center_transform=Mock(), rgb_right_transform=Mock(),
+                                rgb_left_transform=Mock(), _hic=Mock(), net=Mock(), update_and_collect=Mock(),
+                                softmax=Mock(return_value=[[1., 0.]]), _record_diagnostics=Mock())
+        agent.control_pid = lambda *args: namespace["control_pid"](agent, *args)
+        agent.run_step = namespace["run_step"]
+        agent._init = Mock()
+        agent.active_misleading_instruction = False
+        render = agent._hic.run_interface
+        configure_agent(agent, "lmdrive_llava")
+
+        def model_output(sign):
+            values = np.array([[sign * .2 * i, -i] for i in range(1, 6)])
+            tensor = Mock(shape=values.shape)
+            tensor.view.return_value = tensor
+            tensor.size.return_value = 5
+            tensor.data.cpu.return_value.numpy.return_value = values
+            tensor.detach.return_value = values
+            tensor.__getitem__ = Mock(side_effect=values.__getitem__)
+            return [tensor], None
+
+        agent.net.side_effect = [model_output(1), model_output(-1)]
+        contract = {}
+        host = SimpleNamespace(agent_instance=agent, _pcla_input_contract=contract,
+                               get_action=lambda: namespace["run_step"](agent, {}, agent.step * .05))
+        records, controls = [], []
+        restore = install_policy_diagnostics(host, "lmdrive_llava", records.append)
+        try:
+            for frame in range(119, 123):
+                contract["last_carla_frame"] = frame
+                controls.append(host.get_action())
+        finally:
+            restore()
+        self.assertEqual(controls[0].brake, 1.)
+        self.assertIsNone(records[0]["control_prediction_frame"])
+        self.assertIs(controls[1], controls[2])
+        self.assertEqual(records[2]["control_prediction_frame"], 120)
+        self.assertEqual(agent.net.call_count, 2)
+        self.assertEqual(render.call_count, 2)
+        for call, cmd in zip(render.call_args_list, (controls[1], controls[3])):
+            self.assertEqual(call.args[0]["meta_control"],
+                             f"Throttle: {cmd.throttle:.2f}. Steer: {cmd.steer:.2f}. Brake: {cmd.brake:.2f}")
+        for sign, index in ((1, 1), (-1, 3)):
+            record = records[index]
+            self.assertEqual(record["diagnostic_errors"], [])
+            self.assertEqual(record["predictions"][0]["points"][0], [sign * .2, -1.])
+            stage = record["stages"][0]
+            self.assertAlmostEqual(stage["aim_native"][0], sign * .3)
+            self.assertAlmostEqual(stage["aim_native"][1], 1.5)
+            self.assertGreater(sign * controls[index].steer, 0.)
+            terms = stage["steer_terms_before_clip"]
+            self.assertEqual(terms["window_samples"], config.turn_n)
+            self.assertAlmostEqual(sum(terms[key] for key in ("proportional", "integral", "derivative")),
+                                   stage["output"]["steer"])
+            self.assertAlmostEqual(controls[index].steer, .8 * stage["output"]["steer"])
 
 
 @unittest.skipUnless(_TFV6_UTILS.is_file() and importlib.util.find_spec("numpy"),
@@ -623,6 +825,92 @@ class InstalledTFv6DiagnosticsTests(unittest.TestCase):
 @unittest.skipUnless(_MINDDRIVE_PID.is_file() and importlib.util.find_spec("numpy"),
                      "Installed MindDrive source and NumPy are needed")
 class InstalledMindDriveDiagnosticsTests(unittest.TestCase):
+    def test_native_road_options_select_the_training_path_heads(self):
+        import warnings
+        import numpy as np
+        root = _MINDDRIVE_PID.parent.parent
+        detector = root / "mmcv/models/detectors/minddrive.py"
+        training = root / "mmcv/datasets/pipelines/transforms_3d.py"
+        if not detector.is_file() or not training.is_file():
+            self.skipTest("MindDrive model and training mappings are needed")
+
+        def mapping(path, name):
+            # Python 3.12 warns on an unrelated regex in the training pipeline.
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="invalid escape sequence", category=SyntaxWarning)
+                tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            return next(ast.literal_eval(node.value) for node in ast.walk(tree)
+                        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == name)
+
+        road_tokens = mapping(detector, "PATH_MAPPING")
+        path_heads = mapping(detector, "self.PA_MAPPING")
+        training_heads = mapping(training, "self.PATH_MAPPING")
+        namespace = dict(np=np)
+        _load_native_definitions(root / "minddrive_agent.py", namespace, ("command2hot",))
+        encode_road = namespace["command2hot"]
+        _load_native_definitions(detector, namespace, ("command2hot",), "Minddrive")
+        for command, token in enumerate(("<turn_left>", "<turn_right>", "<straight>", "<lanefollow>",
+                                         "<change_lane_left>", "<change_lane_right>"), start=1):
+            # RoadOption and path-head indices follow different orders.
+            decoded = road_tokens[int(np.argmax(encode_road(command)))]
+            self.assertEqual(decoded, token)
+            selected = namespace["command2hot"](None, path_heads[decoded])
+            np.testing.assert_array_equal(selected, np.eye(6)[training_heads[token]])
+
+    def test_native_turn_encoders_and_path_sign_with_opposing_navigation_and_speed_targets(self):
+        import numpy as np
+        namespace = dict(np=np, deque=deque)
+        _load_native_definitions(_MINDDRIVE_PID, namespace, ("PID", "PIDController"))
+        _load_native_definitions(_MINDDRIVE_PID.parent.parent / "minddrive_agent.py", namespace,
+                                 ("command2nohot", "command2hot"))
+        for sign, command in ((-1, 1), (1, 2)):
+            self.assertEqual(namespace["command2nohot"](command), command - 1)
+            np.testing.assert_array_equal(namespace["command2hot"](command), np.eye(6)[command - 1])
+            path = np.array([[sign * .2 * i, i] for i in range(1, 7)])
+            speed = path * [-1., 1.]
+            target = np.array([-sign * 3., 8.])
+            pid = namespace["PIDController"]()
+            steer, throttle, brake, metadata = pid.control_pid(path, speed, 1., target)
+            self.assertGreater(sign * steer, 0.)
+            self.assertLess(sign * metadata["angle_target"], 0.)
+            self.assertEqual(metadata["angle_final"], metadata["angle"])
+            self.assertAlmostEqual(metadata["desired_speed"], 2 * np.hypot(.2, 1.))
+            self.assertGreater(throttle, 0.)
+            self.assertFalse(brake)
+
+    def test_native_minddrive_pid_memory_can_oppose_a_small_rightward_aim(self):
+        import numpy as np
+        namespace = dict(np=np, deque=deque)
+        _load_native_definitions(_MINDDRIVE_PID, namespace, ("PID", "PIDController"))
+        pid = namespace["PIDController"]()
+        speed = np.array([[0., 1.], [0., 2.]])
+        target = np.array([0., 8.])
+        left = np.array([[-.3 * i, i] for i in range(1, 7)])
+        right = np.array([[.01 * i, i] for i in range(1, 7)])
+        for _ in range(40):
+            pid.control_pid(left, speed, 1., target)
+
+        def action():
+            steer, throttle, brake, _ = pid.control_pid(right, speed, 1., target)
+            return control(steer=steer, throttle=throttle, brake=brake)
+
+        records = []
+        host = SimpleNamespace(get_action=action, agent_instance=SimpleNamespace(pidcontroller=pid))
+        restore = install_policy_diagnostics(host, "minddrive_3b", records.append)
+        try:
+            host.get_action()
+            request = host.get_action()
+        finally:
+            restore()
+        stage = records[-1]["stages"][0]
+        terms = stage["steer_terms_before_clip"]
+        self.assertGreater(stage["aim_native"][0], 0.)
+        self.assertGreater(terms["proportional"], 0.)
+        self.assertLess(terms["integral"], -terms["proportional"])
+        self.assertAlmostEqual(terms["derivative"], 0.)
+        self.assertLess(request.steer, 0.)
+        self.assertAlmostEqual(terms["proportional"] + terms["integral"], request.steer)
+
     def test_actual_native_tick_and_planner_keep_current_and_near_commands_distinct(self):
         import math
         import numpy as np

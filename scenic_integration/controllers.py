@@ -83,6 +83,13 @@ def _install_policy_inputs(pcla, contract, *, timestep_s=None):
     from .tfv6_stop_recovery import install_tfv6_stop_recovery
 
     try:
+        # Direct Scenic and standalone PCLA runs must use the same route
+        # instructions as dashboard runs. The dashboard may call this again.
+        selector = contract.get("selector", "")
+        if selector.startswith("lmdrive_") and getattr(pcla, "agent_instance", None) is not None:
+            from .agent_compat import configure_agent
+
+            contract["lmdrive"] = configure_agent(pcla.agent_instance, selector)
         # The provider wrapper captures the requested frame before native
         # get_action updates GameTime and asks the interface for observations.
         install_provider_tick(pcla, contract)
@@ -108,11 +115,13 @@ def _construct_pcla(pcla_class, agent_type, actor, route, client):
     from .agent_text import install_generated_text_hook
 
     contract = validate_world_contract(agent_type, client, actor)
-    if agent_type == "impromptu_vla":
-        from .impromptu_vla import create_impromptu_pcla
-        pcla = create_impromptu_pcla(pcla_class, actor, route, client)
-        # This bridge supports the caller's fixed step rather than imposing a
-        # native model clock. Read its actual period once during construction.
+    if agent_type in ("impromptu_vla", "alpamayo2_edge"):
+        if agent_type == "alpamayo2_edge":
+            from .alpamayo2_edge import create_alpamayo_pcla as create_adapter
+        else:
+            from .impromptu_vla import create_impromptu_pcla as create_adapter
+        pcla = create_adapter(pcla_class, actor, route, client)
+        # The remote policies sample the caller's fixed-step camera stream.
         try:
             settings_reader = getattr(getattr(pcla, "world", None), "get_settings", None)
             timestep_s = settings_reader().fixed_delta_seconds if callable(settings_reader) else None
@@ -196,6 +205,9 @@ def create_scenic_pcla(simulation, ego, agent_type, route, route_output=None):
     from .agent_contracts import validate_simulation_timestep
 
     validate_simulation_timestep(agent_type, getattr(simulation, "timestep", None))
+    if agent_type == "alpamayo2_edge":
+        from .alpamayo2_edge import ticks_per_sample
+        ticks_per_sample(simulation.timestep)
     pcla_home = os.environ.get("PCLA_HOME")
     if pcla_home and pcla_home not in sys.path:
         sys.path.append(pcla_home)

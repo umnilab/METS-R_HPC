@@ -42,6 +42,56 @@ class FakeSimLingo:
 
 
 class AgentCompatibilityTests(unittest.TestCase):
+    def test_lmdrive_direct_runner_and_dashboard_share_the_navigation_filter(self):
+        from scenic_integration.controllers import _install_policy_inputs
+
+        agent = FakeLMDrive()
+        agent.controller_mode = "upstream"
+        host = SimpleNamespace(agent_instance=agent)
+        contract = {"selector": "lmdrive_llava"}
+        _install_policy_inputs(host, contract)
+        self.assertEqual(contract["lmdrive"]["controller_mode"], "upstream")
+        direct_init = agent._init
+        agent._init(object())
+        self.assertEqual(agent._instruction_planner.command2mislead(), "")
+        self.assertEqual(configure_agent(agent, contract["selector"]), contract["lmdrive"])
+        self.assertIs(agent._init, direct_init)
+
+    def test_lmdrive_overlay_is_instance_local_and_does_not_change_commands(self):
+        class Swapped(FakeLMDrive):
+            def run_step(self, control):
+                display_data = {}
+                display_data["meta_control"] = "Throttle: %.2f. Steer: %.2f. Brake: %.2f" % (
+                    control.steer, control.throttle, control.brake
+                )
+                self._hic.run_interface(display_data)
+                return control
+
+        class Fixed(FakeLMDrive):
+            def run_step(self, control):
+                display_data = {}
+                display_data["meta_control"] = "Throttle: %.2f. Steer: %.2f. Brake: %.2f" % (
+                    control.throttle, control.steer, control.brake
+                )
+                self._hic.run_interface(display_data)
+                return control
+
+        for cls in (Swapped, Fixed):
+            with self.subTest(cls=cls):
+                agent = cls()
+                render = Mock()
+                agent._hic = SimpleNamespace(run_interface=render)
+                profile = configure_agent(agent, "lmdrive_llava")
+                self.assertEqual(profile["control_overlay_corrected"], cls is Swapped)
+                self.assertEqual(profile, configure_agent(agent, "lmdrive_llava"))
+                cmd = SimpleNamespace(steer=-.12, throttle=.45, brake=0.)
+                self.assertIs(agent.run_step(cmd), cmd)
+                render.assert_called_once_with({"meta_control": "Throttle: 0.45. Steer: -0.12. Brake: 0.00"})
+                self.assertEqual((cmd.steer, cmd.throttle, cmd.brake), (-.12, .45, 0.))
+                label = {"meta_control": "unrecognized"}
+                agent._hic.run_interface(label)
+                self.assertIs(render.call_args.args[0], label)
+
     def tfv4(self, *, detects=False, direct=1, trained_direct=False):
         agent = FakeSimLingo()
         agent.config.detect_boxes = detects

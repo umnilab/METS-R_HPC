@@ -149,6 +149,7 @@ def _category(function, pcla_roots=()):
                 ("/pcla_agents/", "/pcla_functions/", "/pcla_bridge/", "/leaderboard_codes/"))
             or path.endswith("/scenic_integration/controllers.py")
             or path.endswith("/scenic_integration/impromptu_vla.py")
+            or path.endswith("/scenic_integration/alpamayo2_edge.py")
             or basename.startswith("agent_compat") or basename.startswith("agent_setup")):
         return "PCLA"
     if "/carla/" in path or "carla.libcarla" in native or "_carla." in native:

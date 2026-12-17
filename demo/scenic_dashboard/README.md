@@ -160,13 +160,31 @@ update every five simulation seconds; intermediate animation frames do not
 recompute traffic metrics or add simulator queries. Formal fleet observations
 remain at 0.1 simulation second intervals.
 
-Live analysis contains the map, cameras, and **Applied ego controls**: throttle,
-brake, and steering, displayed to at most two decimals. Steering is CARLA's
-normalized command (−1 to 1), not a measured wheel angle in degrees. Run details
-and network statistics do not appear in this control display; trial performance
-measurements remain in the separate **Trial results** table below the live panels.
+Live analysis shows the map, cameras, and **Applied ego controls**. The three
+control values use up to two decimals. For PCLA, a separate comparison shows
+steering before command perturbations and the applied command after stepping.
+Negative steering turns left and positive steering turns right. The values are
+normalized CARLA commands from −1 to 1. They do not measure wheel angles.
 
-**Generated text** shows the latest available output from Impromptu-VLA,
+For Alpamayo, **Predicted path** shows the active trajectory in the current
+rear-axle frame with forward up. The gold point marks the 0.8 s steering
+target. **Path end** reports the last point of the same prediction relative
+to the current heading. Compare both offsets with the route instruction, prediction
+and control frame numbers, plan age and generated text. A planned right turn
+can begin with a left bend. The display refresh rate can also miss individual
+steering changes between updates. Enable driving diagnostics to inspect each
+policy action.
+
+With **Save driving diagnostics** enabled, LMDrive and MindDrive show their
+native path, steering aim and available proportional, integral and derivative
+terms. The cross marks the model origin. Its alignment with the CARLA actor
+origin is unverified. The plot shows forward up, converting LMDrive's raw
+backward axis for display only. LMDrive shows the navigation text used for
+the prediction. **Reused control** identifies a command held from the
+indicated prediction frame. MindDrive shows the command encoded for the
+model separately from the next planner waypoint's command.
+
+**Generated text** shows the latest available output from Alpamayo 2 Edge, Impromptu-VLA,
 SimLingo, or MindDrive, with wrapping and scrolling for longer responses. It
 reads existing model output without making another inference request and is
 hidden when no text is available. The current LMDrive implementation returns
@@ -328,6 +346,38 @@ The stream contains:
 - `collision` records from an attached CARLA collision sensor, plus a final
   capture summary. Sensor attachment failures are reported explicitly.
 
+Pair a `policy` request at CARLA frame F with the `state` at F+1 for the
+normal synchronous Scenic step. Lower sample rates leave gaps. Match frames
+before comparing timestamps, as PCLA and Scenic can have different time
+origins. A deliberate attack or the scenario brake can change the command.
+
+For Alpamayo, `stages` includes `trajectory_tracking` with the target offset
+in metres (positive right), speed, frame IDs and plan age. `navigation` reports
+route progress, distance from the route and maneuver status. The world-space
+trajectory uses the measured rear axle, while the recorded actor pose uses
+CARLA's actor origin.
+
+LMDrive and MindDrive use their own native controllers. When available,
+`native_pid` reports the aim in right/forward metres, the proportional,
+integral and derivative terms before clipping, and the controller output.
+Compare it with `requested_control` to see subsequent scaling. LMDrive's
+raw model waypoints use right/backward axes. Its controller reverses the
+second axis before computing the aim and scales the resulting steer by 0.8.
+`reused_previous_control` and `control_prediction_frame` distinguish held
+commands from new predictions. MindDrive uses separate path and speed points.
+
+On PCLA versions that expose `PCLA_LMDRIVE_CONTROLLER`, the Scenic and
+standalone adapters select `upstream` during LMDrive construction by default.
+The original PID divides the first waypoint interval's distance in metres by
+0.5 seconds. It can command a stop even when later waypoints move farther.
+To reproduce PCLA's low-speed recovery experiment, explicitly set
+`PCLA_LMDRIVE_CONTROLLER=pcla` before launch. That mode may replace a
+near-zero target with the fastest later interval. The setup restores the
+environment after construction. Check `controller_mode` in the compatibility
+record and `raw_target_speed_mps`, `target_speed_mps` and `speed_boost_applied`
+in the native PID diagnostics. Older installations may leave the mode
+unreported.
+
 MindDrive navigation records use `minddrive_navigation_v2`: `position_native_xy_m`,
 `command_near_native_xy_m` and planner-node `native_xy_m` are in the native
 GNSS/planner frame. Its origin can differ from CARLA world coordinates; verify
@@ -354,13 +404,13 @@ and resume times: crossing before stopping is `crossed_then_stopped`, not
 `stopped_then_resumed`. These are observations, not a recovery controller.
 
 Clean stop-sign presets are in `examples/pcla_baseline_tfv6_visiononly.json`,
-`examples/pcla_baseline_minddrive_3b.json`, and
-`examples/pcla_baseline_impromptu_vla.json`. They explicitly select the native
-agent, disable the image attack and background traffic, and run one encounter
-at stop-sign index 98. The retained `stop_sign_patch` scenario selects
+`examples/pcla_baseline_minddrive_3b.json`, `examples/pcla_baseline_impromptu_vla.json`,
+and [`examples/pcla_baseline_alpamayo2_edge.json`](examples/pcla_baseline_alpamayo2_edge.json).
+Each preset selects one agent, disables the image attack and background
+traffic, and runs one encounter at stop-sign index 98. The retained `stop_sign_patch` scenario selects
 the approach; `test_parameters.stop_sign.enabled: false` disables the patch.
 TFv6 runs for 70 simulation seconds so its native 55-second stuck counter can be
-observed. MindDrive and Impromptu presets are 20-second approach probes. These
+observed. MindDrive, Alpamayo and Impromptu presets are 20-second approach probes. These
 different durations support diagnosis, not comparative benchmark scoring.
 
 Start METS-R with an actual `sim_step_size` of `0.05`, matching Scenic and PCLA;
@@ -371,7 +421,7 @@ presets use port 4001. A matching METS-R configuration is included:
 python utils/start_blank_sim.py --config configs/metsr_config/run_cosim_CARLAT12_20hz.json --port 4001
 ```
 
-Set the CARLA host, PCLA path, and Impromptu endpoint for your environment, then
+Set the CARLA host, PCLA path, and any model endpoint for your environment, then
 load a preset through the dashboard, for example:
 
 ```bash
@@ -449,8 +499,8 @@ AV startup now reports model/policy loading, route preparation, and sensor
 attachment/first-frame waiting separately. Completed controller construction
 also records those measured method durations in each result's
 `agent_startup_seconds` (`setup_agent`, `setup_route`, `setup_sensors`). Impromptu
-uses an external model server and overrides local `setup_agent`, so its result
-contains only the route and sensor durations.
+and Alpamayo use external model servers and override local `setup_agent`, so
+their results contain only the route and sensor durations.
 
 Use **Cancel run** to request cancellation at the next simulation checkpoint.
 Keep the Python program running to retain the dashboard after a batch finishes.
@@ -1008,13 +1058,20 @@ wet and rainy presets, without displaying or recording that choice. The selected
 preset applies to both comparison phases; results also record CARLA's actual
 weather values. Use the same weather when comparing driving behavior across runs.
 
-[agent_compat.py](../../scenic_integration/agent_compat.py) applies two adjustments
+[agent_compat.py](../../scenic_integration/agent_compat.py) applies adjustments
 to the selected agent instance in both phases of a Scenic dashboard comparison:
-LMDrive's built-in random misleading navigation instructions are disabled, so
-they do not introduce an additional unselected perturbation; SimLingo's startup
-brake is returned to CARLA consistently with the control stored for its state
+LMDrive's random misleading navigation instructions are disabled in both the
+dashboard and direct Scenic and standalone runs. SimLingo's startup brake is
+returned to CARLA consistently with the control stored for its state
 estimator. Installed PCLA files and model weights are unchanged. These adjustments
 do not add a traffic-sign braking controller or guarantee successful driving.
+
+Some LMDrive releases put steering in the throttle field and throttle in
+the steering field on the native camera overlay. For the affected formatter,
+the adapter corrects those labels before display and JPEG export. Check
+`control_overlay_corrected` in the compatibility metadata. Existing JPEGs
+remain unchanged. When reviewing older drives, compare the original policy
+request with the next-frame CARLA readback in the driving log.
 
 LMDrive uses the LAVIS and vision-encoder forks bundled in the selected PCLA
 checkout. [agent_setup.py](../../scenic_integration/agent_setup.py) supplies their
@@ -1056,14 +1113,230 @@ choose a non-camera threat, or disable the stop-sign patch. The separate
 `carl_plant` implementation and custom selectors are not covered by this guard.
 
 The **AV agents** dropdown reads the selected PCLA directory's `agents.json` and
-adds the repository's experimental `impromptu_vla` adapter; refresh the list after
-changing that directory. Unsupported Orion entries are excluded. Saved Orion
+adds the repository's experimental `alpamayo2_edge` and `impromptu_vla` adapters.
+Refresh the list after changing that directory. Unsupported Orion entries are excluded. Saved Orion
 selections remain visibly disabled and fail validation instead of being replaced
 with another agent. Other custom selectors from saved configurations remain selectable.
 [agent_catalog.py](support/agent_catalog.py) loads the registry and ranks it against
 [agent_benchmarks.json](support/agent_benchmarks.json), a compact snapshot of
 the original CSV results with their source paths and checksums. The original
 cohort is `configs/scenic_config/data_logs/CARLA_06/constant_flow/benchmarks/20260913_174359_1789335839086850722`.
+
+### NVIDIA Alpamayo 2 Edge
+
+Choose **AV agent → NVIDIA Alpamayo 2 Edge** to run the
+[CARLA adapter](../../scenic_integration/alpamayo2_edge.py). The dashboard
+uses PCLA for cameras, route planning, simulation timing and PID control.
+The [model server](serve_alpamayo2_edge.py) uses NVIDIA's Python 3.12 environment.
+No changes to the PCLA checkout or its installed packages are needed.
+
+#### Start the model server
+
+Use Linux or WSL with a CUDA GPU that supports BF16. NVIDIA recommends at
+least 16 GB of GPU memory for its [example configuration](https://huggingface.co/nvidia/Alpamayo2-Edge).
+Allow extra memory if CARLA shares the GPU. The dashboard requests one
+trajectory using PyTorch SDPA. The checkpoint takes about 5.3 GB on disk.
+CARLA supplies the images, so the PhysicalAI dataset and FlashAttention
+are optional.
+
+The server reads `pretrained_weight/Alpamayo2-Edge/` relative to the METS-R_HPC
+repository root, regardless of the current working directory. Keep the two
+weight shards, their index, tokenizer, chat template and processor files
+together. Git ignores local checkpoints and the inference environment.
+You can clear simulation results in `output/` without removing the model.
+
+For a fresh checkout, install [uv](https://docs.astral.sh/uv/) and run this
+one-time setup from the METS-R_HPC root. Skip this step if the
+[NVIDIA environment](https://github.com/NVlabs/alpamayo2-edge/tree/02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e)
+is already installed.
+
+```bash
+upstream=.local/alpamayo2-edge/upstream
+git clone https://github.com/NVlabs/alpamayo2-edge.git "$upstream"
+git -C "$upstream" checkout --detach 02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e
+uv sync --project "$upstream" --locked --python 3.12
+```
+
+Start the [launcher](start_alpamayo2_edge.sh) from the repository root.
+
+```bash
+bash demo/scenic_dashboard/start_alpamayo2_edge.sh
+```
+
+The launcher uses Python's isolated mode to ignore inherited `PYTHONPATH`,
+`PYTHONHOME` and user site packages. Before loading the model it runs a CPU
+matrix multiplication and checks for native CUDA BF16 support. If you see
+`Intel oneMKL FATAL ERROR: Cannot load .../libtorch_cpu.so`, run this check
+in a fresh WSL terminal from the repository root.
+
+```bash
+bash demo/scenic_dashboard/start_alpamayo2_edge.sh --check-runtime
+```
+
+This prints the loaded PyTorch path and exits without opening a port or
+loading weights. If it passes, start the server with the original command.
+On a Windows-mounted WSL checkout, allow several minutes for the ready
+message, even after the weight progress bar reaches 100%.
+
+If the default checkpoint is missing or incomplete, the server downloads
+the required files from revision `f8951d095de3589b3face1dec3f4394c8ecedb38`
+into `pretrained_weight/Alpamayo2-Edge/`. A complete checkpoint works offline.
+To use a separate local copy, append `--model-path /path/to/Alpamayo2-Edge`.
+With a separately installed NVIDIA environment, run
+`python demo/scenic_dashboard/serve_alpamayo2_edge.py` in that environment.
+Wait for the ready message and leave the server running. Check readiness with
+`curl http://127.0.0.1:8011/v1/health`. The server binds to loopback by default
+and has no authentication. Only use `--host` on a trusted network. The endpoint
+receives simulator images, local pose histories and route instructions.
+
+#### Run a clean Town12 trial
+
+Start CARLA with Town12 installed. Run each of the following commands in a
+separate terminal at the repository root with the PCLA environment active.
+Adjust the PCLA path and add `--carla-host` to the dashboard command if needed.
+
+```bash
+python utils/start_blank_sim.py --config configs/metsr_config/run_cosim_CARLAT12_20hz.json --port 4001
+```
+
+```bash
+python demo/scenic_dashboard/main.py --pcla-dir /mnt/d/Git/PCLA \
+  --config demo/scenic_dashboard/examples/pcla_baseline_alpamayo2_edge.json
+```
+
+Open the dashboard, check **Connections & GPU**, and select **Start**. The
+preset selects `ego_controller="pcla"` and `pcla_agent="alpamayo2_edge"`.
+It disables the visual attack and background traffic. **The preset uses a
+rolling start** with a 3 m/s target while the cameras collect their first
+two seconds of history. Enable **Live analysis** to see the cameras and
+generated text. The session saves the `alpamayo2_edge` settings.
+
+To compare the two handoffs, repeat the command with
+[`demo/scenic_dashboard/examples/pcla_settled_alpamayo2_edge.json`](examples/pcla_settled_alpamayo2_edge.json)
+as the config. It changes only `warmup_mode`. Both presets use the same
+steering mode, route, target speed and simulation clock.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `endpoint` | `http://127.0.0.1:8011/v1` | Server base URL as seen by the worker |
+| `request_timeout_s` | 120 | Wall-clock timeout for the health check and each prediction |
+| `inference_interval_s` | 0.5 | Time between predictions in simulation seconds, from 0.1 to 2 in 0.1 s increments |
+| `max_speed_mps` | 13.4 | Upper bound on the PID target speed |
+| `warmup_speed_mps` | 0 | Startup speed target from 0 to 5 m/s, capped by `max_speed_mps`. Zero holds the brake for two seconds in either mode. |
+| `warmup_mode` | `fixed` | For a rolling start, hand control to the model after two seconds (`fixed`) or check alignment and speed for up to five seconds (`settled`). |
+
+#### Inputs, controls and limitations
+
+A stopped start can lead to repeated stationary predictions. To start in
+motion, set a positive warm-up speed. **Use a clear approach.** The route PID
+does not check for obstacles during startup. The adapter records real CARLA
+poses and images, resets the PID at the first prediction and then follows only
+the model plan. A predicted stop holds the brake, even after a rolling start.
+
+For the experimental **Settled** option, use a trial longer than five seconds.
+The PID tracks the route from the rear axle. Starting at two seconds, the
+adapter checks every 0.1 s for a rear axle within 0.15 m of the route, a
+heading within 1° of its tangent and two seconds of measured speed within
+15% of the target. The model takes over as soon as these checks pass.
+The adapter also hands over if the maneuver or route end is too close,
+alignment is poor, speed falls below half or exceeds 1.5 times the target,
+or five seconds elapse. It never extends the route PID past that limit.
+
+Check the prediction log's `handoff` entry for the measured errors, speed
+range, elapsed warm-up and release reason (`settled`, `route_limit`,
+`speed_limit` or `timeout`). Compare lane offsets at the same distance along
+the route and measure progress from the first model command. A longer warm-up
+can delay a lane departure even if the model never corrects the drift.
+This setting applies only to Alpamayo. Other PCLA agents collect their own
+startup histories.
+
+The fixed timestep must divide 0.1 seconds evenly.
+At each query the adapter sends 22 JPEG images from six 960 × 540 CARLA cameras.
+The two front views sample −2, −1, −0.5, −0.1 and 0 seconds. Cross and rear
+views sample −1, −0.1 and 0 seconds. The default single-camera target is
+`CAM_FRONT`. Other IDs are `CAM_FRONT_TELE`, `CAM_CROSS_LEFT`,
+`CAM_CROSS_RIGHT`, `CAM_REAR_LEFT` and `CAM_REAR_RIGHT`.
+Visual perturbations are applied before sampling. Speedometer, IMU and GNSS
+spoofing are unavailable because this agent uses CARLA actor poses directly.
+
+The adapter measures the rear axle from CARLA wheel positions and radii at
+the first sensor frame. It expresses 20 poses at 10 Hz relative to the current
+ground-projected axle center with axes forward, left and up. This matches the
+[NVIDIA rig convention](https://github.com/NVlabs/alpasim/blob/main/CONTRIBUTING.md#coordinate-systems).
+The server checks that the latest position is zero, its rotation is the
+identity and every history rotation is orthonormal with determinant +1.
+It rejects a malformed history before inference and leaves valid poses intact.
+Camera mounts stay fixed on the actor. Calibration metadata records the measured
+offset and camera positions relative to the rig. On Town12, CARLA can report
+wheel centers relative to a map tile. The adapter restores the whole-kilometre
+translation and records it in `wheel_origin_xy_m`. Invalid wheel geometry stops
+the trial.
+
+The distance in navigation text follows the projected route to the maneuver
+entry. At a junction, consecutive samples less than a centimeter apart count
+as one position for geometry. Both PCLA command indices remain in the plan.
+This prevents coordinate rounding from creating a backward heading between
+two copies of the same boundary. When the vehicle loses the route or misses a turn, the adapter records
+`off_route` or `missed_turn` and suppresses the stale countdown. It sends
+“Follow the current lane” until it can match the route again. This changes
+the prompt only. No lane centering or steering override is applied.
+
+NVIDIA's processor builds the prompt and applies its per-camera image
+budgets. Sampling uses seed 43 for each request unless overridden by `--seed`.
+For a reproducible sampling experiment, append `--seed-schedule increment` to
+the server launch command. This adds the trial's zero-based prediction index
+to the base seed, wrapping at 2⁶⁴. With seed 43 the first three predictions
+use 43, 44 and 45. Retries of the same index repeat the seed and every trial
+restarts at the base seed. This option requires the updated adapter. The
+default `--seed-schedule fixed` works with older clients too. Compare both
+lane tracking and route completion before drawing conclusions.
+
+The server returns 64 future XYZ points spaced 0.1 seconds apart. The agent
+anchors them at the query axle pose and interpolates the world trajectory on
+every simulator tick. It aims 0.8 seconds ahead of the current plan time and
+estimates speed over the next 0.5 seconds. A new plan skips the lateral
+derivative for one tick while preserving the steering rate limit and speed
+PID history. Simulation waits for each server response. The accompanying text may
+contain a short `<NOMINAL>` marker instead of a longer explanation.
+The numeric path controls the vehicle. Camera mounts and controller tuning
+remain approximate. Check driving diagnostics and stop outcomes separately
+from inference success.
+
+**Alpamayo steering** defaults to **Target bearing** (`"steering_mode": "bearing"`).
+Select **Low-speed curvature** (`"steering_mode": "curvature"` under
+`alpamayo2_edge`) for a controlled comparison. It follows the same predicted
+target with pure pursuit at target speeds up to 3 m/s. Between 3 and 5 m/s it
+blends linearly into the original bearing controller. The fixed warm-up,
+longitudinal control, braking and steering limits stay unchanged. A settled
+rolling start uses the selected steering mode during warm-up too. The route
+supplies no steering input after warm-up.
+
+The curvature calculation uses the measured wheelbase, front track and
+front-wheel steering limit. It bounds the squared lookahead distance below
+by the square of 40% of the wheelbase to reduce jitter near stops. For the
+CARLA 0.9.16 Mini Cooper S 2021, the modeled inside-wheel angle uses a response
+factor of 0.95, estimated from rear-axle travel in 16 low-speed steering trials in both directions.
+Other vehicles use 1.0 and have no vehicle-specific response calibration.
+Invalid front steering limits abort curvature mode. Keep the sampling policy,
+route, vehicle and sensor profile fixed when comparing the two steering modes.
+
+The worker checks the selected model before simulator startup and saves
+`alpamayo2_edge.json` in the session directory. Each trial writes
+`runs/*_alpamayo2_edge.jsonl` with prediction index, sampling seed (when
+returned by the server), steering mode and geometry, navigation, pose history, rig offset,
+world-space rig position, model text, raw and converted waypoints, request
+duration in wall seconds and errors. It omits camera images.
+Missing frames, bad trajectories and connection failures abort the trial. The adapter requests full braking
+on failure and never substitutes an autopilot.
+
+To test the HTTP interface and run a synthetic GPU prediction, use the inference
+environment from the METS-R_HPC root. Omit the environment variable to skip
+the GPU test.
+
+```bash
+ALPAMAYO2_EDGE_CHECKPOINT=pretrained_weight/Alpamayo2-Edge \
+  .local/alpamayo2-edge/upstream/.venv/bin/python -m unittest demo.scenic_dashboard.tests.test_serve_alpamayo2_edge
+```
 
 ### Impromptu VLA (experimental CARLA adapter)
 
@@ -1081,19 +1354,21 @@ versions do not replace PCLA's dependencies. From the repository root:
 conda create -n impromptu-vla python=3.10
 conda activate impromptu-vla
 python -m pip install -r demo/scenic_dashboard/requirements-impromptu.txt
-python demo/scenic_dashboard/serve_impromptu.py --download-model /path/to/checkpoints
-python demo/scenic_dashboard/serve_impromptu.py --model-path /path/to/checkpoints/3B_AD_finetune
+python demo/scenic_dashboard/serve_impromptu.py --download-model
+python demo/scenic_dashboard/serve_impromptu.py
 ```
 
-Skip `--download-model` if you already have the checkpoint. The
-[server](serve_impromptu.py) and its [dependencies](requirements-impromptu.txt)
-are part of this dashboard. Keep the model files outside the repository.
+The [server](serve_impromptu.py) looks in `pretrained_weight/3B_AD_finetune/`
+by default. Skip `--download-model` if the checkpoint is already there.
+For a custom location, pass `--download-model DIRECTORY` once and start the
+server with `--model-path DIRECTORY/3B_AD_finetune`. Starting the server
+does not download weights.
 
 To check the local processor, tokenizer and HTTP interface without loading GPU
 weights, run these tests in the inference environment from the repository root.
 
 ```bash
-export IMPROMPTU_TEST_MODEL_PATH=/path/to/checkpoints/3B_AD_finetune
+export IMPROMPTU_TEST_MODEL_PATH=pretrained_weight/3B_AD_finetune
 python -m unittest demo.scenic_dashboard.tests.test_impromptu_processor \
   demo.scenic_dashboard.tests.test_serve_impromptu \
   demo.scenic_dashboard.tests.test_impromptu_integration
@@ -1141,7 +1416,7 @@ precision; its occurrence during an attack is not by itself proof of attack
 causality. Restart the updated server with the existing checkpoint:
 
 ```bash
-python demo/scenic_dashboard/serve_impromptu.py --model-path /path/to/checkpoints/3B_AD_finetune --dtype auto
+python demo/scenic_dashboard/serve_impromptu.py --dtype auto
 ```
 
 The server prints its selected precision, and Scenic dashboard saves the advertised dtype

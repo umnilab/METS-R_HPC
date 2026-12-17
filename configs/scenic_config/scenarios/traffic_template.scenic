@@ -305,6 +305,8 @@ if globalParameters.backend == "cosim":
             action = self.pcla.get_action()
             # Match the benchmark's actuator saturation before command attacks.
             normalize_vehicle_control(action)
+            # Retain a scalar because a command attack can mutate the same action.
+            self.pcla.latest_requested_steer = float(action.steer)
             action = self.test_runtime.modify_control(action)
             # Sensor changes happen in the bound input hook before inference.
             # Legacy braking below takes precedence over the new command perturbation.

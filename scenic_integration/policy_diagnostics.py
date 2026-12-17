@@ -8,11 +8,13 @@ No simulator calls, model evaluations, or imports of optional packages occur her
 Predictions retain their native coordinates. TFv6/SimLingo use ego forward/right
 metres; MindDrive's PID consumes right/forward points in its model reference
 frame, whose exact origin must not be silently treated as the CARLA actor origin.
-Impromptu already stores CARLA world x/y. The caller owns pose/time association,
+LMDrive predicts right/backward and reflects the second axis inside its PID.
+Impromptu and Alpamayo store CARLA world x/y. The caller owns pose/time association,
 artifact storage, and collision observations.
 """
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Mapping
 import functools
 from itertools import islice
@@ -55,6 +57,22 @@ def _scalar(value):
 def _control(control):
     return {key: _number(getattr(control, key, None))
             for key in ("throttle", "brake", "steer")}
+
+
+def _turn_terms(controller):
+    """Reconstruct LMDrive/MindDrive's discrete PID from its post-step window."""
+    window = getattr(controller, "_window", None)
+    if not isinstance(window, deque) or not 2 <= len(window) <= 64:
+        return None
+    errors = [_number(value) for value in window]
+    gains = [_number(getattr(controller, name, None)) for name in ("_K_P", "_K_I", "_K_D")]
+    if None in errors or None in gains:
+        return None
+    # These native PIDs use the window mean and first difference, without dt.
+    return dict(proportional=_number(gains[0] * errors[-1]),
+                integral=_number(gains[1] * (sum(errors) / len(errors))),
+                derivative=_number(gains[2] * (errors[-1] - errors[-2])),
+                window_samples=len(errors))
 
 
 def _xy(value):
@@ -248,6 +266,7 @@ def install_policy_diagnostics(pcla, selector, emit):
     action_index = 0
     restored = False
     route_snapshot_captured = False
+    last_lmdrive_request = None
 
     def observe(callback, *args):
         try:
@@ -260,6 +279,36 @@ def install_policy_diagnostics(pcla, selector, emit):
     def stage(value):
         if active is not None and len(active["stages"]) < _MAX_STAGES:
             active["stages"].append(value)
+
+    def capture_alpamayo():
+        def fields(data, numbers, strings):
+            values = {name: _number(data.get(name)) for name in numbers}
+            for name in strings:
+                value = data.get(name)
+                values[name] = value[:512] if isinstance(value, str) else None
+            return values
+
+        # Route progress is recomputed every tick, independently of the plan.
+        navigation = getattr(agent, "navigation_diagnostics", None)
+        if isinstance(navigation, Mapping):
+            active["navigation"] = fields(
+                navigation, ("progress_m", "route_error_m", "heading_error_deg", "distance_to_maneuver_m"),
+                ("status", "maneuver"))
+        tracking = getattr(agent, "latest_tracking", None)
+        if not isinstance(tracking, Mapping):
+            return
+        if active["carla_frame"] is not None and tracking.get("control_frame") != active["carla_frame"]:
+            return
+        # The complete world trajectory is already in predictions. Keep only
+        # the target relative to this tick and the frame IDs for joining logs.
+        record = fields(tracking, ("plan_age_s", "target_speed_mps", "target_forward_m", "target_right_m",
+                                   "requested_steer"), ("status", "navigation", "navigation_status"))
+        if "steering_mode" in tracking:
+            record.update(fields(tracking, ("pursuit_steer",), ("steering_mode",)))
+        for name in ("prediction_frame", "control_frame"):
+            frame = _number(tracking.get(name))
+            record[name] = int(frame) if isinstance(frame, float) and frame.is_integer() else None
+        stage(dict(stage="trajectory_tracking", **record))
 
     def prediction(source, value, *, frame="ego", axes=("forward", "right"), **metadata):
         if active is None or len(active["predictions"]) >= 4:
@@ -348,6 +397,14 @@ def install_policy_diagnostics(pcla, selector, emit):
                                axes=("right", "forward"), origin="native MindDrive planner reference; not actor origin")
                     prediction("minddrive.speed_waypoint", speed, frame="model_reference",
                                axes=("right", "forward"), origin="native MindDrive planner reference; not actor origin")
+                elif family == "lmdrive":
+                    # The native controller negates waypoint Y in its NumPy view.
+                    # Snapshot the model output first, including for CPU tensors.
+                    prediction("lmdrive.waypoints", args[0] if args else kwargs.get("waypoints"),
+                               frame="model_reference", axes=("right", "backward"))
+                    instruction = getattr(agent, "curr_instruction", None)
+                    if isinstance(instruction, str):
+                        active.setdefault("navigation", {})["instruction_input"] = instruction[:512]
                 else:
                     prediction("simlingo.route_waypoints", args[0] if args else kwargs.get("route_waypoints"))
                     prediction("simlingo.speed_waypoints", args[2] if len(args) > 2 else kwargs.get("speed_waypoints"))
@@ -363,10 +420,20 @@ def install_policy_diagnostics(pcla, selector, emit):
                     record["native_angles"] = {key: _scalar(metadata.get(key)) for key in (
                         "angle", "angle_target", "angle_final", "angle_last",
                     )}
-                    if family == "minddrive":
+                    if family in ("minddrive", "lmdrive"):
+                        record["aim_axes"] = ["right", "forward"]
                         record["native_angle_units"] = "signed degrees / 90"
                         record["input_speed_mps"] = _scalar(metadata.get("speed"))
                         record["clipped_speed_error_mps"] = _scalar(metadata.get("delta"))
+                        owner = agent if family == "lmdrive" else agent.pidcontroller
+                        terms = observe(_turn_terms, getattr(owner, "turn_controller", None))
+                        if terms is not None:
+                            record["steer_terms_before_clip"] = terms
+                    if family == "lmdrive":
+                        record["raw_target_speed_mps"] = _scalar(metadata.get("raw_desired_speed"))
+                        for name in ("controller_mode", "speed_boost_applied"):
+                            if isinstance(metadata.get(name), (str, bool)):
+                                record[name] = metadata[name]
                     for name in ("aim", "target"):
                         point = metadata.get(name)
                         if point is not None:
@@ -395,12 +462,20 @@ def install_policy_diagnostics(pcla, selector, emit):
     def tick_wrapper(original):
         @functools.wraps(original)
         def tick(*args, **kwargs):
-            if active is not None:
+            if active is not None and family == "minddrive":
                 observe(capture_minddrive_routes)
             result = original(*args, **kwargs)
 
             def capture():
                 if not isinstance(result, Mapping):
+                    return
+                if family == "lmdrive":
+                    command = result.get("next_command")
+                    active["navigation"] = dict(
+                        source="native_tick_return", command_encoding="CARLA RoadOption value",
+                        command_next=_number(getattr(command, "value", command)),
+                        target_point_native=_xy(result.get("target_point")),
+                        target_axes=["right", "backward"], target_units="m")
                     return
                 navigation = dict(
                     schema="minddrive_navigation_v2",
@@ -443,14 +518,29 @@ def install_policy_diagnostics(pcla, selector, emit):
         elif family == "minddrive":
             patch(agent, "tick", tick_wrapper)
             patch(getattr(agent, "pidcontroller", None), "control_pid", pid_wrapper)
+        elif family == "lmdrive":
+            patch(agent, "tick", tick_wrapper)
+            patch(agent, "control_pid", pid_wrapper)
         elif family == "simlingo":
             patch(agent, "control_pid", pid_wrapper)
 
     def finish_record(control, error):
+        nonlocal last_lmdrive_request
         active["requested_control"] = _control(control) if control is not None else None
         active["agent_step"] = _number(getattr(agent, "step", None))
         contract = getattr(pcla, "_pcla_input_contract", {})
         active["carla_frame"] = _number(contract.get("last_carla_frame")) if isinstance(contract, Mapping) else None
+        if family == "lmdrive":
+            # Native tick advances navigation even when run_step returns the
+            # previous control. Confirm reuse by identity, never by step parity.
+            fresh = any(item.get("stage") == "native_pid" for item in active["stages"])
+            reused = (not fresh and last_lmdrive_request is not None
+                      and control is last_lmdrive_request[0])
+            if not reused:
+                last_lmdrive_request = ((control, active["carla_frame"])
+                                        if fresh and control is not None else None)
+            active["reused_previous_control"] = reused
+            active["control_prediction_frame"] = last_lmdrive_request[1] if last_lmdrive_request else None
         if family == "minddrive" and isinstance(contract, Mapping):
             pose_audit = contract.get("minddrive_pose")
             if isinstance(pose_audit, Mapping):
@@ -473,10 +563,12 @@ def install_policy_diagnostics(pcla, selector, emit):
                 # Persist each fresh correction with the policy trace, including
                 # errors later in inference. A hard kill can lose final metadata.
                 active["model_pose"] = pose_record
-        if family == "impromptu":
-            prediction("impromptu.world_trajectory", getattr(agent, "_trajectory", None),
+        if family in ("impromptu", "alpamayo2"):
+            prediction(f"{family}.world_trajectory", getattr(agent, "_trajectory", None),
                        frame="carla_world", axes=("x", "y"),
                        prediction_time_s=_number(getattr(agent, "_prediction_time", None)))
+        if family == "alpamayo2" and error is None:
+            observe(capture_alpamayo)
         if family == "simlingo":
             active["recovery"] = {key: _number(getattr(agent, key, None))
                                   for key in ("stuck_detector", "force_move")}

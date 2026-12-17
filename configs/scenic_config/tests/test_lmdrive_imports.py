@@ -27,6 +27,7 @@ class NativeLMDriveImportTests(unittest.TestCase):
         contexts.enter_context(patch.dict(sys.modules))
         contexts.enter_context(patch.dict(os.environ))
         os.environ.pop("PCLA_WATCHDOG_SEC", None)
+        os.environ.pop("PCLA_LMDRIVE_CONTROLLER", None)
         for name in list(sys.modules):
             if name.split(".")[0] in {"lavis", "timm", "utils"}:
                 del sys.modules[name]
@@ -106,6 +107,7 @@ class NativeLMDriveImportTests(unittest.TestCase):
             class PCLA:
                 def __init__(self, selector, actor, route, client):
                     self.watchdog = os.environ.get('PCLA_WATCHDOG_SEC')
+                    self.controller_mode = os.environ.get('PCLA_LMDRIVE_CONTROLLER', 'pcla')
                     self.cwd = Path.cwd()
                     root = Path(__file__).resolve().parent
                     variant = selector.split('_')[1]
@@ -147,7 +149,7 @@ class NativeLMDriveImportTests(unittest.TestCase):
         self.assertEqual(policy.arguments, (selector, actor, str(route), client))
         return policy
 
-    def assert_import_state_restored(self, watchdog=None):
+    def assert_import_state_restored(self, watchdog=None, controller=None):
         self.assertEqual(sys.path, self.original_path)
         self.assertEqual(sys.meta_path, self.original_finders)
         self.assertIs(self.pcla_module.importlib, self.original_importlib)
@@ -156,6 +158,7 @@ class NativeLMDriveImportTests(unittest.TestCase):
         self.assertIs(sys.modules["utils.repository_helper"], self.repo_utils_child)
         self.assertNotIn("utils.agent_helper", sys.modules)
         self.assertEqual(os.environ.get("PCLA_WATCHDOG_SEC"), watchdog)
+        self.assertEqual(os.environ.get("PCLA_LMDRIVE_CONTROLLER"), controller)
         self.assertEqual(Path.cwd(), self.original_cwd)
         for path, original in self.sources.items():
             self.assertEqual(path.read_bytes(), original, str(path))
@@ -170,6 +173,7 @@ class NativeLMDriveImportTests(unittest.TestCase):
                 self.assertEqual(policy.config.lmdrive_ckpt, str(self.root / "pcla_agents/lmdrive_pretrained/drive.pth"))
                 self.assertEqual(policy.config.llm_model, "organization/model-name")
                 self.assertEqual(policy.watchdog, "900")
+                self.assertEqual(policy.controller_mode, "upstream")
                 self.assertEqual(policy.cwd, self.original_cwd)
                 self.assertEqual(policy.agent_module.lavis.models.__all__, ["DrivingModel"])
                 self.assertFalse(hasattr(policy.agent_module.lavis, "BlipDiffusion"))
@@ -224,6 +228,15 @@ class NativeLMDriveImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "constructor failed"):
             self.construct()
         self.assert_import_state_restored("137")
+
+    def test_explicit_lmdrive_controller_is_preserved_on_success_and_failure(self):
+        os.environ["PCLA_LMDRIVE_CONTROLLER"] = "pcla"
+        self.assertEqual(self.construct().controller_mode, "pcla")
+        self.assert_import_state_restored(controller="pcla")
+        self.pcla_module.FAILURE = ValueError("constructor failed")
+        with self.assertRaisesRegex(ValueError, "constructor failed"):
+            self.construct()
+        self.assert_import_state_restored(controller="pcla")
 
 
 class NativeAgentImportBoundaryTests(unittest.TestCase):

@@ -15,6 +15,8 @@ def _camera_label(spec: Mapping[str, Any], index: int) -> str:
     yaw = float(spec.get("yaw", 0.0) or 0.0)
     if abs(abs(yaw) - 180.0) <= 30.0:
         direction = "Rear"
+    elif abs(yaw) > 90.0:
+        direction = "Rear left" if yaw < 0 else "Rear right"
     elif yaw < -8.0:
         direction = "Front left"
     elif yaw > 8.0:

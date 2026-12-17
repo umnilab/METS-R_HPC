@@ -33,6 +33,50 @@ def _control(value):
     return {key: _number(getattr(value, key, None)) for key in ("throttle", "brake", "steer")}
 
 
+def _native_tracking(record, previous):
+    """Keep the path, navigation cue and PID data from the same prediction."""
+    family = record.get("family")
+    if family not in ("minddrive", "lmdrive") or record.get("policy_error"):
+        return None
+    frame = _number(record.get("carla_frame"))
+    if frame is None or not frame.is_integer():
+        return None
+    frame = int(frame)
+    if family == "lmdrive" and record.get("reused_previous_control"):
+        # Only an identity-confirmed held command can refer to a prior path.
+        # A held tick can advance navigation without sending a new instruction
+        # to the model. Keep the original cue with its frame and coordinates.
+        if (previous and previous["source"] == "lmdrive.waypoints"
+                and previous["prediction_frame"] == record.get("control_prediction_frame")
+                and previous["control_frame"] < frame):
+            return dict(previous, control_frame=frame, reused_previous_control=True)
+        return None
+    source = "lmdrive.waypoints" if family == "lmdrive" else "minddrive.path_waypoint"
+    prediction = next((p for p in record.get("predictions", ()) if p.get("source") == source), None)
+    pid = next((s for s in record.get("stages", ()) if s.get("stage") == "native_pid"), None)
+    if (not prediction or not pid or prediction.get("frame") != "model_reference"
+            or prediction.get("units") != "m" or not 2 <= len(prediction["points"]) <= 64):
+        return None
+    result = dict(control_frame=frame, prediction_frame=frame, source=source,
+                  frame="model_reference", axes=prediction["axes"], path_native_m=prediction["points"],
+                  pid_steer=pid["output"]["steer"], reused_previous_control=False)
+    navigation = record.get("navigation")
+    if isinstance(navigation, dict):
+        if family == "lmdrive":
+            instruction = navigation.get("instruction_input")
+            if isinstance(instruction, str) and instruction.strip():
+                result["instruction_input"] = instruction[:512]
+        else:
+            for key in ("command_curr", "command_near"):
+                if type(navigation.get(key)) in (float, int):
+                    result[key] = navigation[key]
+    if pid.get("aim_axes") == ["right", "forward"] and "aim_native" in pid:
+        result.update(aim_axes=pid["aim_axes"], aim_native_m=pid["aim_native"])
+    if "steer_terms_before_clip" in pid:
+        result["steer_terms_before_clip"] = pid["steer_terms_before_clip"]
+    return result
+
+
 class DrivingDiagnostics:
     """Own a trial's JSONL stream, native hooks, and one collision sensor.
 
@@ -56,6 +100,7 @@ class DrivingDiagnostics:
         self._time_s = 0.0
         self._actor = self._world = self._map = self._sensor = None
         self._restore = None
+        self.latest_tracking = None
         self._closed = False
         self._errors = {}
         self._samples = self._policy_records = self._collisions = 0
@@ -184,6 +229,11 @@ class DrivingDiagnostics:
 
     def _emit_policy(self, record):
         try:
+            self.latest_tracking = _native_tracking(record, self.latest_tracking)
+        except Exception as exc:
+            self.latest_tracking = None
+            self._error("tracking", exc)
+        try:
             record = dict(record)
             record["simulation_time_s"] = self._time_s
             record["ego_pose"] = self._pose()
@@ -212,7 +262,9 @@ class DrivingDiagnostics:
 
     def sample(self, time_s, *, force=False):
         self._time_s = float(time_s)
-        if self._closed or self._actor is None or (not force and time_s < self._next_sample):
+        # Scenic's tick * dt can be a few ulps below last_time + interval.
+        # At 20 Hz a missed sample removes the readback for a whole action.
+        if self._closed or self._actor is None or (not force and time_s + 1e-9 < self._next_sample):
             return
         self._next_sample = time_s + self._interval
         try:
@@ -279,6 +331,7 @@ class DrivingDiagnostics:
     def close(self):
         if self._closed:
             return
+        self.latest_tracking = None
         if self._restore is not None:
             try:
                 self._restore()

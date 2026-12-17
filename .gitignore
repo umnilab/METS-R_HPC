@@ -13,6 +13,9 @@ output/*
 /configs/scenic_config/presentations
 /tests
 /pretrained
+/pretrained_weight/*
+!/pretrained_weight/.gitkeep
+/.local/alpamayo2-edge/
 
 # Local TRACR research demos are retained outside version control.
 /demo/tracr_demos/

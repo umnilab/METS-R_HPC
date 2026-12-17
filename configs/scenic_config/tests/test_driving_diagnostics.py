@@ -50,6 +50,23 @@ class DrivingDiagnosticsTests(unittest.TestCase):
             event.transform = NS(location=location)
         callback(event)
 
+    def test_sample_cadence_preserves_frame_pairs_despite_roundoff(self):
+        for hz, stride in ((20., 1), (5., 4)):
+            with self.subTest(hz=hz):
+                path = self.path.with_name(f"cadence_{hz}.jsonl")
+                audit = DrivingDiagnostics(path, sample_hz=hz)
+                self.snapshot.frame = 100
+                audit.attach(self.simulation, self.actor, self.carla)
+                try:
+                    for tick in range(401):
+                        self.snapshot.frame = 100 + tick
+                        audit.sample(tick * .05)
+                finally:
+                    audit.close()
+                rows = [json.loads(line) for line in path.read_text().splitlines()]
+                self.assertEqual([r["carla_frame"] for r in rows if r["type"] == "state"],
+                                 list(range(100, 501, stride)))
+
     def test_throttle_without_contact_is_not_reported_as_collision(self):
         self.sample(5.)
         self.assertFalse(self.audit.collision_blocked)
@@ -142,6 +159,67 @@ class DrivingDiagnosticsTests(unittest.TestCase):
         self.assertEqual(contacts[0]["ego_location_carla_frame"],105)
         self.assertEqual(contacts[1]["ego_location"]["x"],500.)
         self.assertIsNone(contacts[1]["ego_location_carla_frame"])
+
+    def test_live_lmdrive_path_follows_only_confirmed_reuse_and_is_never_relogged(self):
+        contract = {"last_carla_frame": 100}
+        pid = Mock(return_value=(.2, .5, 0., {"aim": [.25, 2.]}))
+        agent = NS(control_pid=pid, curr_instruction="Turn right.", tick=lambda: {"next_command": 4})
+
+        def action():
+            frame = contract["last_carla_frame"]
+            agent.tick()
+            if frame == 100:
+                agent.control_pid([[.2, -1.], [.3, -3.]], .1)
+            return self.control if frame < 102 else NS(**vars(self.control))
+
+        host = NS(agent_instance=agent, _pcla_input_contract=contract, get_action=action)
+        self.audit.watch_policy(host, "lmdrive_llava")
+        host.get_action()
+        current = self.audit.latest_tracking
+        self.assertEqual(current["axes"], ["right", "backward"])
+        self.assertEqual(current["path_native_m"], [[.2, -1.], [.3, -3.]])
+        self.assertEqual(current["aim_native_m"], [.25, 2.])
+        self.assertEqual(current["instruction_input"], "Turn right.")
+        self.assertNotIn("command_next", current)
+        agent.curr_instruction = "Go straight."
+        contract["last_carla_frame"] += 1
+        host.get_action()
+        self.assertEqual(self.audit.latest_tracking,
+                         dict(current, reused_previous_control=True, control_frame=101))
+        self.assertEqual(self.audit.latest_tracking["prediction_frame"], 100)
+        contract["last_carla_frame"] += 1
+        host.get_action()
+        self.assertIsNone(self.audit.latest_tracking)
+        pid.assert_called_once()
+        self.audit.close()
+        rows = [json.loads(line) for line in self.path.read_text().splitlines()]
+        held = [r for r in rows if r["type"] == "policy"][1]
+        self.assertEqual(held["predictions"], [])
+        self.assertNotIn("instruction_input", held["navigation"])
+
+    def test_live_minddrive_keeps_model_path_separate_from_speed_and_clears_on_close(self):
+        pid = NS(control_pid=Mock(return_value=(-.1, .1, 0., {"aim": [.02, 1.]})))
+        agent = NS(pidcontroller=pid, tick=lambda: {"command_curr": 4, "command_near": 2})
+
+        def action():
+            agent.tick()
+            pid.control_pid([[.01, 1.], [.02, 2.]], [[0., 3.], [0., 6.]], 1., [0., 5.])
+            return self.control
+
+        host = NS(agent_instance=agent, get_action=action,
+                  _pcla_input_contract={"last_carla_frame": 100})
+        self.audit.watch_policy(host, "minddrive_3b")
+        host.get_action()
+        current = self.audit.latest_tracking
+        self.assertEqual(current["frame"], "model_reference")
+        self.assertEqual(current["axes"], ["right", "forward"])
+        self.assertEqual(current["path_native_m"], [[.01, 1.], [.02, 2.]])
+        self.assertEqual(current["pid_steer"], -.1)
+        self.assertEqual(current["command_curr"], 4)
+        self.assertEqual(current["command_near"], 2)
+        self.assertNotIn("navigation", current)
+        self.audit.close()
+        self.assertIsNone(self.audit.latest_tracking)
 
     def test_collision_ahead_of_sampled_world_time_does_not_explain_prior_stop(self):
         self.contact(seconds=4., location=NS(x=1.,y=0.,z=0.))

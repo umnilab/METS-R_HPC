@@ -3,6 +3,7 @@ import ast
 import copy
 from collections import deque
 import gc
+import inspect
 import os
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -83,12 +84,13 @@ class InstalledPoseTests(unittest.TestCase):
     def setUp(self):
         self.namespace = dict(np=np, Quaternion=YawQuaternion, IS_BENCH2DRIVE=False,
                               get_box_type=lambda _: (object(), None), SAVE_PATH=None,
+                              os=NS(environ={}),  # Keep native diagnostics disabled in the CPU fixture.
                               torch=NS(is_tensor=lambda _: False),
                               mm_collate_to_batch_form=lambda *args, **kwargs: {},
                               custom_wrap_fp16_model=lambda _: None,
                               carla=NS(VehicleControl=NS))
         self.Agent = compile_class(_ROOT / "minddrive_agent.py", "MinddriveAgent",
-                                   {"run_step", "sensors"}, self.namespace)
+                                   {"run_step", "sensors", "_record_diagnostics"}, self.namespace)
         pid_namespace = dict(np=np, deque=deque)
         tree = ast.parse((_ROOT / "team_code/pid_controller_de.py").read_text())
         module = ast.Module(body=[n for n in tree.body if isinstance(n, ast.ClassDef)], type_ignores=[])
@@ -201,6 +203,27 @@ class InstalledPoseTests(unittest.TestCase):
                 correct_lidar_pose(broken, _MOUNT)
         for key in ("ego_pose", "ego_pose_inv", "l2g_t", "can_bus"):
             np.testing.assert_array_equal(before[key], saved[key])
+
+    def test_changed_pose_source_and_mismatched_live_method_are_both_rejected(self):
+        host, agent, contract, *_ = self.fixture()
+        pipeline = agent.inference_only_pipeline
+        source = inspect.getsource(self.Agent.run_step)
+        altered = source.replace("ego_theta = -raw_theta", "ego_theta = raw_theta")
+        self.assertNotEqual(altered, source)
+        with patch("scenic_integration.minddrive_pose.inspect.getsource", return_value=altered):
+            with self.assertRaisesRegex(RuntimeError, "run_step AST"):
+                install_minddrive_pose(host, contract, mode="gnss_lidar_origin")
+
+        # A known source digest must not admit a different live implementation.
+        def run_step(self, input_data, timestamp, sensors=None, vehicle=None):
+            return None
+
+        run_step.__qualname__ = self.Agent.run_step.__qualname__
+        agent.run_step = run_step.__get__(agent)
+        with patch("scenic_integration.minddrive_pose.inspect.getsource", return_value=source):
+            with self.assertRaisesRegex(RuntimeError, "live run_step differs"):
+                install_minddrive_pose(host, contract, mode="gnss_lidar_origin")
+        self.assertIs(agent.inference_only_pipeline, pipeline)
 
     def test_source_mount_alignment_and_double_install_guards(self):
         host, agent, contract, *_ = self.fixture()
