@@ -72,6 +72,23 @@ def _shell_args(value):
     return [str(value)]
 
 
+def _container_uses_repast(options):
+    return _coerce_bool(_launcher_value(options, ("container_use_repast",), default=False))
+
+
+def _docker_user_args(options, runtime_args):
+    """Let the standalone simulator write to the caller's Linux bind mount."""
+    if platform.system() != "Linux" or _container_uses_repast(options):
+        return []
+    # Respect --user, --user=..., -u and -uUID without matching --userns.
+    if any(arg == "--user" or arg.startswith(("--user=", "-u")) for arg in runtime_args):
+        return []
+    uid = os.geteuid()
+    if uid == 0:
+        return []  # Never promote the image's non-root user to root automatically.
+    return ["--user", f"{uid}:{os.getegid()}"]
+
+
 def _build_batch_java_command(options, index, sim_dir, classpath_separator=":", *, container=False):
     """Build an argv command and optional scoped JFR recording without starting Java."""
     jvm_options = _launcher_value(
@@ -170,9 +187,7 @@ def _build_batch_java_command(options, index, sim_dir, classpath_separator=":", 
 
     # The standalone image supplies Java on PATH. Legacy templates still
     # specify a Java 8 installation and Repast directories absent from it.
-    standalone = container and not _coerce_bool(
-        _launcher_value(options, ("container_use_repast",), default=False)
-    )
+    standalone = container and not _container_uses_repast(options)
     java_executable = _launcher_value(
         options, ("java_executable",), default="java" if standalone else None
     )

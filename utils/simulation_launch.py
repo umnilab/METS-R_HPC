@@ -10,7 +10,7 @@ from os import path
 from .configuration import _launcher_value
 from .simulation_commands import (
     DEFAULT_METSR_SIM_IMAGE, _append_resource_arguments, _build_batch_java_command,
-    _launcher_resources, _shell_args, _thin_run_binding, get_classpath,
+    _docker_user_args, _launcher_resources, _shell_args, _thin_run_binding, get_classpath,
 )
 from .simulation_handles import (
     SimulationLaunchGroup, SimulationLaunchHandle, _attach_launch_group,
@@ -114,6 +114,8 @@ def run_simulation_in_docker(options):
 
     The Java 25 image runs the standalone JAR. For a legacy image, set
     ``docker_image`` and ``container_use_repast=True`` together.
+    On Linux, standalone containers use the non-root caller's UID and GID
+    for the writable run directory unless ``docker_args`` specifies a user.
 
     Supported overrides include ``docker_image``, ``docker_cpus``,
     ``docker_memory``, ``docker_cpuset_cpus``, ``jvm_options``, and the JFR
@@ -144,6 +146,7 @@ def run_simulation_in_docker(options):
     runtime_args = _shell_args(
         _launcher_value(options, ("docker_args",), env_name="METSR_DOCKER_ARGS")
     )
+    user_args = _docker_user_args(options, runtime_args)
     if any(
         argument == "--pull" or argument.startswith("--pull=")
         for argument in runtime_args
@@ -189,6 +192,7 @@ def run_simulation_in_docker(options):
                 "--rm",
                 "--label",
                 "mets-r.hpc=true",
+                *user_args,
             ]
             if network not in (None, "", False):
                 command.extend(["--network", str(network)])

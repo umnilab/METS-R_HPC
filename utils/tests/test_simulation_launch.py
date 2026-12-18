@@ -160,6 +160,45 @@ class OptimizedLauncherTests(unittest.TestCase):
                 ["docker-test", "stop", "--time", "7", "container-123"],
             )
 
+    def test_docker_uses_linux_callers_ids_for_the_writable_run_mount(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(simulation_commands.platform, "system", return_value="Linux"),
+            mock.patch.object(os, "geteuid", return_value=1000, create=True),
+            mock.patch.object(os, "getegid", return_value=1234, create=True),
+            mock.patch.object(simulation_launch.subprocess, "run",
+                              return_value=subprocess.CompletedProcess([], 0, "container-id\n")),
+        ):
+            options = _launcher_options(directory)
+            options.docker_args = ["--userns=host"]
+            handle = simulation_launch.run_simulation_in_docker(options)[0]
+            flags = handle.command[:handle.command.index(handle.image)]
+            self.assertEqual(flags.count("--user"), 1)
+            self.assertEqual(flags[flags.index("--user") + 1], "1000:1234")
+            self.assertIn("--userns=host", flags)
+
+    def test_docker_preserves_explicit_user_and_other_platform_defaults(self):
+        cases = (
+            ("Linux", 1000, False, ["--user", "2000:2001"]),
+            ("Linux", 1000, False, ["--user=2000"]),
+            ("Linux", 1000, False, ["-u", "alice"]),
+            ("Linux", 1000, False, ["-u2000"]),
+            ("Linux", 0, False, []),
+            ("Linux", 1000, True, []),
+            ("Windows", 1000, False, []),
+            ("Darwin", 1000, False, []),
+        )
+        for system, uid, repast, args in cases:
+            with (
+                self.subTest(system=system, uid=uid, repast=repast, args=args),
+                mock.patch.object(simulation_commands.platform, "system", return_value=system),
+                mock.patch.object(os, "geteuid", return_value=uid, create=True),
+                mock.patch.object(os, "getegid", return_value=1000, create=True),
+            ):
+                options = SimpleNamespace(container_use_repast=repast)
+                self.assertEqual(simulation_commands._docker_user_args(options, args), [])
+
     def test_docker_rejects_pull_policy_override(self):
         with tempfile.TemporaryDirectory() as directory:
             sim_dir = Path(directory)
