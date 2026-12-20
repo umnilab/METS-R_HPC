@@ -169,7 +169,7 @@ class AgentCatalogTests(unittest.TestCase):
         json.dumps(catalog, allow_nan=False)
 
     def test_builtins_are_present_without_registry_or_host(self):
-        with patch.object(pcla_agents, "_registry_root", return_value=None):
+        with patch.object(pcla_agents, "registry_root", return_value=None):
             catalog = pcla_agents.pcla_catalog()
         agents = {entry["selector"]: entry for entry in catalog["agents"]}
         self.assertEqual(set(agents), {"impromptu_vla", "alpamayo2_edge"})

@@ -77,6 +77,13 @@ class EgoControlTelemetryTests(unittest.TestCase):
                 self.assertEqual(payload, {"tracking": {"status": "warmup"}})
                 json.dumps(payload, allow_nan=False)
 
+    def test_tracking_speed_and_brake_reason_are_bounded(self):
+        tracking = dict(target_speed_mps=.083, route_error_m=3.51, brake_reason="Target speed below 0.10 m/s")
+        self.assertEqual(filter_ego_telemetry({"tracking": tracking}), {"tracking": tracking})
+        for invalid in (math.inf, math.nan, -1, True, "2.0"):
+            data = dict(target_speed_mps=invalid, route_error_m=invalid, brake_reason=object())
+            self.assertEqual(filter_ego_telemetry({"tracking": data}), {})
+
     def test_tracking_does_not_coerce_model_objects_while_publishing(self):
         class ModelValue:
             def __float__(self):

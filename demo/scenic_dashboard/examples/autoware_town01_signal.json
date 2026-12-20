@@ -1,0 +1,13 @@
+{
+  "scenic": {
+    "ego_controller": "autoware",
+    "security_scenario": "traffic_control_spoofing",
+    "test_parameters": {
+      "trigger": {"mode": "time", "start_s": 0},
+      "event": {"duration_s": 16, "repeat_s": 0},
+      "traffic_control": {"state": "Green"}
+    }
+  },
+  "experiment": {"paired": true, "rounds": 1},
+  "autoware": {"route": "right", "container": "pcla-aw-test-ros", "reference_red_s": 16}
+}

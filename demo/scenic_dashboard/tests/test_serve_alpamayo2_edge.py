@@ -90,7 +90,7 @@ class ServerTests(unittest.TestCase):
 
     def test_launcher_reuses_only_matching_ready_server_before_torch_import(self):
         self.backend.metadata = {"seed": 43, "seed_schedule": "fixed", "revision": serving.MODEL_REVISION,
-                                 "dtype": "bfloat16", "attention": "sdpa"}
+                                 "dtype": "bfloat16", "attention": "sdpa", "trajectory_sample_counts": [1, 6]}
         argv = ["--port", str(self.server.server_port)]
         with patch.object(serving, "EdgeBackend", side_effect=AssertionError("duplicate load")) as backend, \
                 patch("builtins.print") as message:
@@ -100,7 +100,10 @@ class ServerTests(unittest.TestCase):
                           ["--model-path", "local-copy"]):
                 with self.subTest(extra=extra), self.assertLogs(serving.__name__, level="ERROR"):
                     self.assertEqual(serving.main(argv + extra), 1)
-            self.backend.metadata["revision"] = "different"
+            del self.backend.metadata["trajectory_sample_counts"]
+            with self.assertLogs(serving.__name__, level="ERROR"):
+                self.assertEqual(serving.main(argv), 1)
+            self.backend.metadata.update(revision="different", trajectory_sample_counts=[1, 6])
             with self.assertLogs(serving.__name__, level="ERROR"):
                 self.assertEqual(serving.main(argv), 1)
             backend.assert_not_called()

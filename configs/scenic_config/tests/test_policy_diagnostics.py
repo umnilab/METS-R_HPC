@@ -390,12 +390,17 @@ class PolicyDiagnosticsTests(unittest.TestCase):
             agent.latest_tracking.update(control_frame=106, steering_mode="curvature", pursuit_steer=-.055)
             host.get_action()
             contract["last_carla_frame"] = 107
+            agent.latest_tracking.update(control_frame=107, status="braking", target_speed_mps=.083,
+                                         brake_reason="Target speed below 0.10 m/s")
+            host.get_action()
+            contract["last_carla_frame"] = 108
             agent.latest_tracking = agent._trajectory = None
             agent.navigation_diagnostics = {"status": "finished", "route_error_m": float("nan")}
             host.get_action()
         finally:
             restore()
-        first, stale, curvature, finished = records
+        first, stale, curvature, braking, finished = records
+        self.assertEqual(braking["stages"][0]["brake_reason"], "Target speed below 0.10 m/s")
         self.assertEqual(curvature["stages"][0]["steering_mode"], "curvature")
         self.assertEqual(curvature["stages"][0]["pursuit_steer"], -.055)
         self.assertEqual(first["navigation"], navigation)

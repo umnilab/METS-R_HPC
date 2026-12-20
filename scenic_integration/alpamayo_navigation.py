@@ -7,6 +7,9 @@ import math
 _COMMANDS = {"LEFT": "Turn left", "RIGHT": "Turn right", "STRAIGHT": "Go straight",
              "CHANGELANELEFT": "Change lanes to the left", "CHANGELANERIGHT": "Change lanes to the right"}
 _FOLLOW = "Follow the current lane"
+# Edge requires nonempty navigation text. A failed match cannot establish
+# that there is a current lane (or that the car faces traffic on it).
+_NO_GUIDANCE = "Route guidance unavailable"
 # Route matching tolerance, not a test of whether the car is inside a lane.
 _MAX_ERROR_M = 3.5
 # PCLA repeats the junction boundary under two RoadOptions. CARLA's float
@@ -122,7 +125,7 @@ class RouteNavigation:
             self._anchor = point
             self.cursor = bisect_left(self._s, self._progress)
 
-        instruction, status = _FOLLOW, "following" if matched else "off_route"
+        instruction, status = (_FOLLOW, "following") if matched else (_NO_GUIDANCE, "off_route")
         distance = maneuver = None
         if self._s[-1] - self._progress <= 2. and math.dist(point, self._points[-1]) <= 2.:
             instruction, status = None, "finished"

@@ -87,6 +87,11 @@ EGO_SCRIPT = r"""
       return offset + (right < 0 ? ' m left' : ' m right');
     }
 
+    function positionLabel(forward, right) {
+      return lateralLabel(right) + ' · ' + Math.abs(forward).toFixed(2)
+        + (forward < 0 ? ' m behind' : ' m ahead');
+    }
+
     function navigationCue(plan) {
       if (plan?.frame !== 'model_reference') return '';
       if (plan.source === 'lmdrive.waypoints' && typeof plan.instruction_input === 'string')
@@ -105,9 +110,9 @@ EGO_SCRIPT = r"""
       const panel = document.getElementById('tracking-panel');
       panel.hidden = !plan;
       document.getElementById('tracking-cue').textContent = navigationCue(plan);
-      const endRight = plan?.path_ego_m?.at(-1)?.[1];
-      document.getElementById('tracking-end').textContent = Number.isFinite(endRight)
-        ? 'Path end · ' + lateralLabel(endRight) : '';
+      const end = plan?.path_ego_m?.at(-1);
+      document.getElementById('tracking-end').textContent = Number.isFinite(end?.[0]) && Number.isFinite(end?.[1])
+        ? 'Path end · ' + positionLabel(end[0], end[1]) : '';
       if (!plan) return;
       const native = plan.frame === 'model_reference';
       // Plot forward up and right across, without moving the origin. LMDrive
@@ -118,9 +123,7 @@ EGO_SCRIPT = r"""
       const target = Number.isFinite(forward) && Number.isFinite(right);
       const targetLabel = document.getElementById('tracking-target');
       if (target) {
-        targetLabel.textContent = (native ? 'PID aim · ' : '0.8 s target · ') + lateralLabel(right)
-          + ' · ' + Math.abs(forward).toFixed(2)
-          + (forward < 0 ? ' m behind' : ' m ahead');
+        targetLabel.textContent = (native ? 'PID aim · ' : '0.8 s target · ') + positionLabel(forward, right);
       } else targetLabel.textContent = '';
       const route = document.getElementById('tracking-route');
       const status = document.getElementById('tracking-status');
@@ -131,9 +134,15 @@ EGO_SCRIPT = r"""
           ? ' · P ' + terms.proportional.toFixed(3) + ' · I ' + terms.integral.toFixed(3)
             + ' · D ' + terms.derivative.toFixed(3) : '');
       } else {
-        route.textContent = plan.navigation ? 'Route · ' + plan.navigation : '';
-        status.textContent = [plan.status, plan.navigation_status]
-          .filter(Boolean).map(value => value[0].toUpperCase() + value.slice(1).replaceAll('_', ' ')).join(' · ');
+        route.textContent = [
+          plan.navigation && 'Route at prediction · ' + plan.navigation,
+          Number.isFinite(plan.route_error_m) && 'Current route error ' + plan.route_error_m.toFixed(2) + ' m',
+        ].filter(Boolean).join(' · ');
+        const labels = [plan.status, plan.navigation_status]
+          .filter(Boolean).map(value => value[0].toUpperCase() + value.slice(1).replaceAll('_', ' '));
+        if (Number.isFinite(plan.target_speed_mps)) labels.push('Speed target ' + plan.target_speed_mps.toFixed(3) + ' m/s');
+        if (plan.brake_reason) labels.push(plan.brake_reason);
+        status.textContent = labels.join(' · ');
       }
       document.getElementById('tracking-frames').textContent = [
         Number.isFinite(plan.plan_age_s) && 'Plan age ' + plan.plan_age_s.toFixed(2) + ' s',

@@ -1,0 +1,12 @@
+{
+  "scenic": {
+    "ego_controller": "autoware",
+    "mobility_demand_rate": 0,
+    "timestep": 0.05,
+    "length": 90
+  },
+  "autoware": {
+    "route": "right",
+    "container": "pcla-aw-test-ros"
+  }
+}

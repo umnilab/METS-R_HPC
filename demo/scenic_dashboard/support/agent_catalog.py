@@ -32,7 +32,10 @@ UNSUPPORTED_AGENT_FAMILIES = frozenset({"orion"})
 
 def unsupported_agent_error(selector: str) -> str:
     """Keep unsupported saved/custom selectors from bypassing the catalog."""
-    if selector.strip().lower().split("_", 1)[0] in UNSUPPORTED_AGENT_FAMILIES:
+    family = selector.strip().lower().split("_", 1)[0]
+    if family == "autoware":
+        return "Select the Autoware (Town01) ego controller. The Zenoh bridge must own CARLA ticks and controls."
+    if family in UNSUPPORTED_AGENT_FAMILIES:
         return ("Orion is not supported in Scenic dashboard. Select another AV agent or "
                 "choose CARLA autopilot for an ordinary traffic experiment.")
     return ""
@@ -135,15 +138,15 @@ _CAVEAT = (
     "change performance. Selectors come from the installed PCLA registry or a "
     "built-in Scenic dashboard adapter; "
     "asset checks only establish that its referenced agent/config paths exist, "
-    "not that every dependency or weight is ready. Autoware requires a separate "
-    "ROS 2/Docker setup and is excluded. Orion is unsupported and excluded. "
+    "not that every dependency or weight is ready. Select the Autoware (Town01) "
+    "ego controller for the external ROS 2/Docker stack. Orion is unsupported and excluded. "
     "Impromptu VLA and Alpamayo 2 Edge are experimental CARLA adapters. Each "
     "requires a separate model server and checkpoint. "
     "Other custom selectors remain accepted."
 )
 
 
-def _registry_root(pcla_dir: str | Path | None) -> Path | None:
+def registry_root(pcla_dir: str | Path | None) -> Path | None:
     supplied = str(pcla_dir or "").strip() or os.environ.get("PCLA_HOME", "").strip()
     if supplied:
         return Path(supplied).expanduser()
@@ -195,7 +198,7 @@ def pcla_catalog(pcla_dir: str | Path | None = None, *,
     A supplied directory is authoritative. Missing/invalid registries yield a
     warning while retaining built-in adapters and configured custom values.
     """
-    root = _registry_root(pcla_dir)
+    root = registry_root(pcla_dir)
     result: dict[str, Any] = {
         "agents": [_builtin_catalog_entry(root, selector) for selector in _BUILTIN_ADAPTERS],
         "method": _METHOD, "scope": _SCOPE, "caveat": _CAVEAT,

@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from .alpamayo_navigation import RouteNavigation
+from .alpamayo_selection import select_trajectory, validated_trajectory, world_positions
 from .alpamayo_tracking import TrajectoryPID, calibrate_steering, pursuit_steer, rear_axle_offset, sample_path
 
 logger = logging.getLogger(__name__)
@@ -29,8 +30,11 @@ DEFAULT_SETTINGS = {
     "endpoint": "http://127.0.0.1:8011/v1",
     "request_timeout_s": 120.0,
     "inference_interval_s": .5,
+    "num_trajectory_samples": 1,
+    "camera_rig": "standard",
     "max_speed_mps": 13.4,
     "warmup_speed_mps": 0.,
+    "warmup_duration_s": 2.,
     "warmup_mode": "fixed",
     "steering_mode": "bearing",
 }
@@ -67,6 +71,13 @@ def validate_settings(settings):
     if not isinstance(settings, dict) or settings.keys() - DEFAULT_SETTINGS.keys():
         raise ValueError("Invalid Alpamayo 2 Edge settings")
     result = {**DEFAULT_SETTINGS, **settings}
+    count = result["num_trajectory_samples"]
+    if type(count) is not int or count not in (1, 6):
+        raise ValueError("Alpamayo 2 Edge num_trajectory_samples must be 1 or 6")
+    if result["camera_rig"] not in ("standard", "standard_no_circle", "rdshq"):
+        raise ValueError("Alpamayo 2 Edge camera_rig must be standard, standard_no_circle or rdshq")
+    if result["warmup_duration_s"] not in (2., 2.2):
+        raise ValueError("Alpamayo 2 Edge warmup_duration_s must be 2 or 2.2 seconds")
     if result["warmup_mode"] not in ("fixed", "settled"):
         raise ValueError("Alpamayo 2 Edge warmup_mode must be fixed or settled")
     if result["steering_mode"] not in ("bearing", "curvature"):
@@ -104,15 +115,17 @@ def _request(settings, path, payload=None):
     request = Request(settings["endpoint"] + path, data=data, headers={"Content-Type": "application/json"})
     try:
         with urlopen(request, timeout=settings["request_timeout_s"]) as response:
-            body = response.read(65537)
+            # A six-plan response includes all 384 rotations as well as XYZ.
+            limit = 512 * 1024 if path == "/trajectory" and settings.get("num_trajectory_samples") == 6 else 65536
+            body = response.read(limit + 1)
     except HTTPError as exc:
         exc.close()
         raise RuntimeError(f"Alpamayo 2 Edge {path} returned HTTP {exc.code}. Check the model server log.") from None
     except OSError:
         raise RuntimeError(f"Alpamayo 2 Edge {path} unavailable or timed out. "
                            "Check the endpoint and start serve_alpamayo2_edge.py.") from None
-    if len(body) > 65536:
-        raise RuntimeError("Alpamayo 2 Edge response exceeded 64 KiB")
+    if len(body) > limit:
+        raise RuntimeError(f"Alpamayo 2 Edge response exceeded {limit // 1024} KiB")
     try:
         result = json.loads(body)
         if not isinstance(result, dict):
@@ -127,6 +140,8 @@ def preflight(settings):
     response = _request(configured, "/health")
     if response.get("model") != MODEL_ID or response.get("ready") is not True:
         raise RuntimeError(f"Alpamayo 2 Edge server does not have {MODEL_ID} ready")
+    if configured["num_trajectory_samples"] == 6 and 6 not in response.get("trajectory_sample_counts", []):
+        raise RuntimeError("Six trajectories require the updated Alpamayo 2 Edge server. Restart the model server.")
     metadata = ("revision", "dtype", "attention", "seed", "seed_schedule")
     return {**configured, "model": MODEL_ID, "status": "ready",
             "inference_metadata": {key: response[key] for key in metadata if key in response}}
@@ -159,20 +174,16 @@ def _history_inputs(poses):
 
 def _world_plan(response, pose):
     """Validate a full 6.4 s prediction before replacing the active plan."""
-    import numpy as np
+    return world_positions(validated_trajectory(response), pose)[:, :2].tolist()
 
-    points = response.get("trajectory")
-    if (not isinstance(points, list) or len(points) != 64
-            or any(not isinstance(point, list) or len(point) != 3
-                   or any(type(x) not in (float, int) or not -500 <= x <= 500 for x in point)
-                   for point in points)):
-        raise RuntimeError("Alpamayo 2 Edge requires 64 finite, bounded XYZ waypoints")
-    xyz = np.asarray(points, dtype=float)
-    if np.any(np.linalg.norm(np.diff(xyz, axis=0, prepend=np.zeros((1, 3))), axis=1) > 8.):
-        raise RuntimeError("Alpamayo 2 Edge predicted a jump over 8 m in 0.1 s")
-    xyz[:, 1] *= -1
-    world = xyz @ pose[:3, :3].T + pose[:3, 3]
-    return world[:, :2].tolist()
+
+def _brake_reason(speed, ahead):
+    """Explain the full-brake decision independently of normal PID slowing."""
+    if speed < .1:
+        return "Target speed below 0.10 m/s"
+    if ahead < .05:
+        return "Target behind the car" if ahead < 0. else "Target less than 0.05 m ahead"
+    return None
 
 
 class AlpamayoAgent:
@@ -180,8 +191,11 @@ class AlpamayoAgent:
 
     latest_generated_text_source = "Alpamayo 2 Edge response"
 
-    def __init__(self, settings, sensor_interface, carla, game_time, timestep, *, pid_factory=None):
+    def __init__(self, settings, sensor_interface, carla, game_time, timestep, *, pid_factory=None, camera_rig=None):
         self.settings = validate_settings(settings)
+        self._camera_rig = camera_rig
+        if (camera_rig is not None) != (self.settings["camera_rig"] == "rdshq"):
+            raise ValueError("Alpamayo camera rig must match the configured profile")
         self.sensor_interface = sensor_interface
         self._carla = carla
         self._clock = game_time
@@ -190,7 +204,9 @@ class AlpamayoAgent:
         self._interval = round(self.settings["inference_interval_s"] * 10)
         self._warmup_speed = min(self.settings["warmup_speed_mps"], self.settings["max_speed_mps"])
         settling = self.settings["warmup_mode"] == "settled" and self._warmup_speed > 0.
-        self._first_sample = None if settling else 20
+        self._min_sample = round(self.settings["warmup_duration_s"] * 10)
+        self._first_sample = None if settling else self._min_sample
+        self._previous_plan = None
         self._handoff = None
         self._history = deque(maxlen=21)
         self._route = []
@@ -212,19 +228,31 @@ class AlpamayoAgent:
         self._finished = False
         self.input_calibration = {
             "steering_mode": self.settings["steering_mode"],
+            "camera_profile": self.settings["camera_rig"],
             "source": "approximate CARLA mounts and measured rear axle",
             "cameras": {key: spec for (key, *_), spec in zip(_CAMERAS, self.sensors())},
             "camera_ages_s": {key: [age / 10 for age in ages] for key, ages in _AGES.items()},
             "history_samples": 20, "sample_period_s": .1, "timestep_s": timestep,
             "ego_frame": "rear axle projected onto ground, forward/left/up",
             "warmup_target_mps": self._warmup_speed, "warmup_mode": self.settings["warmup_mode"],
-            "warmup_s": None if settling else 2.,
+            "warmup_s": None if settling else self.settings["warmup_duration_s"],
         }
+        if camera_rig is not None:
+            self.input_calibration.update(source="RDS-HQ projection with vehicle clearance",
+                                          camera_rig=camera_rig.calibration)
+        elif self.settings["camera_rig"] == "standard_no_circle":
+            self.input_calibration["camera_overrides"] = {"lens_circle_multiplier": 0.}
 
     def sensors(self):
-        return [{"type": "sensor.camera.rgb", "id": tag, "x": x, "y": y, "z": 1.6, "yaw": yaw,
-                 "pitch": 0., "roll": 0., "width": 960, "height": 540, "fov": fov}
-                for _, tag, x, y, yaw, fov in _CAMERAS]
+        if self._camera_rig is not None:
+            return self._camera_rig.sensors()
+        specs = [{"type": "sensor.camera.rgb", "id": tag, "x": x, "y": y, "z": 1.6, "yaw": yaw,
+                  "pitch": 0., "roll": 0., "width": 960, "height": 540, "fov": fov}
+                 for _, tag, x, y, yaw, fov in _CAMERAS]
+        if self.settings["camera_rig"] == "standard_no_circle":
+            for spec in specs:
+                spec["_alpamayo_no_circle"] = True
+        return specs
 
     def set_global_plan(self, global_plan_gps, global_plan_world_coord):
         self._route = list(global_plan_world_coord)
@@ -306,11 +334,13 @@ class AlpamayoAgent:
             if self.settings["steering_mode"] == "curvature":
                 calibrate_steering(self.input_calibration, vehicle.type_id)
             self.input_calibration["actor_to_rig_m"] = self._rig_offset.tolist()
+            if self._camera_rig is not None:
+                self._camera_rig.validate_offset(self._rig_offset)
             # CARLA mounts are actor-relative. Preserve the physical cameras,
             # and record their effective positions relative to the model rig.
             self.input_calibration["camera_positions_in_rig_m"] = {
-                key: ((np.array([x, y, 1.6]) - self._rig_offset) * [1., -1., 1.]).tolist()
-                for key, _, x, y, *_ in _CAMERAS
+                key: ((np.array([spec[k] for k in "xyz"]) - self._rig_offset) * [1., -1., 1.]).tolist()
+                for key, spec in self.input_calibration["cameras"].items()
             }
         pose[:3, 3] += pose[:3, :3] @ self._rig_offset
         sample, remainder = divmod(frame - self._start_frame, self._stride)
@@ -322,12 +352,17 @@ class AlpamayoAgent:
         if not remainder:
             # Until the first prediction is scheduled any image could be used.
             # Thereafter encode only frames required by the chosen cadence.
-            images = {key: _jpeg(batch[tag][1]) for key, tag, *_ in _CAMERAS
-                      if self._first_sample is None or any(
-                          sample + age >= self._first_sample and
-                          (sample + age - self._first_sample) % self._interval == 0 for age in _AGES[key])}
+            images = {}
+            for key, tag, *_ in _CAMERAS:
+                if self._first_sample is None or any(
+                        sample + age >= self._first_sample and
+                        (sample + age - self._first_sample) % self._interval == 0 for age in _AGES[key]):
+                    pixels = batch[tag][1]
+                    if self._camera_rig is not None:
+                        pixels = self._camera_rig.project(key, pixels)
+                    images[key] = _jpeg(pixels)
             self._history.append((pose, images))
-            if self._first_sample is None and sample >= 20:
+            if self._first_sample is None and sample >= self._min_sample:
                 self._check_handoff(sample, reference)
             if self._first_sample is not None and sample >= self._first_sample:
                 index, phase = divmod(sample - self._first_sample, self._interval)
@@ -399,11 +434,15 @@ class AlpamayoAgent:
         images = {key: [self._history[-1 - age][1][key] for age in ages]
                   for key, ages in _AGES.items()}
         started = perf_counter()
-        response = _request(self.settings, "/trajectory", {
+        count = self.settings["num_trajectory_samples"]
+        raw = _request(self.settings, "/trajectory", {
             "images": images, "navigation": instruction, "prediction_index": prediction_index, **history,
+            "num_trajectory_samples": count,
         })
         request_wall_s = perf_counter() - started
-        self._trajectory = _world_plan(response, poses[-1])
+        response, self._previous_plan = select_trajectory(
+            raw, poses[-1], frame * self._timestep, self._previous_plan, num_trajectory_samples=count)
+        self._trajectory = self._previous_plan.world_xyz[:, :2].tolist()
         if self._prediction_frame is None:
             self._pid = None  # Discard integral and steering history from the rolling start.
         self._origin = poses[-1, :2, 3].tolist()
@@ -414,6 +453,8 @@ class AlpamayoAgent:
         self.latest_generated_text = reasoning if isinstance(reasoning, str) else None
         self._audit(status="ok", simulation_time_s=self._prediction_time, request_wall_s=request_wall_s,
                     prediction_index=prediction_index, sample_seed=response.get("sample_seed"),
+                    selected_index=response["selected_index"], lateral_scores_m=response["lateral_scores_m"],
+                    candidates=raw.get("candidates"), rotations=response["rotations"],
                     handoff=self._handoff,
                     steering_mode=self.settings["steering_mode"],
                     steering_geometry={k: self.input_calibration[k] for k in
@@ -441,12 +482,15 @@ class AlpamayoAgent:
         axes = np.array([[fx, -fy], [fy, fx]])
         ahead, right = ((target - pose[:2, 3]) @ axes).tolist()
         pursuit = None
-        if self.settings["steering_mode"] == "curvature" and speed >= .1 and ahead >= .05:
+        reason = _brake_reason(speed, ahead)
+        if self.settings["steering_mode"] == "curvature" and reason is None:
             pursuit = pursuit_steer(ahead, right, self.input_calibration)
         control = self._drive(vehicle, speed, ahead, right, new_plan=step == 0, pursuit=pursuit)
         self.latest_tracking = {
             "status": "tracking" if self._pid is not None else "braking",
+            "brake_reason": reason,
             "navigation": self._instruction, "navigation_status": self.navigation_status,
+            "route_error_m": self.navigation_diagnostics.get("route_error_m"),
             "prediction_frame": self._prediction_frame, "control_frame": self._last_frame,
             "plan_age_s": step / 10, "target_speed_mps": speed,
             "steering_mode": self.settings["steering_mode"], "pursuit_steer": pursuit,
@@ -458,7 +502,7 @@ class AlpamayoAgent:
     def _drive(self, vehicle, speed, ahead, right, *, new_plan=False, pursuit=None):
         if not all(math.isfinite(v) for v in (speed, ahead, right)):
             raise RuntimeError("Alpamayo 2 Edge received an invalid tracking target")
-        if speed < .1 or ahead < .05:
+        if _brake_reason(speed, ahead) is not None:
             self._pid = None
             return self._brake()
         if self._pid is None:
@@ -470,6 +514,7 @@ class AlpamayoAgent:
 
     def destroy(self):
         self._closed = True
+        self._previous_plan = None
         self._history.clear()
         self._route.clear()
         self._navigator = None
@@ -483,6 +528,11 @@ def create_alpamayo_pcla(pcla_class, actor, route, client):
     import carla
     from leaderboard_codes.sensor_interface import SensorInterface
     from leaderboard_codes.timer import GameTime
+    config = validate_settings(_settings.get())
+    rig = None
+    if config["camera_rig"] == "rdshq":
+        from .alpamayo_camera import RDSHQCameraRig
+        rig = RDSHQCameraRig(actor)
 
     class AlpamayoPCLA(pcla_class):
         def setup_agent(self, agent):
@@ -490,7 +540,11 @@ def create_alpamayo_pcla(pcla_class, actor, route, client):
             if not settings.synchronous_mode:
                 raise RuntimeError("Alpamayo 2 Edge requires synchronous CARLA")
             GameTime.restart()
-            self.agent_instance = AlpamayoAgent(_settings.get(), SensorInterface(), carla, GameTime,
-                                                 settings.fixed_delta_seconds)
+            self.agent_instance = AlpamayoAgent(config, SensorInterface(), carla, GameTime,
+                                                 settings.fixed_delta_seconds, camera_rig=rig)
 
+    if config["camera_rig"] != "standard":
+        from .alpamayo_camera import neutral_camera_optics
+        with neutral_camera_optics(pcla_class):
+            return AlpamayoPCLA("alpamayo2_edge", actor, str(route), client)
     return AlpamayoPCLA("alpamayo2_edge", actor, str(route), client)

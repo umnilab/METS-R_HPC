@@ -303,6 +303,8 @@ def install_policy_diagnostics(pcla, selector, emit):
         # the target relative to this tick and the frame IDs for joining logs.
         record = fields(tracking, ("plan_age_s", "target_speed_mps", "target_forward_m", "target_right_m",
                                    "requested_steer"), ("status", "navigation", "navigation_status"))
+        if tracking.get("brake_reason"):
+            record.update(fields(tracking, (), ("brake_reason",)))
         if "steering_mode" in tracking:
             record.update(fields(tracking, ("pursuit_steer",), ("steering_mode",)))
         for name in ("prediction_frame", "control_frame"):

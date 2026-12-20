@@ -29,3 +29,9 @@ output/*
 /utils/map_preparation/*.net.xml
 /utils/map_preparation/transit_routes_links.json
 /utils/map_preparation/nyc/output/
+/utils/map_preparation
+/utils/nyc_data_analytics
+/utils/in_data_preparation
+utils/demand_formating.ipynb
+/transit_15min
+transit_15min_results.zip

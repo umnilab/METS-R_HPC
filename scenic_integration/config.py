@@ -91,7 +91,7 @@ def _is_finite_number(value: Any) -> bool:
     )
 
 
-def resolve_test_parameters(overrides: TestParameters | None = None) -> TestParameters:
+def resolve_test_parameters(overrides: TestParameters | None = None, *, allow_lidar: bool = False) -> TestParameters:
     """Return independent defaults merged with validated partial parameter groups."""
     config = deepcopy(DEFAULT_TEST_PARAMETERS)
     if overrides is None:
@@ -107,6 +107,8 @@ def resolve_test_parameters(overrides: TestParameters | None = None) -> TestPara
             config[group][key] = deepcopy(value)
 
     for (group, key), allowed in _CHOICES.items():
+        if allow_lidar and (group, key) == ("sensor", "kind"):
+            allowed += ("lidar",)
         if config[group][key] not in allowed:
             raise ValueError(f"{group}.{key} must be one of {allowed}")
     for group, key, minimum, maximum in _NUMBER_BOUNDS:
@@ -201,6 +203,8 @@ def validate_test_modes(safety: str, security: str, controller: str) -> None:
     requires_native_pcla = security in (
         "sensor_spoofing", "adversarial_perception", "adversarial_driving",
     )
+    if controller == "autoware" and security == "sensor_spoofing" and safety == "none":
+        return
     if requires_native_pcla and controller != "pcla":
         raise ValueError(f"{security} requires ego_controller='pcla'")
     if security == "stop_sign_patch" and controller not in ("pcla", "external"):

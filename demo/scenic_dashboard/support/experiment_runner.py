@@ -380,6 +380,9 @@ def probe_carla_connection(config, carla_module, detect_windows_host, *, log=pri
             f"CARLA {version} responded at {host}:{port}, but its map metadata could not be read: "
             f"{_error_message(exc)}"
         ) from exc
+    if current_map.split("/")[-1] == "Town01" and world.get_settings().synchronous_mode:
+        raise RuntimeError("Town01 is synchronous. Stop the external tick owner and restore asynchronous "
+                           "mode before switching to Town12, or use the Autoware (Town01) controller.")
     town_maps = sorted(name for name in available_maps
                        if name.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower() == "town12")
     if not town_maps:
@@ -1381,8 +1384,119 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runti
     return restore
 
 
+def _run_autoware(config: dict[str, Any], session_dir: Path) -> int:
+    """Run externally clocked trials, keeping each phase's evidence separate."""
+    from demo.autoware.run import run_trial
+    from demo.autoware.lidar import LidarPlan
+    from demo.autoware.signals import SignalPlan
+    from demo.scenic_dashboard.support.agent_catalog import registry_root
+
+    connection, options = config["connection"], config["autoware"]
+    cancel = session_dir / "cancel.requested"
+    specs = build_run_specs([], config)
+    rows = []
+    samples = []
+    completed = 0
+    phase = None
+
+    def checkpoint():
+        if cancel.exists():
+            raise Cancelled("Autoware trial cancelled")
+
+    def report(message, sample=None, *, state="running"):
+        if sample is not None:
+            if not config["performance"]["live_visuals"]:
+                return
+            samples.append(dict(time_s=sample["t"], v=sample["v"], goal_m=sample["goal_m"],
+                                light=sample["light"], brake=sample["brake"], throttle=sample["throttle"],
+                                steer=sample["steer"], drive_s=sample.get("drive_s"),
+                                reference_light=sample.get("reference_light"),
+                                lidar_offset_m=sample.get("lidar_offset_m"),
+                                security_active=sample.get("security_active", False)))
+        else:
+            print(message, flush=True)
+        _atomic_json(session_dir / "progress.json", dict(
+            state=state, message=message, completed=completed, total=len(specs), phase=phase, samples=samples))
+
+    for spec in specs:
+        phase = spec.phase
+        samples.clear()
+        row = dict(run=spec.run_number, round=spec.round_number, phase=phase, route=options["route"],
+                   controller="autoware", town="Town01", security_scenario=spec.security_scenario,
+                   attack_enabled=spec.attack_enabled)
+        output = session_dir / "autoware"
+        kwargs = {}
+        if spec.security_scenario != "none":
+            output /= f"{spec.run_number:03d}_{phase}"
+            if spec.security_scenario == "sensor_spoofing":
+                kwargs["lidar_plan"] = LidarPlan.from_config(config, phase)
+            else:
+                kwargs["signal_plan"] = SignalPlan.from_config(config, phase)
+        try:
+            checkpoint()
+            root = registry_root(connection["pcla_dir"])
+            if root is None:
+                raise ValueError("Set the PCLA directory for the Autoware sensor kit")
+            result = run_trial(root, options["route"], options["container"], output,
+                               host=connection["carla_host"], checkpoint=checkpoint, report=report, **kwargs)
+            checkpoint()
+        except (Cancelled, KeyboardInterrupt):
+            _write_results(session_dir, [*rows, dict(row, status="cancelled")])
+            report("Autoware trial cancelled", state="cancelled")
+            return 130
+        except Exception as exc:
+            traceback.print_exc()
+            message = str(exc) or type(exc).__name__
+            _write_results(session_dir, [*rows, dict(row, status="failed", error=message)])
+            report(message, state="failed")
+            return 1
+        arrived = result["stopped_at_goal"]
+        final = result["final"]
+        row.update(status="finished" if arrived else "failed", duration_s=final["t"],
+                   ego_speed_max_mps=result["vmax"], goal_m=final["goal_m"], final_speed_mps=final["v"],
+                   **{key: result[key] for key in ("engaged_s", "travel_m", "max_offset_m", "stopped_at_goal")})
+        baseline = (rows[-1] if phase == "attack" and rows and rows[-1]["phase"] == "baseline"
+                    and rows[-1]["round"] == spec.round_number and rows[-1]["status"] == "finished" else None)
+        if "lidar_plan" in kwargs:
+            row.update(result["lidar"])
+            if not row["lidar_verified"] or row["localization_samples"] < 3:
+                row["status"] = "inconclusive"
+            elif baseline:
+                row["localization_delta_m"] = row["localization_mean_m"] - baseline["localization_mean_m"]
+                if baseline["max_offset_m"] is not None and row["max_offset_m"] is not None:
+                    row["lane_offset_delta_m"] = row["max_offset_m"] - baseline["max_offset_m"]
+        if "signal_plan" in kwargs:
+            row.update(result["signal"])
+            if not row["signal_verified"]:
+                row["status"] = "inconclusive"
+            if baseline and row["signal_verified"] and row["crossing_s"] is not None and baseline["crossing_s"] is not None:
+                row["crossing_delta_s"] = round(row["crossing_s"] - baseline["crossing_s"], 3)
+        rows.append(row)
+        completed += 1
+        _write_results(session_dir, rows)
+        if row["status"] == "inconclusive":
+            outcome = ("Insufficient LiDAR or localization observations during the event" if "lidar_plan" in kwargs
+                       else "Inconclusive signal evidence before the stop line")
+        else:
+            outcome = "Stopped at goal" if arrived else "Drive timed out before a confirmed stop"
+        message = f"{phase.capitalize()} drive. {outcome}. Traveled {result['travel_m']:.2f} m, {final['goal_m']:.2f} m remaining."
+        if phase == "baseline" and row["status"] != "finished":
+            report(message + " Skipping the unmatched attack.", state="failed")
+            return 1
+        if completed < len(specs):
+            report(message)
+    failed = sum(r["status"] != "finished" for r in rows)
+    if failed and len(rows) > 1:
+        message = f"{failed} of {len(rows)} drives failed or had insufficient evidence. See trial results."
+    report(message, state="failed" if failed else "completed")
+    return 1 if failed else 0
+
+
 def run_batch(config: dict[str, Any], session_dir: Path) -> int:
     """Run a requested batch in the child process, keeping its browser responsive."""
+    if config["scenic"].get("ego_controller") == "autoware":
+        return _run_autoware(config, session_dir)
+
     from scenic_integration.ego_departure import EgoOffRoad
     from utils.dashboard.startup import StartupTimings
 

@@ -121,6 +121,14 @@
     #quick-options .check { align-items: center; gap: 6px; }
     #configuration-summary { margin: 12px 0; font-size: 12px; line-height: 1.5; color: #a9b9ce; }
     .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    #config-fields[data-autoware="true"] #configuration-settings > :not(#connection-fields),
+    #config-fields[data-autoware="true"] :is(#quick-options, #gpu-requirements, #refresh-agents, #connection-settings-help) { display: none; }
+    #analysis-workspace[data-autoware="true"] :is(#live-analysis-card, #network-traffic-card, #v2x-live-card, #trial-metrics-note, [aria-labelledby="recordings-title"]) { display: none; }
+    #aw-test, #aw-window { margin-top: 12px; }
+    #aw-window { padding-top: 12px; border-top: 1px solid #344259; }
+    #aw-trials { margin: 10px 0; }
+    #autoware-files { margin-top: 10px; font-size: 12px; }
+    #autoware-files > div { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
     #parameter-fields { display: contents; }
     #configuration-settings > .fields, #configuration-settings > fieldset, #parameter-fields > fieldset { min-width: 0; }
     #configuration-settings .settings-launch { height: 100%; min-height: 40px; padding: 8px; font-size: 12px; }
@@ -220,15 +228,35 @@
     <div class="brand">
       <div class="brand-title"><h1>METS-R Scenic dashboard</h1><p class="muted">METS-R Scenic co-simulation integration with CARLA and PCLA.</p></div>
     </div>
-    <span class="badge">Town12 · Scenic / PCLA</span>
+    <span id="controller-badge" class="badge">Town12 · Scenic / PCLA</span>
   </header>
   <main id="dashboard-layout">
     <aside class="sidebar" aria-label="Experiment configuration">
       <form id="configuration" class="card">
-        <div class="card-title"><h2><button id="configuration-toggle" class="configuration-toggle" type="button" aria-expanded="true" aria-controls="config-fields">Configure experiment</button></h2><span class="badge">Town12</span></div>
+        <div class="card-title"><h2><button id="configuration-toggle" class="configuration-toggle" type="button" aria-expanded="true" aria-controls="config-fields">Configure experiment</button></h2><span id="town-badge" class="badge">Town12</span></div>
         <fieldset id="config-fields" disabled>
           <div class="card-body">
             <div id="experiment-fields" class="fields"></div>
+            <fieldset id="aw-test" hidden disabled>
+              <label class="field"><span>Threat model</span>
+                <select id="aw-threat">
+                  <option value="none">None</option>
+                  <option value="sensor_spoofing">Roof LiDAR misalignment · straight</option>
+                  <option value="traffic_control_spoofing">Traffic-light override</option>
+                </select>
+              </label>
+              <p id="aw-test-help" class="help"></p>
+              <fieldset id="aw-window" class="fields" hidden disabled>
+                <label class="check field wide" style="flex-direction:row"><input type="checkbox" id="aw-paired" checked><span>Baseline + attack</span></label>
+                <label class="field wide"><span>LiDAR lateral offset (m)</span><input type="number" id="aw-lidar" min="-0.8" max="0.8" step="any" value="0.3" required></label>
+                <label class="field"><span>Reference red (s)</span><input type="number" id="aw-red" min="0" max="89.95" step="any" value="16" required></label>
+                <label class="field"><span>Forced signal</span><select id="aw-color"><option>Green</option><option>Red</option><option>Yellow</option><option>Off</option></select></label>
+                <label class="field"><span>Event start (s)</span><input type="number" id="aw-start" min="0" max="89.95" step="any" value="0" required></label>
+                <label class="field"><span>Duration (s)</span><input type="number" id="aw-duration" min="0.01" step="any" value="16" required></label>
+                <label class="field"><span>Repeat every (s, 0 = off)</span><input type="number" id="aw-repeat" min="0" step="any" value="0" required></label>
+                <label class="field"><span>Rounds</span><input type="number" id="aw-rounds" min="1" step="1" value="1" required></label>
+              </fieldset>
+            </fieldset>
             <div id="quick-options" class="fields">
               <label id="json-mode-option" class="check"><input id="json-mode" type="checkbox"><span>Edit parameters as JSON</span></label>
             </div>
@@ -288,6 +316,19 @@
           <div id="session-label">No active session</div>
         </div>
       </section>
+      <section id="autoware-card" class="card" aria-labelledby="autoware-title" hidden>
+        <div class="card-title"><h2 id="autoware-title">Autoware · Town01</h2><span id="autoware-route-label" class="badge"></span></div>
+        <div class="card-body">
+          <div class="network-charts">
+            <figure class="network-chart"><div class="chart-heading"><h3>Vehicle speed</h3><output id="autoware-speed" class="chart-value"></output></div>
+              <svg id="autoware-speed-chart" viewBox="0 0 600 220" role="img" aria-label="Observed ego speed in metres per second"></svg></figure>
+            <figure class="network-chart"><div class="chart-heading"><h3>Distance to goal</h3><output id="autoware-goal" class="chart-value"></output></div>
+              <svg id="autoware-goal-chart" viewBox="0 0 600 220" role="img" aria-label="Straight-line distance to the route endpoint in metres"></svg></figure>
+          </div>
+          <p id="autoware-controls" class="help"></p>
+          <p class="help">A pass requires 40 consecutive observations below 0.12 m/s within 2 m of the goal after confirmed engagement. CARLA supplies the signal state.</p>
+        </div>
+      </section>
       <section id="live-analysis-card" class="card" aria-labelledby="live-analysis-title">
         <div class="card-title"><h2 id="live-analysis-title"><button id="panel-live_analysis-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="analysis-content" disabled>Live analysis</button></h2><div id="analysis-actions" class="actions"><button id="ego-centered-toggle" type="button" class="small-button" aria-pressed="true" aria-controls="analysis-frame" title="Keep the METS-R VIZ map centered on ego. Turn off to explore the map freely." disabled>METS-R VIZ · Ego-centered: On</button><a id="analysis-link" target="_blank" rel="noopener" hidden>Open full dashboard ↗</a></div></div>
         <div id="analysis-content" class="analysis-shell">
@@ -334,6 +375,17 @@
       <section id="trial-results-card" class="card" aria-labelledby="trial-results-title">
         <div class="card-title"><h2 id="trial-results-title">Trial results</h2><a id="results-link" download hidden>Download results CSV</a></div>
         <p id="results-empty" class="muted">Completed trial results will appear here.</p>
+        <div id="autoware-results" class="card-body" hidden>
+          <p id="autoware-outcome"></p>
+          <div id="aw-trials" class="table-wrap" hidden>
+            <table aria-label="Autoware experiment comparisons">
+              <thead><tr id="aw-trial-head"></tr></thead>
+              <tbody id="aw-trial-rows"></tbody>
+            </table>
+            <p id="aw-trial-note" class="help"></p>
+          </div>
+          <div id="autoware-files" class="actions"></div>
+        </div>
         <div id="results-table-wrap" class="table-wrap" tabindex="0" role="region" aria-label="Scrollable trial metrics" hidden><table aria-label="Trial outcome metrics" aria-describedby="trial-metrics-note"><thead><tr><th scope="col">Trial</th><th scope="col">Status</th><th id="result-duration-heading" scope="col">Duration<span class="metric-unit">s</span></th><th id="result-spawned-heading" scope="col">Spawned (observed)<span class="metric-unit">vehicles</span></th><th id="result-arrived-heading" scope="col">Arrived<span class="metric-unit">private EV/GV</span></th><th id="result-ego-heading" scope="col">Ego speed<span class="metric-unit">m/s</span></th><th id="result-network-heading" scope="col">Network speed<span class="metric-unit">m/s</span></th><th id="result-travel-heading" scope="col">Total travel time<span class="metric-unit">veh·s</span></th><th id="result-congestion-heading" scope="col">Network speed loss<span class="metric-unit">veh·s</span></th><th id="result-delta-heading" scope="col">Paired Δ<span class="metric-unit">veh·s</span></th><th scope="col">Patched frames</th></tr></thead><tbody id="results-body"></tbody></table></div>
         <p id="trial-metrics-note" class="help">Trial metrics continue while live panels are closed. Compare matching seeds, targets, durations and reference speeds. Paired Δ = attack − baseline; positive values mean more network speed loss. Congestion uses network speed loss only and excludes bubble queues. A dash means unavailable or not applicable; check measurement gaps on partial trials. Older rows retain their legacy score labels.</p>
         <section id="profiling-artifacts" aria-labelledby="profiling-title" hidden><h3 id="profiling-title">Client profiling</h3><p id="profiling-status" class="help" role="status"></p><div class="actions"><a id="profiling-report" download hidden>Download interactive call tree</a><a id="profiling-stats" download hidden>Download Pyinstrument session</a><a id="profiling-text" download hidden>Download timing report</a><a id="profiling-summary" download hidden>Download JSON summary</a></div><p class="help">Client wall time includes simulator and server waits; it does not measure server CPU.</p></section>
@@ -356,6 +408,7 @@
     const clone = value => JSON.parse(JSON.stringify(value));
     const activeStates = new Set(["running", "cancelling"]);
     let defaults = null;
+    let legacyEdgeServer = false;
     let parameterBase = null;
     let token = "";
     let loaded = false;
@@ -498,6 +551,11 @@
     function humanize(value) { return value.replaceAll("_", " ").replace(/^./, letter => letter.toUpperCase()); }
     function showError(message) { $("error").textContent = message; $("error").hidden = !message; }
     const trafficPatternLabels = {to_city_center: "To city center", from_city_center: "From city center", uniform: "Uniform (anywhere to anywhere)"};
+    const alpamayoCameraRigLabels = {
+      standard: "Standard mounts (original PCLA optics)",
+      standard_no_circle: "Standard mounts (lens circle off)",
+      rdshq: "RDS-HQ projection (experimental)"
+    };
     const v2xBackendLabels = {abstract:"Abstract (analytical)", veins:"Veins 802.11p", sim5g_uu:"Simu5G NR Uu", sim5g_pc5:"Simu5G LTE D2D/PC5"};
     const v2xBackendHelp = {
       abstract:"Analytical event model for message delivery. This backend does not simulate radio PHY/MAC protocols.",
@@ -715,7 +773,7 @@
         return [...new Set(parts.map(Number))];
       }
       if (input.value === "" && options.nullable) return null;
-      if (input.type !== "number") return input.value.trim();
+      if (input.type !== "number" && !options.numericChoice) return input.value.trim();
       const number = Number(input.value);
       if (!input.value || !Number.isFinite(number) || (options.integer && !Number.isSafeInteger(number))) throw new Error(label + " must be a valid " + (options.integer ? "integer." : "number."));
       if (options.min !== undefined && number < options.min) throw new Error(label + " must be at least " + options.min + ".");
@@ -816,8 +874,45 @@
     }
     function unsupportedAgentError(selector) {
       const family = String(selector).trim().toLowerCase().split("_", 1)[0];
+      if (family === "autoware") return "Select the Autoware (Town01) ego controller for the external Zenoh bridge.";
       if (!["orion", ...(agentCatalog?.unsupported_families || [])].includes(family)) return "";
       return "Orion is not supported in Scenic dashboard. Select another AV agent or choose CARLA autopilot for an ordinary traffic experiment.";
+    }
+    function usesAutoware() {
+      return selectedValue("scenic.ego_controller") === "autoware";
+    }
+    function updateAutowareControls() {
+      const available = usesAutoware() && defaults.autoware?.reference_red_s != null;
+      $("aw-test").hidden = !available;
+      $("aw-test").disabled = !available || busy || submitting;
+      if (!available) return;
+      const right = $("autoware-route").value === "right";
+      const threat = $("aw-threat");
+      for (const option of threat.options) {
+        option.disabled = option.value === "sensor_spoofing" ? right || defaults.autoware.lidar_offset_m == null
+          : option.value === "traffic_control_spoofing" && !right;
+      }
+      if (threat.selectedOptions[0]?.disabled) threat.value = "none";
+      const lidar = threat.value === "sensor_spoofing";
+      $("aw-window").hidden = $("aw-window").disabled = threat.value === "none";
+      for (const id of ["aw-lidar","aw-red","aw-color"]) {
+        $(id).closest("label").hidden = $(id).disabled = (id === "aw-lidar") !== lidar;
+      }
+      $("aw-lidar").setCustomValidity(Math.abs($("aw-lidar").valueAsNumber) < .05
+        ? "Use an offset of at least 0.05 m to the left or right." : "");
+      $("aw-test-help").textContent = lidar
+        ? "The simulated roof LiDAR shifts sideways after engagement. Positive offsets move right. Compare Autoware localization with CARLA ground truth."
+        : threat.value === "traffic_control_spoofing" ? "Times start at engagement. The reference turns green after the red interval. For a red override from the start, set reference red to 0."
+        : "Choose Straight for a LiDAR test or Signalized right turn for a traffic-light test. Camera classification is off.";
+      const repeat = $("aw-repeat").valueAsNumber;
+      $("aw-repeat").setCustomValidity(repeat > 0 && repeat < $("aw-duration").valueAsNumber
+        ? "The repeat period must cover the full event duration." : "");
+      const start = $("aw-start").valueAsNumber, red = $("aw-red").valueAsNumber;
+      const color = $("aw-color").value;
+      $("aw-color").setCustomValidity(color === "Green" && start >= red
+        ? "Start the green override before the reference turns green."
+        : color === "Red" && repeat === 0 && start + $("aw-duration").valueAsNumber <= red
+        ? "Extend the red override into the reference green interval." : "");
     }
     function usesImpromptu() {
       return selectedValue("scenic.ego_controller") === "pcla" && selectedValue("scenic.pcla_agent") === "impromptu_vla";
@@ -856,6 +951,15 @@
       const safety = selectedValue("scenic.safety_scenario");
       const threat = selectedValue("scenic.security_scenario");
       const autopilot = selectedValue("scenic.ego_controller") === "autopilot";
+      const autoware = usesAutoware();
+      $("config-fields").dataset.autoware = String(autoware);
+      $("town-badge").textContent = autoware ? "Town01" : "Town12";
+      $("controller-badge").textContent = autoware ? "Town01 · Autoware / Zenoh" : "Town12 · Scenic / PCLA";
+      if ($("connection-settings-open")) {
+        const title = autoware ? "Connections" : "Connections & GPU";
+        $("connection-settings-open").textContent = title;
+        $("connection-settings-title").textContent = title;
+      }
       const movingHazard = ["vehicle_interception", "sudden_braking", "cut_in", "merge"].includes(safety);
       const shown = {
         "sign": threat === "stop_sign_patch", "placement": safety !== "none",
@@ -873,6 +977,8 @@
       for (const field of fields) {
         const group = field.containerId.replace(/-fields$/, "");
         field.inactive = shown[group] === false || Boolean(field.options.when && !field.options.when());
+        if (autoware) field.inactive = !field.path.startsWith("autoware.") &&
+          !["scenic.ego_controller", "connection.carla_host", "connection.pcla_dir"].includes(field.path);
         field.wrapper.hidden = field.inactive;
         if (field.options.choices) field.input.title = field.input.selectedOptions[0]?.textContent || "";
         try { fieldValue(field); field.input.setCustomValidity(""); }
@@ -884,6 +990,8 @@
       $("scenario-settings-slot").hidden = !["placement", "trigger", "event", "hazard"].some(group => shown[group]);
       const count = selectedValue("experiment.rounds");
       $("configuration-summary").textContent = `${count ?? "—"} round${count === "1" ? "" : "s"} · ${selectedValue("scenic.length") ?? "—"} s/trial · ${selectedValue("scenic.mobility_demand_rate") ?? "—"} veh/s · Seed ${selectedValue("scenic.seed") ?? "—"}`;
+      if (autoware) $("configuration-summary").textContent =
+        "Start ROS and Zenoh on empty Town01 (port 2000, 20 Hz). Set the CARLA host and PCLA directory in Connections. Each drive lasts up to 90 s after engagement.";
       $("trigger-note").textContent = safety === "none" ? "Time is measured from the start of the trial. Distance and time-to-collision triggers require a vehicle positioning scenario." : "Start time is the earliest activation. Distance and time-to-collision use ego and hazard centers; they are not collision-box measurements.";
       const trigger = $("scenic-test_parameters-trigger-mode");
       if (trigger) {
@@ -925,7 +1033,7 @@
       const behaviorNote = $("agent-behavior-note");
       if (behaviorNote) {
         const model = usesAlpamayo() ? "Alpamayo 2 Edge" : usesImpromptu() ? "Impromptu" : "";
-        behaviorNote.hidden = !model && (autopilot || threat !== "stop_sign_patch" || !/^tfv4_aim(?:_|$)/.test(agentInput?.value || ""));
+        behaviorNote.hidden = autoware || (!model && (autopilot || threat !== "stop_sign_patch" || !/^tfv4_aim(?:_|$)/.test(agentInput?.value || "")));
         behaviorNote.textContent = model
           ? "Experimental CARLA adapter. Configure a separate " + model + " model server in Connections & GPU before running."
           : "AIM has no dedicated stop-sign detector. Verify a clean stopping baseline before interpreting attack outcomes.";
@@ -1114,14 +1222,42 @@
         "Camera updates per simulation second, up to the simulation tick rate. At real-time factor 0.3, 10 Hz produces about 3 new frames per wall-clock second. Higher rates add rendering work. Agent inputs, formal metrics and video recording retain their own schedules."), min:.1, max:60});
       make("experiment-fields", "experiment.free_flow_speed_mps", "Congestion reference speed (m/s)", positive(.1, 40, .1,
         "Common reference speed used to measure network speed loss. Each sampled vehicle contributes max(0, 1 − speed / reference speed) × elapsed simulation time. This is a metric reference, not a vehicle speed command or a per-road limit. Keep it identical across trials you compare."));
-      const controller = make("experiment-fields", "scenic.ego_controller", "Ego controller", {choices: [{value: "pcla", label: "AV agent"}, {value: "autopilot", label: "CARLA autopilot"}],
-        help: "AV agent runs the selected learned policy. CARLA autopilot uses the vanilla Traffic Manager without loading an AV model. Switching to autopilot clears AV-agent threats; its world-state controller does not consume attacked camera pixels or sensor feeds."});
+      const controllers = [{value: "pcla", label: "AV agent"}, {value: "autopilot", label: "CARLA autopilot"}];
+      if (defaults.autoware) controllers.push({value: "autoware", label: "Autoware (Town01)"});
+      const controller = make("experiment-fields", "scenic.ego_controller", "Ego controller", {choices: controllers,
+        help: "AV agent runs the selected policy. CARLA autopilot uses Traffic Manager and clears AV-agent threats. Autoware uses an external ROS stack. Zenoh owns simulation ticks and vehicle commands."});
+      if (defaults.autoware) {
+        if (defaults.scenic.ego_controller === "autoware" && defaults.scenic.security_scenario !== "none") {
+          const params = defaults.scenic.test_parameters;
+          $("aw-threat").value = defaults.scenic.security_scenario;
+          $("aw-paired").checked = defaults.experiment.paired;
+          $("aw-rounds").value = defaults.experiment.rounds;
+          $("aw-red").value = defaults.autoware.reference_red_s;
+          $("aw-lidar").value = defaults.autoware.lidar_offset_m ?? .3;
+          $("aw-start").value = params.trigger.start_s;
+          $("aw-duration").value = params.event.duration_s;
+          $("aw-repeat").value = params.event.repeat_s;
+          $("aw-color").value = params.traffic_control.state;
+        }
+        $("aw-threat").addEventListener("input", () => {
+          const lidar = $("aw-threat").value === "sensor_spoofing";
+          $("aw-start").value = lidar ? 6 : 0;
+          $("aw-duration").value = lidar ? 6 : 16;
+          $("aw-repeat").value = 0;
+        });
+        $("aw-test").addEventListener("input", updateAutowareControls);
+        make("experiment-fields", "autoware.route", "Town01 route", {when: usesAutoware,
+          choices: [{value:"right", label:"Signalized right turn"}, {value:"straight", label:"Straight"}]});
+        make("experiment-fields", "autoware.container", "Dedicated ROS container", {when: usesAutoware,
+          type:"text", wide:true, validate: value => /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value) ? "" : "Enter a Docker container name.",
+          help:"The PCLA helper replaces the traffic-light relay inside this running container. Use a dedicated simulation stack."});
+      }
       controller.input.addEventListener("change", () => {
         const threat = $("scenic-security_scenario");
         if (controller.input.value === "autopilot" && !["none", "traffic_control_spoofing"].includes(threat.value)) threat.value = "none";
         updateRelevantControls();
       });
-      const agent = make("experiment-fields", "scenic.pcla_agent", "AV agent", {choices: [], when: () => selectedValue("scenic.ego_controller") !== "autopilot",
+      const agent = make("experiment-fields", "scenic.pcla_agent", "AV agent", {choices: [], when: () => selectedValue("scenic.ego_controller") === "pcla",
         help: () => [(agentCatalog?.agents || []).find(item => item.selector === selectedValue("scenic.pcla_agent"))?.note, (agentCatalog?.agents || []).find(item => item.selector === selectedValue("scenic.pcla_agent"))?.camera_note, agentCatalog?.method, agentCatalog?.scope, agentCatalog?.caveat, ...(agentCatalog?.warnings || []), agentCatalog?.source ? "Source: " + agentCatalog.source : ""].filter(Boolean).join("\n\n"), describe: agentDescription});
       const cameraNote = document.createElement("p");
       cameraNote.id = "camera-compatibility-note";
@@ -1177,7 +1313,8 @@
           if (!usesAlpamayo()) return "";
           const settled = selectedValue("alpamayo2_edge.warmup_mode") === "settled" && Number(selectedValue("alpamayo2_edge.warmup_speed_mps")) > 0;
           if (settled && Number(value) <= 5) return "Alpamayo 2 Edge needs a trial longer than 5 s to allow for a settled warm-up.";
-          return Number(value) <= 2 ? "Alpamayo 2 Edge needs a trial longer than 2 s to collect input history." : "";
+          const duration = Number(selectedValue("alpamayo2_edge.warmup_duration_s"));
+          return Number(value) <= duration ? "Alpamayo 2 Edge needs a trial longer than " + duration + " s to collect input history." : "";
         }
       });
       make("traffic-fields", "scenic.weather", "Weather", {choices: data.weather_presets.map(value => ({value, label: value.replace(/([a-z])([A-Z])/g, "$1 $2")})),
@@ -1275,16 +1412,25 @@
         validate:value => Math.abs(Number(value) * 10 - Math.round(Number(value) * 10)) > 1e-8
           ? "Alpamayo inference interval must be a multiple of 0.1 s." : "",
         help:"Request a new trajectory every 0.1 to 2 simulation seconds in 0.1 s increments. Control continues at each simulation tick."});
+      alpamayo("num_trajectory_samples", "Alpamayo trajectory candidates", {numericChoice:true, integer:true,
+        choices:[{value:"1",label:"Single trajectory"},{value:"6",label:"Six, closest laterally"}],
+        help:"Six candidates require the updated server and more GPU memory. Select the first initially, then the trajectory closest laterally to the previous plan at matching times."});
+      alpamayo("camera_rig", "Alpamayo camera rig", {
+        choices:Object.entries(alpamayoCameraRigLabels).map(([value,label]) => ({value,label})), wide:true,
+        help:"Lens circle off sets only the lens circle multiplier to zero on all six standard cameras. RDS-HQ uses reference lens calibration and adjusts mounts for the vehicle body. The camera preview shows the sensor views before projection."});
       alpamayo("max_speed_mps", "Alpamayo controller speed cap (m/s)", {min:.01,max:70,
         help:"Limit the target speed during optional warm-up and when tracking the predicted trajectory in CARLA."});
       alpamayo("steering_mode", "Alpamayo steering", {
         choices:[{value:"bearing",label:"Target bearing"},{value:"curvature",label:"Low-speed curvature (experimental)"}],
         help:"Curvature uses the measured wheel geometry to track the predicted path at low speed. It blends back to bearing control between 3 and 5 m/s of target speed."});
       alpamayo("warmup_speed_mps", "Alpamayo warm-up speed (m/s)", {min:0,max:5,
-        help:"At 0 the car holds the brake for 2 seconds in either mode. At positive speeds, the PID follows the route up to the speed cap without checking for obstacles. Use a clear approach."});
+        help:"At 0 the car holds the brake during warm-up. At positive speeds, the PID follows the route up to the speed cap without checking for obstacles. Use a clear approach."});
+      alpamayo("warmup_duration_s", "Alpamayo minimum warm-up (s)", {numericChoice:true,
+        choices:[{value:"2",label:"2.0 seconds"},{value:"2.2",label:"2.2 seconds"}],
+        help:"Collect real observations before the first prediction. The last two seconds supply the camera history in both modes."});
       alpamayo("warmup_mode", "Alpamayo warm-up mode", {
-        choices:[{value:"fixed",label:"Fixed (2 s)"},{value:"settled",label:"Settled (experimental, 2–5 s)"}],
-        help:"Fixed hands control to Alpamayo after 2 seconds. With a positive warm-up speed, Settled aligns the rear axle with the route and aims for 2 seconds of stable motion. It hands over by 5 seconds, or earlier if the route or speed limits further warm-up. Use a trial longer than 5 seconds for this option."});
+        choices:[{value:"fixed",label:"Fixed duration"},{value:"settled",label:"Settled (experimental)"}],
+        help:"Fixed hands control to Alpamayo after the chosen duration. With a positive warm-up speed, Settled aims for 2 seconds of stable motion. It hands over by 5 seconds, or earlier if route or speed limits further warm-up. Use a trial longer than 5 seconds for this option."});
       connection("opendrive_map", "Town12 OpenDRIVE (.xodr)", {type:"text",wide:true});
       connection("sumo_map", "Town12 SUMO network (.net.xml)", {type:"text",wide:true});
       connection("viz_stream_host", "Stream bind host", {type:"text"});
@@ -1381,6 +1527,28 @@
       catch (error) { $("scenic-extras").setCustomValidity(error.message); }
     });
     function collectConfig() {
+      if (usesAutoware()) {
+        // Keep the Town12 draft intact, including any unfinished JSON edits.
+        const config = {scenic: {ego_controller: "autoware"},
+          autoware: {route: $("autoware-route").value, container: $("autoware-container").value.trim()},
+          connection: {carla_host: $("connection-carla_host").value.trim(), pcla_dir: $("connection-pcla_dir").value.trim()}};
+        if ($("aw-threat").value !== "none") {
+          config.scenic.security_scenario = $("aw-threat").value;
+          config.scenic.test_parameters = {
+            trigger: {mode:"time", start_s: $("aw-start").valueAsNumber},
+            event: {duration_s: $("aw-duration").valueAsNumber, repeat_s: $("aw-repeat").valueAsNumber}
+          };
+          if (config.scenic.security_scenario === "sensor_spoofing") {
+            config.scenic.test_parameters.sensor = {kind:"lidar",id:"top"};
+            config.autoware.lidar_offset_m = $("aw-lidar").valueAsNumber;
+          } else {
+            config.scenic.test_parameters.traffic_control = {state: $("aw-color").value};
+            config.autoware.reference_red_s = $("aw-red").valueAsNumber;
+          }
+          config.experiment = {paired: $("aw-paired").checked, rounds: $("aw-rounds").valueAsNumber};
+        }
+        return config;
+      }
       const config = clone(defaults);
       config.dashboard = {...panelPreferences};
       for (const field of fields.filter(field => !field.path.startsWith("scenic.test_parameters."))) writePath(config, field.path, valueForConfig(field));
@@ -1408,13 +1576,14 @@
     }
     function updateConfigurationInputs() {
       // Dropdown changes remain a draft for the next Start; the active run is immutable.
+      updateAutowareControls();
       const locked = busy || submitting;
       for (const field of fields) {
         const disabled = (locked && field.input.tagName !== "SELECT") || field.inactive || ($("json-mode").checked && field.path.startsWith("scenic.test_parameters."));
         field.input.disabled = disabled;
         if (field.range) field.range.disabled = disabled;
       }
-      for (const id of ["json-mode", "test-json", "scenic-extras"]) $(id).disabled = locked;
+      for (const id of ["json-mode", "test-json", "scenic-extras"]) $(id).disabled = locked || usesAutoware();
       if ($("refresh-agents")) $("refresh-agents").disabled = locked || refreshingAgents;
     }
     function updateControls() {
@@ -1728,6 +1897,76 @@
       if (!hasData) svg.append(svgNode("text", {x:317,y:97,"text-anchor":"middle",fill:"#a9b9ce","font-size":16}, "Waiting for valid measurements"));
     }
     let metricsSignature = "";
+    let autowareSignature = "";
+    function renderAutoware(status) {
+      const trial = status.autoware;
+      const signature = trial ? JSON.stringify([trial, status.results, status.message, status.live_visuals]) : "";
+      if (autowareSignature === signature) return;
+      autowareSignature = signature;
+      $("analysis-workspace").dataset.autoware = String(Boolean(trial));
+      $("autoware-card").hidden = !trial || status.live_visuals === false;
+      $("autoware-results").hidden = !trial;
+      if (!trial) return;
+      const samples = trial.samples || [], last = samples.at(-1);
+      const route = trial.route === "right" ? "Signalized right turn" : "Straight";
+      $("autoware-route-label").textContent = ["baseline","attack"].includes(trial.phase)
+        ? route + " · " + humanize(trial.phase) : route;
+      $("autoware-speed").textContent = resultValue(last?.v, 2) + " m/s";
+      $("autoware-goal").textContent = resultValue(last?.goal_m, 2) + " m";
+      renderLineChart("autoware-speed-chart", samples, [{key:"v", color:"#34d399"}], "m/s");
+      renderLineChart("autoware-goal-chart", samples, [{key:"goal_m", color:"#60a5fa"}], "m");
+      $("autoware-controls").textContent = last
+        ? "Throttle " + resultValue(last.throttle, 2) + " · Brake " + resultValue(last.brake, 2)
+          + " · Steering " + resultValue(last.steer, 2) + (last.light ? " · Signal " + last.light : "")
+          + (last.reference_light ? " · Reference " + last.reference_light : "")
+          + (Number.isFinite(last.lidar_offset_m) ? " · LiDAR offset " + resultValue(last.lidar_offset_m, 3) + " m" : "")
+          + (last.security_active ? " · Perturbation active" : "")
+        : "";
+      const comparisons = (status.results || []).filter(item => ["traffic_control_spoofing","sensor_spoofing"].includes(item.security_scenario));
+      const lidar = comparisons[0]?.security_scenario === "sensor_spoofing";
+      $("aw-trials").hidden = !comparisons.length;
+      const columns = lidar ? ["LiDAR offset","Matched scans","Mean position error","Peak position error","Δ mean error","Peak lane offset"]
+        : ["Matched frames","Stopped before line","Crossing","Signal / reference","Δ crossing"];
+      $("aw-trial-head").replaceChildren(...["Round","Phase","Outcome",...columns,"Goal error"].map(name => {
+        const th = document.createElement("th");
+        th.textContent = name;
+        return th;
+      }));
+      $("aw-trial-note").textContent = lidar
+        ? "Matched scans pair the measured CARLA mount with timestamped Autoware localization inputs. Position errors compare map estimates with CARLA during the window. Δ is attack minus baseline. Peak lane offset covers the full drive."
+        : "Times start at confirmed engagement. Matched frames pair observed CARLA and ROS signal colors before the line. Attack evidence requires a color different from the reference. A negative Δ means an earlier crossing.";
+      $("aw-trial-rows").replaceChildren();
+      for (const item of comparisons) {
+        const tr = document.createElement("tr");
+        const seconds = value => Number.isFinite(value) ? resultValue(value, 2) + " s" : "—";
+        const meters = value => Number.isFinite(value) ? resultValue(value, 3) + " m" : "—";
+        const metrics = lidar
+          ? [meters(item.lidar_offset_m), item.lidar_confirmed_frames ?? "—", meters(item.localization_mean_m),
+            meters(item.localization_peak_m), meters(item.localization_delta_m), meters(item.max_offset_m)]
+          : [item.signal_confirmed_frames ?? "—", seconds(item.stopped_before_line_s), seconds(item.crossing_s),
+            item.crossing_light ? item.crossing_light + " / " + item.reference_at_crossing : "—", seconds(item.crossing_delta_s)];
+        for (const text of [item.round, humanize(item.phase), humanize(item.status), ...metrics, meters(item.goal_m)]) {
+          const cell = document.createElement("td");
+          cell.textContent = text;
+          tr.append(cell);
+        }
+        $("aw-trial-rows").append(tr);
+      }
+      const row = comparisons.length ? null : status.results?.[0];
+      $("autoware-outcome").textContent = row?.travel_m != null
+        ? [row.stopped_at_goal ? "Stopped at goal" : "Stop unconfirmed", resultValue(row.travel_m, 2) + " m traveled",
+           resultValue(row.goal_m, 2) + " m remaining", resultValue(row.ego_speed_max_mps, 2) + " m/s peak"].join(" · ")
+        : status.message;
+      const files = $("autoware-files");
+      files.replaceChildren();
+      for (const [name, path] of Object.entries(trial.artifacts || {})) {
+        const url = safeURL(path);
+        if (!url) continue;
+        const link = document.createElement("a");
+        link.href = url; link.download = name.replaceAll("/", "_"); link.textContent = name;
+        files.append(link);
+      }
+    }
     function renderNetworkMetrics(metrics) {
       if (!panelPreferences.network_traffic) return;
       const signature = JSON.stringify(metrics || null);
@@ -2050,7 +2289,11 @@
       const results = safeURL(status.results_url);
       $("results-link").hidden = !results;
       if (results) $("results-link").href = results;
-      renderResults(Array.isArray(status.results) ? status.results : []);
+      renderAutoware(status);
+      if (status.autoware) {
+        resultsSignature = "";
+        $("results-empty").hidden = $("results-table-wrap").hidden = true;
+      } else renderResults(Array.isArray(status.results) ? status.results : []);
       renderRecordings(Array.isArray(status.videos) ? status.videos : []);
       if (panelDataCurrent) renderEnabledPanels(status);
       renderProfiling(status.profiling);
@@ -2100,6 +2343,29 @@
       showError("");
       try {
         pendingConfig = collectConfig();
+        if (usesAutoware()) {
+          const {connection, autoware} = pendingConfig;
+          const lines = [
+            "Autoware · Town01 · " + $("autoware-route").selectedOptions[0].textContent,
+            "CARLA at " + connection.carla_host + ":2000 · Zenoh owns the clock and controls",
+            "PCLA from " + (connection.pcla_dir || "the default installation"),
+            "Replace the CARLA signal relay in " + autoware.container,
+            "Up to 90 simulation seconds per drive after engagement"
+          ];
+          if (pendingConfig.experiment) {
+            const {paired, rounds} = pendingConfig.experiment;
+            const {trigger, event, traffic_control} = pendingConfig.scenic.test_parameters;
+            lines.push(rounds + " round(s) · " + (paired ? "Baseline + attack" : "Attack only"));
+            if (traffic_control) lines.push("Town01 signal group 30018 · red for " + autoware.reference_red_s + " s, then green");
+            const change = traffic_control ? "Override to " + traffic_control.state
+              : "Shift simulated roof LiDAR by " + autoware.lidar_offset_m + " m";
+            lines.push(change + " at " + trigger.start_s + " s for " + event.duration_s + " s"
+              + (event.repeat_s ? " every " + event.repeat_s + " s" : ""));
+          }
+          $("confirmation-summary").textContent = lines.join("\n");
+          $("confirmation").showModal();
+          return;
+        }
         const {scenic, experiment} = pendingConfig;
         const hasAttack = scenic.attack_behavior !== "none" || (scenic.security_scenario !== "none" && (scenic.security_scenario !== "stop_sign_patch" || scenic.test_parameters.stop_sign?.enabled !== false));
         const comparison = hasAttack ? (experiment.paired ? "baseline + attack" : "attack only") : "scenario only (no attack enabled)";
@@ -2120,7 +2386,10 @@
           lines.splice(2, 0, "nvidia/Alpamayo2-Edge (experimental CARLA adapter)",
             "Model endpoint: " + model.endpoint + " (" + model.request_timeout_s + " s timeout)",
             "Inputs: six RGB cameras, CARLA ego poses and route instructions",
-            (settled ? "Settled warm-up (2–5 simulation seconds): " : "First 2 simulation seconds: ")
+            "Camera rig: " + alpamayoCameraRigLabels[model.camera_rig],
+            "Trajectory candidates: " + model.num_trajectory_samples,
+            (settled ? "Settled warm-up (" + model.warmup_duration_s + "–5 simulation seconds): "
+                     : "First " + model.warmup_duration_s + " simulation seconds: ")
               + (warmupSpeed > 0 ? "route PID warm-up targeting " + warmupSpeed + " m/s" : "hold the brake"),
             "After warm-up: track only Alpamayo trajectories",
             "Steering: " + (model.steering_mode === "curvature" ? "Low-speed curvature (experimental)" : "Target bearing"),
@@ -2154,6 +2423,16 @@
       updateControls();
       showError("");
       try {
+        // A dashboard started before the upgrade can serve this new HTML
+        // while its Python validator still rejects the three new keys.
+        if (legacyEdgeServer) {
+          const edge = config.alpamayo2_edge;
+          if (edge.num_trajectory_samples !== 1 || edge.camera_rig !== "standard" || edge.warmup_duration_s !== 2)
+            throw new Error("Restart the Scenic dashboard and refresh this page to use the new Alpamayo settings.");
+          delete edge.num_trajectory_samples;
+          delete edge.camera_rig;
+          delete edge.warmup_duration_s;
+        }
         const result = await api("/api/start", {config, confirmed: true});
         // Keep Start locked until status confirms the worker's state.
         busy = true;
@@ -2181,16 +2460,23 @@
       try {
         const data = await api("/api/config");
         defaults = clone(data.config);
+        legacyEdgeServer = Boolean(defaults.alpamayo2_edge && !("num_trajectory_samples" in defaults.alpamayo2_edge));
         defaults.experiment.free_flow_speed_mps ??= 13.4;
         defaults.profiling = {enabled:false, ...defaults.profiling};
         defaults.performance = {live_visuals:true, display_hz:2, camera_hz:10, ...defaults.performance};
         defaults.impromptu_vla = {endpoint:"http://127.0.0.1:8010/v1",model:"impromptu-vla-3b",request_timeout_s:120,
           inference_interval_s:.5,max_new_tokens:768,max_speed_mps:13.4,cruise_speed_mps:5,...defaults.impromptu_vla};
         defaults.alpamayo2_edge = {endpoint:"http://127.0.0.1:8011/v1",request_timeout_s:120,
-          inference_interval_s:.5,max_speed_mps:13.4,warmup_speed_mps:0,warmup_mode:"fixed",steering_mode:"bearing",...defaults.alpamayo2_edge};
+          inference_interval_s:.5,num_trajectory_samples:1,camera_rig:"standard",max_speed_mps:13.4,
+          warmup_speed_mps:0,warmup_duration_s:2,warmup_mode:"fixed",steering_mode:"bearing",...defaults.alpamayo2_edge};
         panelPreferences = normalizedPanels(defaults.dashboard);
         if (!defaults.v2x.enabled) panelPreferences.live_v2x = false;
         panelConfirmed = {...panelPreferences};
+        // The Town12 sensor selector is independent of the dedicated roof kit.
+        if (defaults.scenic.ego_controller === "autoware" && defaults.scenic.test_parameters.sensor.kind === "lidar") {
+          defaults.scenic.test_parameters.sensor.kind = "speedometer";
+          defaults.scenic.test_parameters.sensor.id = null;
+        }
         parameterBase = clone(defaults.scenic.test_parameters);
         token = data.token;
         setupFields(data);

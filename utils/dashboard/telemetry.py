@@ -90,13 +90,14 @@ def _tracking_snapshot(tracking: Any) -> dict[str, Any]:
             if None not in parts.values():
                 result["steer_terms_before_clip"] = parts
     else:
-        for key in ("status", "navigation_status", "navigation"):
+        for key in ("status", "navigation_status", "navigation", "brake_reason"):
             value = tracking.get(key)
             if isinstance(value, str) and value.strip():
                 result[key] = value[:160]
-        age = number(tracking.get("plan_age_s"))
-        if age is not None and age >= 0:
-            result["plan_age_s"] = age
+        for key in ("plan_age_s", "target_speed_mps", "route_error_m"):
+            value = number(tracking.get(key))
+            if value is not None and value >= 0:
+                result[key] = value
         forward = number(tracking.get("target_forward_m"))
         right = number(tracking.get("target_right_m"))
         if forward is not None and right is not None:

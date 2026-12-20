@@ -31,12 +31,15 @@ class AlpamayoConfigurationTests(unittest.TestCase):
         self.assertEqual(legacy[SELECTOR]["warmup_speed_mps"], 0.)
         self.assertEqual(legacy[SELECTOR]["warmup_mode"], "fixed")
         self.assertEqual(legacy[SELECTOR]["steering_mode"], "bearing")
+        self.assertEqual(legacy[SELECTOR]["camera_rig"], "standard")
         self.assertEqual(legacy["scenic"]["ego_controller"], "autopilot")
         config = configuration(settings={"endpoint": "https://model.example/v1/",
                                          "request_timeout_s": 45, "inference_interval_s": .3,
                                          "max_speed_mps": 8.5, "steering_mode": "curvature",
+                                         "camera_rig": "standard_no_circle",
                                          "warmup_speed_mps": 3., "warmup_mode": "settled"})
         self.assertEqual(config[SELECTOR]["steering_mode"], "curvature")
+        self.assertEqual(config[SELECTOR]["camera_rig"], "standard_no_circle")
         self.assertEqual(config[SELECTOR]["warmup_mode"], "settled")
         self.assertEqual(config[SELECTOR]["endpoint"], "https://model.example/v1")
         self.assertEqual(dashboard.validate_config(json.loads(json.dumps(config))), config)
@@ -49,6 +52,10 @@ class AlpamayoConfigurationTests(unittest.TestCase):
                          {"request_timeout_s": float("nan")}, {"request_timeout_s": 1801},
                          {"warmup_speed_mps": -1}, {"warmup_speed_mps": 5.1},
                          {"warmup_mode": "other"}, {"warmup_mode": None},
+                         {"warmup_duration_s": 1.9}, {"warmup_duration_s": 2.25},
+                         {"camera_rig": "unknown"}, {"camera_rig": None},
+                         {"num_trajectory_samples": 0}, {"num_trajectory_samples": True},
+                         {"num_trajectory_samples": 2}, {"num_trajectory_samples": "6"},
                          {"max_speed_mps": True}, {"max_speed_mps": 0},
                          {"steering_mode": "other"}, {"steering_mode": None},
                          {"inference_interval_s": .15}, {"inference_interval_s": 2.1}):

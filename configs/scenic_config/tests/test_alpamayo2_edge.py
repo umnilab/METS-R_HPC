@@ -95,6 +95,41 @@ class AgentTests(unittest.TestCase):
         self.sensors.get_data.return_value = batch
         return self.agent(vehicle=self.vehicle)
 
+    def test_six_at_ten_hz_after_extended_history_uses_matching_text_and_rotations(self):
+        self.settings.update(num_trajectory_samples=6, warmup_duration_s=2.2, inference_interval_s=.1)
+        with self.assertRaisesRegex(RuntimeError, "updated"):
+            edge.preflight(self.settings)
+        self.backend.metadata.update(trajectory_sample_counts=[1, 6])
+        self.assertEqual(edge.preflight(self.settings)["num_trajectory_samples"], 6)
+        self.agent = edge.AlpamayoAgent(self.settings, self.sensors, NS(VehicleControl=NS),
+                                       self.clock, .05, pid_factory=self.pid)
+        self.agent.set_global_plan([], [(transform(i), "LANEFOLLOW") for i in range(80)])
+        self.agent.set_audit_path(self.audit)
+        self.addCleanup(self.agent.destroy)
+        rotations = [np.eye(3).tolist()] * 64
+        def candidate(y, text):
+            return dict(trajectory=[[i * .5, y, 0.] for i in range(1, 65)],
+                        rotations=rotations, reasoning=text)
+        plans = [candidate(.5, "left")] + [candidate(-.5, "right")] * 5
+        self.backend.predict.side_effect = [
+            {"candidates": plans}, {"candidates": plans[::-1]}]
+        for frame in range(44):
+            self.assertEqual(self.tick(frame).brake, 1.)
+        self.backend.predict.assert_not_called()
+        for frame in range(44, 47):
+            self.tick(frame)
+        calls = self.backend.predict.call_args_list
+        self.assertEqual([c.kwargs["num_trajectory_samples"] for c in calls], [6, 6])
+        for i, call in enumerate(calls):
+            front = call.args[0]["image_frames"][3:8, 0, 0, 0, 0]
+            np.testing.assert_allclose(front, np.array([16, 96, 136, 168, 176]) + 8*i, atol=3)
+        rows = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual([r["selected_index"] for r in rows], [0, 5])
+        self.assertEqual(rows[1]["rotations"], rotations)
+        self.assertEqual(rows[1]["candidates"], plans[::-1])
+        self.assertEqual(self.agent.latest_generated_text, "left")
+        self.assertAlmostEqual(self.agent.latest_tracking["target_right_m"], -.5)
+
     def test_full_observation_control_and_cadence(self):
         self.backend.metadata["seed_schedule"] = "fixed"
         self.backend.predict.return_value["sample_seed"] = 43

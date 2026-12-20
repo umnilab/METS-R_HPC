@@ -35,6 +35,7 @@ from scenic_integration.config import (  # noqa: E402
 )
 from scenic_integration.demand import demand_budget  # noqa: E402
 from scenic_integration import alpamayo2_edge  # noqa: E402
+from demo.autoware import run as autoware  # noqa: E402
 from scenic_integration.impromptu_vla import (  # noqa: E402
     DEFAULT_SETTINGS as IMPROMPTU_DEFAULTS, validate_settings as validate_impromptu_settings,
 )
@@ -103,6 +104,8 @@ def default_config() -> dict[str, Any]:
         "performance": {"live_visuals": True, "display_hz": 2.0, "camera_hz": 10.0},
         "impromptu_vla": deepcopy(IMPROMPTU_DEFAULTS),
         "alpamayo2_edge": deepcopy(alpamayo2_edge.DEFAULT_SETTINGS),
+        "autoware": {"route": "right", "container": autoware.DEFAULT_CONTAINER,
+                     "reference_red_s": 16.0, "lidar_offset_m": 0.30},
         "connection": {
             "carla_host": "127.0.0.1", "carla_port": 2000, "carla_timeout_s": 300.0,
             "metsr_host": "localhost", "metsr_port": 4000,
@@ -169,6 +172,11 @@ def validate_config(raw: dict) -> dict:
     if isinstance(raw, dict) and isinstance(raw.get("scenic"), dict):
         raw = deepcopy(raw)
         old_flow = raw["scenic"]
+        if old_flow.get("ego_controller") == "autoware":
+            defaults["scenic"].update(mobility_demand_rate=0, num_commuters=0, length=autoware.DRIVE_SECONDS)
+            lidar_trial = old_flow.get("security_scenario") == "sensor_spoofing"
+            defaults["scenic"]["test_parameters"]["trigger"]["start_s"] = 6.0 if lidar_trial else 0.0
+            defaults["scenic"]["test_parameters"]["event"]["duration_s"] = 6.0 if lidar_trial else 16.0
         # An agent selector may be retained while autopilot is selected. Only an
         # explicit ego_controller overrides the current controller default;
         # older pcla_agent values must not silently re-enable AV model loading.
@@ -198,8 +206,35 @@ def validate_config(raw: dict) -> dict:
     scenic, exp, conn = (config[name] for name in ("scenic", "experiment", "connection"))
     _number(exp["free_flow_speed_mps"], "free_flow_speed_mps", positive=True)
     v2x, recording = config["v2x"], config["recording"]
-    if scenic["ego_controller"] not in ("pcla", "autopilot"):
-        raise ValueError("ego_controller must be pcla or autopilot")
+    if scenic["ego_controller"] not in ("pcla", "autopilot", "autoware"):
+        raise ValueError("ego_controller must be pcla, autopilot or autoware")
+    options = config["autoware"]
+    autoware.validate_options(options["route"], options["container"], options["reference_red_s"])
+    _number(options["lidar_offset_m"], "Autoware lidar_offset_m", minimum=-.8, maximum=.8)
+    lidar_trial = scenic["ego_controller"] == "autoware" and scenic["security_scenario"] == "sensor_spoofing"
+    if scenic["ego_controller"] == "autoware":
+        # The Town01 trial runs outside the Town12 Scenic/METS-R clock.
+        signal_trial = scenic["security_scenario"] == "traffic_control_spoofing"
+        if scenic["security_scenario"] not in ("none", "traffic_control_spoofing", "sensor_spoofing"):
+            raise ValueError("Autoware supports the Town01 roof LiDAR and traffic-light tests. Its signal relay "
+                             "uses CARLA states and bypasses camera classification.")
+        if lidar_trial and (options["route"] != "straight" or abs(options["lidar_offset_m"]) < .05):
+            raise ValueError("Autoware requires the straight route and a lateral LiDAR offset of 0.05 to 0.8 m in magnitude")
+        if signal_trial and config["autoware"]["route"] != "right":
+            raise ValueError("Autoware traffic-light trials require the signalized right turn")
+        if (scenic["safety_scenario"] != "none"
+                or scenic["attack_behavior"] != "none" or scenic["initial_pose"] is not None
+                or scenic["pcla_route"] or scenic["local_commuter_poses"]
+                or scenic["mobility_demand_rate"] or scenic["num_commuters"]
+                or (not (signal_trial or lidar_trial) and (exp["paired"] or exp["rounds"] != 1)) or exp["stop_sign_indices"]
+                or v2x["enabled"] or recording["enabled"] or config["diagnostics"]["enabled"]):
+            raise ValueError("Autoware requires empty Town01 with a built-in route and no V2X, recording "
+                             "or Scenic hazards. Pairing and repeats require a LiDAR or traffic-light trial.")
+        if (scenic["timestep"] != 0.05 or conn["carla_port"] != 2000
+                or scenic["length"] != autoware.DRIVE_SECONDS):
+            raise ValueError("Autoware requires the Town01 bridge on port 2000 at 20 Hz "
+                             "with a 90-second drive budget")
+        scenic["pcla_agent"] = "autoware_v1"
     for key in ("num_commuters", "seed"):
         _number(scenic[key], key, integer=True, maximum=2**32 - 1 if key == "seed" else None)
     for key in ("length", "spawn_interval_s", "timestep", "bubble_size",
@@ -266,8 +301,9 @@ def validate_config(raw: dict) -> dict:
             model = config["alpamayo2_edge"]
             if model["warmup_mode"] == "settled" and model["warmup_speed_mps"] > 0 and scenic["length"] <= 5:
                 raise ValueError("Alpamayo 2 Edge needs a run longer than 5 seconds to allow for a settled warm-up")
-            if scenic["length"] <= 2:
-                raise ValueError("Alpamayo 2 Edge needs a run longer than 2 seconds to collect camera history")
+            if scenic["length"] <= model["warmup_duration_s"]:
+                raise ValueError(f"Alpamayo 2 Edge needs a run longer than {model['warmup_duration_s']:g} seconds "
+                                 "to collect camera history")
             if scenic["security_scenario"] == "sensor_spoofing":
                 raise ValueError("Alpamayo 2 Edge uses CARLA poses and cameras only. "
                                  "Speedometer, GNSS and IMU spoofing are unsupported.")
@@ -275,7 +311,22 @@ def validate_config(raw: dict) -> dict:
     if profile and not math.isclose(scenic["timestep"], profile.timestep, rel_tol=0, abs_tol=1e-9):
         raise ValueError(f"{scenic['pcla_agent']} requires a {profile.timestep:g}-second timestep "
                          "(20 Hz). Set timestep and metsr_client_timestep to 0.05.")
-    tests = scenic["test_parameters"] = resolve_test_parameters(scenic["test_parameters"])
+    tests = scenic["test_parameters"] = resolve_test_parameters(scenic["test_parameters"], allow_lidar=lidar_trial)
+    if scenic["ego_controller"] == "autoware" and scenic["security_scenario"] != "none":
+        if tests["trigger"]["mode"] != "time" or tests["trigger"]["start_s"] >= autoware.DRIVE_SECONDS:
+            raise ValueError("Autoware uses elapsed time after engagement. Start the event before 90 s.")
+        if lidar_trial and (tests["sensor"]["kind"] != "lidar" or tests["sensor"]["id"] not in (None, "top")):
+            raise ValueError("Autoware sensor trials require the simulated roof LiDAR (kind lidar, ID top)")
+    if scenic["ego_controller"] == "autoware" and scenic["security_scenario"] == "traffic_control_spoofing":
+        control, event = tests["traffic_control"], tests["event"]
+        if (control["actor_id"] is not None or control["radius_m"] !=
+                defaults["scenic"]["test_parameters"]["traffic_control"]["radius_m"]):
+            raise ValueError("Autoware uses the mapped Town01 approach signal. Leave actor_id and radius_m unset.")
+        start, red = tests["trigger"]["start_s"], config["autoware"]["reference_red_s"]
+        if control["state"] == "Green" and start >= red:
+            raise ValueError("Autoware's green override must start during the reference red interval")
+        if control["state"] == "Red" and not event["repeat_s"] and start + event["duration_s"] <= red:
+            raise ValueError("Autoware's red override must extend into the reference green interval")
     camera_threat = scenic["security_scenario"] == "adversarial_perception" or (
         scenic["security_scenario"] == "stop_sign_patch" and tests["stop_sign"]["enabled"])
     if scenic["ego_controller"] == "autopilot" and camera_threat:
@@ -542,7 +593,7 @@ class BatchManager:
 
     def status(self) -> dict:
         with self._lock:
-            result = {"state": "idle", "message": "Configure a Town12 experiment, then click Start.",
+            result = {"state": "idle", "message": "Configure an experiment, then click Start.",
                       "session_id": None, "completed": 0, "total": 0,
                       "analysis_url": None, "results_url": None, "log": "", "results": [],
                       "network_metrics": None, "videos": [], "v2x": None,
@@ -575,6 +626,21 @@ class BatchManager:
                 if not progress or progress.get("state") not in ("completed", "failed", "cancelled"):
                     result["message"] = f"Worker {state} (exit code {exit_code}). See the log below."
             prefix = f"/sessions/{session.name}"
+            if self.config["scenic"]["ego_controller"] == "autoware":
+                folder = session / "autoware"
+                artifacts = {}
+                for trial in [folder, *sorted(folder.glob("[0-9]*_*"))]:
+                    for name in ("request.json", "startup.log", "trace.jsonl", "summary.json"):
+                        path = trial / name
+                        if path.is_file():
+                            key = path.relative_to(folder).as_posix()
+                            artifacts[key] = f"{prefix}/autoware/{quote(key)}"
+                result["autoware"] = {
+                    "route": self.config["autoware"]["route"],
+                    "samples": progress.get("samples", []) if isinstance(progress, dict) else [],
+                    "phase": progress.get("phase") if isinstance(progress, dict) else None,
+                    "artifacts": artifacts,
+                }
             if self._panels["live_analysis"] and (session / "analysis" / "index.html").is_file():
                 result["analysis_url"] = prefix + "/analysis/index.html"
             if (session / "results.csv").is_file():
@@ -680,7 +746,9 @@ class BatchManager:
             process = self._process
         if process is not None and process.poll() is None:
             try:
-                process.wait(timeout=10)
+                # A pending ROS request must finish before we know whether this
+                # worker owns a route to stop and clear. Allow its bounded timeout.
+                process.wait(timeout=210 if self.config["scenic"]["ego_controller"] == "autoware" else 10)
             except subprocess.TimeoutExpired:
                 process.terminate()
                 try:

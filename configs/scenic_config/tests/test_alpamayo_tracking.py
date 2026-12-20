@@ -144,6 +144,21 @@ class TrackingTests(unittest.TestCase):
             agent._trajectory = np.tile(agent._origin, (64, 1))
             self.assertEqual(agent._track(self.vehicle, pose, 0).brake, 1.)
 
+    def test_brake_reason_distinguishes_stationary_plan_from_target_behind(self):
+        pose = actor_pose(0.)
+        agent = AlpamayoAgent({}, None, self.carla, None, .05)
+        agent._origin = pose[:2, 3].tolist()
+        for speed, expected in [(.083, "Target speed below 0.10 m/s"),
+                                (-1., "Target behind the car"),
+                                (.235, None)]:
+            with self.subTest(speed=speed):
+                points = [[speed * i / 10., 0., 0.] for i in range(1, 65)]
+                agent._trajectory = _world_plan({"trajectory": points}, pose)
+                control = agent._track(self.vehicle, pose, 0)
+                self.assertEqual(agent.latest_tracking["brake_reason"], expected)
+                self.assertAlmostEqual(agent.latest_tracking["target_speed_mps"], abs(speed))
+                self.assertEqual(control.brake, 1. if expected else 0.)
+
     def test_town12_plan_change_suppresses_derivative_only_for_one_tick(self):
         pid = TrajectoryPID(self.vehicle, self.carla, .05)
         pid.run_step(18., .09918, new_plan=True)

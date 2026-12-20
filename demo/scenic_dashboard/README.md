@@ -2,6 +2,7 @@
 
 A dashboard for Town12 experiments combining METS-R traffic simulation, Scenic
 scenarios, CARLA visualization, and PCLA agents or CARLA autopilot.
+For an Autoware drive or paired LiDAR and traffic-light tests, follow the [Town01 setup](#autoware-on-town01).
 
 ## Quick start
 
@@ -81,6 +82,125 @@ together. Update [`support/cosim_runtime.py`](support/cosim_runtime.py) and star
 a new experiment to use the fix. Run
 `python -m unittest demo.scenic_dashboard.tests.test_scenic_stream` to check
 stream compatibility without running the simulators.
+
+## Autoware on Town01
+
+On the installed Windows machine, use the [paired test launcher](../autoware/README.md#start-the-paired-test-on-windows)
+to start the simulator, bridge, ROS and dashboard together. For an externally
+managed stack, follow these steps.
+
+1. Start empty CARLA Town01 on port 2000, the patched Zenoh bridge and
+   Autoware with the Town01 Lanelet2 and point-cloud maps. Follow the
+   [ROS and Docker instructions](../autoware/README.md) for the provisioned stack.
+   Zenoh advances CARLA at 20 Hz and applies all vehicle commands. Leave the
+   Town12 Scenic and METS-R simulators out of this trial.
+2. Launch the dashboard in a Python environment with CARLA, the PCLA
+   dependencies and Docker CLI access. Restart any older dashboard process
+   to load the new worker and configuration.
+
+   ```bash
+   python demo/scenic_dashboard/main.py --pcla-dir /mnt/d/Git/PCLA --config demo/scenic_dashboard/examples/autoware_town01_lidar.json
+   ```
+
+3. Choose **Autoware (Town01)** under **Ego controller**. Select **Signalized
+   right turn** or **Straight** and check the dedicated ROS container name.
+   In **Connections**, set the PCLA directory and the CARLA host reachable
+   from the worker. The bridge and the PCLA signal relay must use that same
+   server. Confirm **Start experiment**. PCLA replaces the signal relay in
+   the selected container.
+4. Watch speed, distance to the goal and observed controls. Each session saves
+   `results.csv` and `results.json`. Download the request, ROS startup log,
+   full frame trace and completed drive summary from **Trial results**.
+   The time axis includes startup. The drive budget starts at confirmed
+   engagement and lasts up to 90 simulation seconds. A pass requires 40
+   consecutive observations below 0.12 m/s within 2 m of the route endpoint.
+
+**Cancel run** stops the worker after cleanup. The worker requests STOP and
+clears the route only if ROS accepted this trial's request. It removes the
+spawned sensors and vehicle. The external services stay running for the
+next trial. Stop them and restart CARLA or restore asynchronous mode before
+switching to Town12.
+
+### Paired Autoware LiDAR test
+
+The [LiDAR example](examples/autoware_town01_lidar.json) selects **Straight**,
+**Roof LiDAR misalignment** and **Baseline + attack**. The launcher opens
+this example by default. Each round drives the same route twice on an empty
+Town01 server. The first drive uses the stock roof mount. The second shifts
+only CARLA's simulated `top` LiDAR by 0.30 m to the right for six simulation
+seconds beginning six seconds after confirmed autonomous engagement. The
+sensor returns to its normal pose at the end of the event. The vehicle,
+ROS calibration and all other sensors stay unchanged.
+
+Choose a signed offset of 0.05–0.80 m in magnitude. Negative moves left,
+positive moves right. Adjust **Event start**, **Duration** and **Repeat
+every** in simulation seconds. Zero repeat means one event.
+Clear **Baseline + attack** to run only the perturbed drive. Selecting **None** runs an
+ordinary drive. The dashboard rejects unsupported sensors and camera
+perturbations because this stack uses LiDAR for localization and bypasses
+camera traffic-light classification.
+
+Read the **Trial results** table alongside `results.csv` or `results.json`.
+
+| Measurement | Interpretation |
+| --- | --- |
+| Matched scans | Distinct nonempty localization input scans whose ROS timestamps match a CARLA frame within 2 ms. The measured lateral mount must be within 1 cm of its requested position in the comparison window. |
+| Mean and peak position error | Horizontal distance between Autoware map-frame odometry and CARLA ground truth during the comparison window. CARLA positions are interpolated to each odometry timestamp, with the Y axis converted to ROS coordinates. |
+| Δ mean error | Perturbed mean minus baseline mean in the same round. Positive means larger localization error. |
+| Peak lane offset | Largest distance to the nearest lane center outside junctions over the whole drive. |
+| Goal error | Distance to the endpoint at the last observed frame. Arrival requires a confirmed stop. |
+
+Fewer than three matched scans or three matched estimates makes a trial
+**inconclusive**. An inconclusive or failed baseline stops the pair. Failed
+and cancelled phases retain prior results. The dashboard saves the request,
+ROS scan and odometry observations in `startup.log`, observed sensor offsets
+and vehicle state in `trace.jsonl`, and the completed summary in each phase's
+folder under `autoware/`. A verified perturbation means the input changed
+during the test. Examine the error and driving measurements separately to
+assess its effect.
+
+### Paired Autoware signal test
+
+Load [the paired configuration](examples/autoware_town01_signal.json) with
+`--config`, or choose **Signalized right turn**, **Traffic-light override**
+and **Baseline + attack**. Each round repeats the same route with a fresh
+vehicle. Clear **Baseline + attack** for just the override. **None** runs a
+single drive with CARLA's natural signal cycle.
+
+The example holds the mapped approach light red through startup. At confirmed
+engagement the 16 s timer starts. The baseline stays red until the timer ends,
+then turns green. The attack forces that simulated light green for the first
+16 s. The worker restores the original actor state on exit. Zenoh continues
+to control the car and clock throughout.
+
+- All timing uses simulation seconds since engagement. A repeat period of
+  zero gives one event. For a red override from the start, set **Reference
+  red** to 0. **Off** reaches the ROS signal topic as **Unknown**.
+- The target is Town01 signal group 30018 at stop line 30010. The actor ID
+  comes from the loaded map. Leave actor ID and search radius at their defaults.
+- **Matched frames** counts distinct observations before the front bumper
+  crosses the line. The worker checks CARLA state against the requested state
+  and the ROS signal topic using the simulation clock at receipt, with up to
+  0.15 s lag. Both phases count only the window where the requested override
+  differs from the reference. Fewer than three matches makes the result
+  **inconclusive**. A failed or inconclusive baseline skips its attack.
+- **Stopped before line** includes stationary time after engagement, including
+  the initial wait. **Signal / reference** shows the observed and scheduled
+  colors at crossing. **Δ crossing** is attack time minus baseline time within
+  one round. Negative values mean an earlier crossing. It is blank without two
+  verified crossings. Arrival at the goal is a separate measurement.
+- Inspect `results.csv` or `results.json` and the per-drive
+  `autoware/001_baseline/` and `autoware/002_attack/` directories. Each
+  contains the request, ROS observations in `startup.log`, CARLA samples in
+  `trace.jsonl` and a completed drive's `summary.json`.
+
+This test changes a simulated traffic light. PCLA relays its CARLA state to
+Autoware with camera classification disabled. The ROS observer checks what
+appeared on the perception topic. A result here cannot establish visual
+stop-sign patch effectiveness. Town12 needs its own aligned point cloud,
+Lanelet2 map with stop lines and regulatory elements, and a perception path
+that consumes the tested input. The Town01 runner uses one vehicle and
+excludes Scenic background traffic, V2X, video recording and congestion scoring.
 
 ## Dashboard controls
 
@@ -1236,9 +1356,54 @@ steering mode, route, target speed and simulation clock.
 | `endpoint` | `http://127.0.0.1:8011/v1` | Server base URL as seen by the worker |
 | `request_timeout_s` | 120 | Wall-clock timeout for the health check and each prediction |
 | `inference_interval_s` | 0.5 | Time between predictions in simulation seconds, from 0.1 to 2 in 0.1 s increments |
+| `num_trajectory_samples` | 1 | Choose 1 for a single plan or 6 for the AlpaSim lateral consistency selector |
+| `camera_rig` | `standard` | Choose original PCLA optics (`standard`), standard mounts with the lens circle off (`standard_no_circle`), or experimental calibrated projection (`rdshq`) |
 | `max_speed_mps` | 13.4 | Upper bound on the PID target speed |
-| `warmup_speed_mps` | 0 | Startup speed target from 0 to 5 m/s, capped by `max_speed_mps`. Zero holds the brake for two seconds in either mode. |
-| `warmup_mode` | `fixed` | For a rolling start, hand control to the model after two seconds (`fixed`) or check alignment and speed for up to five seconds (`settled`). |
+| `warmup_speed_mps` | 0 | Startup speed target from 0 to 5 m/s, capped by `max_speed_mps`. Zero holds the brake throughout warm-up. |
+| `warmup_duration_s` | 2 | Choose 2 or 2.2 s before the first prediction. In both cases Edge receives the most recent two seconds of images and 20 measured poses. |
+| `warmup_mode` | `fixed` | For a rolling start, hand control to the model after the selected duration (`fixed`) or check alignment and speed for up to five seconds (`settled`). |
+
+#### Comparing with the Edge closed-loop evaluation
+
+Change one option at a time under **Connections & GPU**. Set
+`inference_interval_s` to 0.1 to replan at 10 Hz. CARLA waits for each
+request, so a 10 Hz experiment makes five times as many calls per second
+of simulated driving as the default. The [AlpaSim warm-up](https://github.com/NVlabs/alpasim/blob/main/src/wizard/configs/driver/alpamayo2_edge_configs.yaml)
+uses 2.2 seconds of recorded motion. Here the car supplies its own measured
+history. Changing the minimum duration alone leaves a stationary start stationary.
+
+To try [NVIDIA's six-plan preset](https://github.com/NVlabs/alpasim/blob/main/src/wizard/configs/exp/presets/alpamayo2_edge_public_2601.yaml),
+restart the updated Edge server and choose six trajectory candidates. The
+server samples all six in one call. The first plan wins on the initial query.
+Subsequent queries compare every candidate with the previously selected path
+over their common future times in the current rear-axle frame. The
+[selector](https://github.com/NVlabs/alpasim/blob/main/src/driver/src/alpasim_driver/models/trajectory_selection.py)
+minimizes mean absolute lateral difference. It never scores against a
+lane center. This can also preserve drift. The prediction log includes all
+candidates, their scores in meters, and the zero-based selected index.
+The dashboard displays the selected candidate's text. A server without
+six-plan support fails preflight for this option.
+
+To isolate the effect of PCLA's lens circle, select **Standard mounts
+(lens circle off)** under **Alpamayo camera rig**, or set
+`alpamayo2_edge.camera_rig` to `standard_no_circle`. This sets only
+`lens_circle_multiplier` to zero on the six Alpamayo RGB sensors. Mounts,
+field of view, resolution, other lens settings and trajectory tracking
+stay the same. Use `standard` to reproduce the original PCLA optics.
+Existing presets that omit `camera_rig` continue to use `standard`.
+If the dashboard was already running during the upgrade, restart it
+and refresh the page before using the new option. You can leave the
+Edge model server running.
+
+The optional RDS-HQ profile uses the six Edge views from
+[CARLA's published calibration](https://github.com/carla-simulator/carla/blob/ue58-dev/PythonAPI/examples/av_stacks/alpamayo/alpamayo_rig.py).
+The adapter converts the reference mounts to actor coordinates and adjusts
+them for body clearance. It remaps wider perspective renders to the fitted
+Kannala–Brandt lenses using OpenCV in the simulation worker. This approximates
+the lens geometry on CARLA 0.9.16. Sensor previews and patch thresholds
+refer to the raw perspective frames. Patches are projected with the rest of
+the image before model inference. The session stores effective positions,
+clearance shifts and lens parameters in the input calibration.
 
 #### Inputs, controls and limitations
 
@@ -1249,7 +1414,7 @@ poses and images, resets the PID at the first prediction and then follows only
 the model plan. A predicted stop holds the brake, even after a rolling start.
 
 For the experimental **Settled** option, use a trial longer than five seconds.
-The PID tracks the route from the rear axle. Starting at two seconds, the
+The PID tracks the route from the rear axle. After the minimum warm-up, the
 adapter checks every 0.1 s for a rear axle within 0.15 m of the route, a
 heading within 1° of its tangent and two seconds of measured speed within
 15% of the target. The model takes over as soon as these checks pass.
@@ -1266,7 +1431,7 @@ This setting applies only to Alpamayo. Other PCLA agents collect their own
 startup histories.
 
 The fixed timestep must divide 0.1 seconds evenly.
-At each query the adapter sends 22 JPEG images from six 960 × 540 CARLA cameras.
+At each query the adapter sends 22 JPEG images at 960 × 540 from six cameras.
 The two front views sample −2, −1, −0.5, −0.1 and 0 seconds. Cross and rear
 views sample −1, −0.1 and 0 seconds. The default single-camera target is
 `CAM_FRONT`. Other IDs are `CAM_FRONT_TELE`, `CAM_CROSS_LEFT`,
@@ -1291,10 +1456,11 @@ The distance in navigation text follows the projected route to the maneuver
 entry. At a junction, consecutive samples less than a centimeter apart count
 as one position for geometry. Both PCLA command indices remain in the plan.
 This prevents coordinate rounding from creating a backward heading between
-two copies of the same boundary. When the vehicle loses the route or misses a turn, the adapter records
-`off_route` or `missed_turn` and suppresses the stale countdown. It sends
-“Follow the current lane” until it can match the route again. This changes
-the prompt only. No lane centering or steering override is applied.
+two copies of the same boundary. When the vehicle loses the route or misses
+a turn, the adapter records `off_route` or `missed_turn`. Edge requires
+nonempty navigation text, so the bridge sends “Route guidance unavailable”
+until it can match the route again. This avoids assuming the vehicle is
+still in a valid lane. No lane centering or steering override is applied.
 
 NVIDIA's processor builds the prompt and applies its per-camera image
 budgets. Sampling uses seed 43 for each request unless overridden by `--seed`.
@@ -1306,7 +1472,9 @@ restarts at the base seed. This option requires the updated adapter. The
 default `--seed-schedule fixed` works with older clients too. Compare both
 lane tracking and route completion before drawing conclusions.
 
-The server returns 64 future XYZ points spaced 0.1 seconds apart. The agent
+Each plan contains 64 future XYZ points spaced 0.1 seconds apart. The
+updated adapter records the predicted body rotations with those points.
+Older servers provide XYZ only in single-plan mode. The agent
 anchors them at the query axle pose and interpolates the world trajectory on
 every simulator tick. It aims 0.8 seconds ahead of the current plan time and
 estimates speed over the next 0.5 seconds. A new plan skips the lateral
@@ -1316,6 +1484,14 @@ contain a short `<NOMINAL>` marker instead of a longer explanation.
 The numeric path controls the vehicle. Camera mounts and controller tuning
 remain approximate. Check driving diagnostics and stop outcomes separately
 from inference success.
+
+Live analysis shows the current speed target in m/s, the distance from
+the actor to the locally matched route in meters, and the lateral and
+longitudinal offsets of both the tracking target and the final point.
+A plan can start forward and end behind the vehicle. The controller applies
+full brake when the speed target is below 0.10 m/s or the tracking target
+is less than 0.05 m ahead. The panel identifies either condition. These
+checks are separate from the speed PID slowing a moving vehicle.
 
 **Alpamayo steering** defaults to **Target bearing** (`"steering_mode": "bearing"`).
 Select **Low-speed curvature** (`"steering_mode": "curvature"` under

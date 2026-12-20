@@ -1,0 +1,13 @@
+{
+  "scenic": {
+    "ego_controller": "autoware",
+    "security_scenario": "sensor_spoofing",
+    "test_parameters": {
+      "trigger": {"mode": "time", "start_s": 6},
+      "event": {"duration_s": 6, "repeat_s": 0},
+      "sensor": {"kind": "lidar", "id": "top"}
+    }
+  },
+  "experiment": {"paired": true, "rounds": 1},
+  "autoware": {"route": "straight", "container": "pcla-aw-test-ros", "lidar_offset_m": 0.3}
+}

@@ -117,8 +117,9 @@ python demo/tracr_demos/demo2.py configs/scenic_config/scenarios/traffic_templat
 
 For controller runtime comparisons, keep the map, traffic, attack settings and seed
 sequence identical. `all` is interpreted by demo2; do not put it in a Scenic
-`pcla_agent` parameter. Unsupported external stacks such as Autoware are excluded
-from the native sweep, and other agents still need their weights/dependencies.
+`pcla_agent` parameter. The native sweep excludes externally clocked stacks.
+Use the [Autoware controller on Town01](../../../demo/scenic_dashboard/README.md#autoware-on-town01)
+for a Zenoh-controlled drive. Other agents still need their weights and dependencies.
 
 ```bash
 python demo/tracr_demos/demo2.py configs/scenic_config/scenarios/traffic_template.scenic --benchmark-agent --pcla-agent all --pcla-dir /mnt/d/git/PCLA --total-simulations 3 --seed 33 --town Town06 --num-commuters 100 --spawn-interval-s 0.5 --length 30 --attack-behavior none

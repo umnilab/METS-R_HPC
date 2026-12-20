@@ -1,4 +1,4 @@
-"""Serve one NVIDIA Alpamayo 2 Edge trajectory per Scenic dashboard request.
+"""Serve one or six NVIDIA Alpamayo 2 Edge trajectories per dashboard request.
 
 Run in the Python 3.12 environment from https://github.com/NVlabs/alpamayo2-edge
 (02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e). The model loads once at startup.
@@ -25,6 +25,7 @@ MODEL_ID = "nvidia/Alpamayo2-Edge"
 MODEL_REVISION = "f8951d095de3589b3face1dec3f4394c8ecedb38"
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "pretrained_weight" / "Alpamayo2-Edge"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
+TRAJECTORY_SAMPLE_COUNTS = (1, 6)
 # Simulated capture times in microseconds, relative to the first front frame.
 # The upstream processor computes time labels relative to the last frame.
 FRAME_TIMES_US = {
@@ -141,6 +142,12 @@ def check_runtime():
     print("PyTorch CPU math and CUDA BF16 checks passed.", flush=True)
 
 
+def _sample_count(value):
+    if type(value) is not int or value not in TRAJECTORY_SAMPLE_COUNTS:
+        raise ValueError("num_trajectory_samples must be the integer 1 or 6")
+    return value
+
+
 class EdgeBackend:
     def __init__(self, model_path: Path | None = None, seed: int = 43, seed_schedule: str = "fixed"):
         check_runtime()
@@ -153,13 +160,17 @@ class EdgeBackend:
             attn_implementation="sdpa", local_files_only=True,
         )
         self.metadata = {"revision": revision, "dtype": "bfloat16", "attention": "sdpa",
-                         "seed": seed, "seed_schedule": seed_schedule}
+                         "seed": seed, "seed_schedule": seed_schedule,
+                         "trajectory_sample_counts": list(TRAJECTORY_SAMPLE_COUNTS)}
 
-    def predict(self, sample, *, prediction_index=0):
+    def predict(self, sample, *, prediction_index=0, num_trajectory_samples=None):
         import torch
         from alpamayo2_edge.helper import prepare_model_inputs, to_device
         from alpamayo2_edge.inference import predict, validate_predictions
 
+        # Clients predating sample selection pass no count and expect the original
+        # flat XYZ-only payload. Explicit counts also request predicted body poses.
+        count = 1 if num_trajectory_samples is None else _sample_count(num_trajectory_samples)
         data = {k: torch.from_numpy(v) if isinstance(v, np.ndarray) else v for k, v in sample.items()}
         # NVIDIA's helper supplies the per-camera pixel budgets, timestamp labels,
         # checkpoint normalization, and driving chat template with thinking disabled.
@@ -170,16 +181,23 @@ class EdgeBackend:
             seed = (seed + prediction_index) % (2**64)
         settings = {
             "seed": seed, "top_p": 0.98, "top_k": None, "temperature": 0.6,
-            "num_traj_sets": 1, "num_traj_samples": 1, "max_generation_length": 256,
+            "num_traj_sets": 1, "num_traj_samples": count, "max_generation_length": 256,
             "diffusion_kwargs": {"inference_step": 10},
         }
+        # The SDK shares the vision prefill across samples. Separate predict()
+        # calls would reset the seed and could produce six identical candidates.
         xyz, rot, extra = predict(self.model, to_device(prepared, device="cuda"), settings, "cuda")
-        validate_predictions(xyz, rot, 1, 1)
-        return {
-            "trajectory": xyz[0, 0, 0].float().cpu().tolist(),
-            "reasoning": str(extra["cot"][0, 0, 0]),
-            "sample_seed": seed,
-        }
+        validate_predictions(xyz, rot, 1, count)
+        positions = xyz[0, 0].float().cpu().tolist()
+        candidates = [{"trajectory": points, "reasoning": str(extra["cot"][0, 0, i])}
+                      for i, points in enumerate(positions)]
+        if num_trajectory_samples is not None:
+            for plan, matrices in zip(candidates, rot[0, 0].float().cpu().tolist(), strict=True):
+                plan["rotations"] = matrices
+        if count == 1:
+            return {**candidates[0], "sample_seed": seed}
+        # Selection requires trial-specific pose and timing data held by the client.
+        return {"candidates": candidates, "sample_seed": seed}
 
 
 class AlpamayoServer(HTTPServer):
@@ -239,11 +257,14 @@ class AlpamayoHandler(BaseHTTPRequestHandler):
             if ("prediction_index" not in payload
                     and getattr(self.server.backend, "metadata", {}).get("seed_schedule") == "increment"):
                 raise ValueError("Incrementing seeds require a trial prediction_index")
+            options = {"prediction_index": index}
+            if "num_trajectory_samples" in payload:
+                options["num_trajectory_samples"] = _sample_count(payload["num_trajectory_samples"])
             sample = parse_request(payload)
         except (ValueError, TypeError) as exc:
             return self._json(400, {"error": str(exc)})
         try:
-            result = self.server.backend.predict(sample, prediction_index=index)
+            result = self.server.backend.predict(sample, **options)
         except Exception:
             logger.exception("Alpamayo 2 Edge inference failed")
             return self._json(500, {"error": "Alpamayo inference failed. Check the model server log."})
@@ -268,7 +289,8 @@ def _matching_listener(args):
     return (isinstance(info, dict) and info.get("ready") is True
             and info.get("model") == MODEL_ID and info.get("revision") == MODEL_REVISION
             and info.get("dtype") == "bfloat16" and info.get("attention") == "sdpa"
-            and info.get("seed") == args.seed and info.get("seed_schedule") == args.seed_schedule)
+            and info.get("seed") == args.seed and info.get("seed_schedule") == args.seed_schedule
+            and info.get("trajectory_sample_counts") == list(TRAJECTORY_SAMPLE_COUNTS))
 
 
 def main(argv=None):
@@ -303,8 +325,9 @@ def main(argv=None):
                 print(f"{MODEL_ID} already ready at http://{args.host}:{args.port}/v1. "
                       "Keep the existing server running.", flush=True)
                 return 0
-            logger.error("Port %d is in use. Could not verify a matching Alpamayo server. "
-                         "Check the existing process or choose another --port.", args.port)
+            logger.error("Port %d is in use. Could not verify a matching Alpamayo server with "
+                         "one and six trajectory support. Restart the existing server or choose another --port.",
+                         args.port)
             return 1
         with server:
             print(f"Loading {MODEL_ID} on CUDA. Wait for the ready message before starting a trial.", flush=True)

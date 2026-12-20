@@ -1,0 +1,51 @@
+diff --git a/src/bridge/sensor_bridge.rs b/src/bridge/sensor_bridge.rs
+--- a/src/bridge/sensor_bridge.rs
++++ b/src/bridge/sensor_bridge.rs
+@@ -533,18 +533,35 @@ fn lidar_callback(
+     if lidar_data.is_empty() {
+         return Ok(());
+     }
+-    let point_step = mem::size_of_val(&lidar_data[0]) as u32;
+-    let data: Vec<_> = lidar_data
+-        .iter()
+-        .flat_map(|det| {
+-            let LidarDetection {
+-                point: FfiLocation { x, y, z },
+-                intensity,
+-            } = *det;
+-            [y, x, z, intensity]
+-        })
+-        .flat_map(|elem| elem.to_ne_bytes())
+-        .collect();
++    // CARLA sends consecutive runs of points in laser-channel order.
++    // PointXYZIRC has a packed u8/u8/u16 tail, not a fourth float.
++    let point_step = 16_u32;
++    let mut data = Vec::with_capacity(lidar_data.len() * point_step as usize);
++    let mut points = lidar_data.iter();
++    for channel in 0..measure.channel_count() {
++        let count = measure
++            .point_count(channel)
++            .ok_or(BridgeError::CarlaIssue("Missing lidar channel"))?;
++        let ring = u16::try_from(channel)
++            .map_err(|_| BridgeError::CarlaIssue("Lidar channel out of range"))?;
++        for _ in 0..count {
++            let LidarDetection {
++                point: FfiLocation { x, y, z },
++                intensity,
++            } = *points.next().ok_or(BridgeError::CarlaIssue("Short lidar scan"))?;
++            // The PCLA roof sensor is mounted at -90 degrees. Keep the
++            // upstream CARLA-to-ROS axes and the original measurement stamp.
++            for coordinate in [y, x, z] {
++                data.extend_from_slice(&coordinate.to_ne_bytes());
++            }
++            data.push((intensity.clamp(0.0, 1.0) * 255.0).round() as u8);
++            data.push(1); // autoware::point_types::SINGLE_STRONGEST
++            data.extend_from_slice(&ring.to_ne_bytes());
++        }
++    }
++    if points.next().is_some() {
++        return Err(BridgeError::CarlaIssue("Unassigned lidar points"));
++    }
+     let row_step = data.len() as u32;
+     let fields = vec![
+         sensor_msgs::PointField {

@@ -71,7 +71,7 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(nav.update(*pose(*point)), "Turn right")
             self.assertEqual(nav.diagnostics["status"], "maneuver")
             self.assertLess(abs(nav.diagnostics["heading_error_deg"]), 6.)
-        self.assertEqual(nav.update(*pose(792.48944, 3910.25, 2.4)), "Follow the current lane")
+        self.assertEqual(nav.update(*pose(792.48944, 3910.25, 2.4)), "Route guidance unavailable")
         self.assertEqual(nav.diagnostics["status"], "off_route")
 
     def test_nonfinite_route_cannot_generate_a_navigation_prompt(self):
@@ -82,7 +82,7 @@ class NavigationTests(unittest.TestCase):
         self.nav.update(*pose(5, 0))
         for position, status in [((7, 0, 180), "off_route"), ((10, 5, 0), "off_route"),
                                  ((26, 0, 0), "missed_turn")]:
-            self.assertEqual(self.nav.update(*pose(*position)), "Follow the current lane")
+            self.assertEqual(self.nav.update(*pose(*position)), "Route guidance unavailable")
             self.assertEqual(self.nav.diagnostics["status"], status)
             self.assertIsNone(self.nav.diagnostics["distance_to_maneuver_m"])
             self.assertAlmostEqual(self.nav.diagnostics["progress_m"], 5.)
@@ -92,7 +92,7 @@ class NavigationTests(unittest.TestCase):
     def test_aligned_turn_keeps_instruction_across_small_offset_variations(self):
         self.assertEqual(self.nav.update(*pose(19, 0)), "Turn right")
         self.assertEqual(self.nav.update(*pose(23.6, 2, 90)), "Turn right")
-        self.assertEqual(self.nav.update(*pose(23.6, 3, 0)), "Follow the current lane")
+        self.assertEqual(self.nav.update(*pose(23.6, 3, 0)), "Route guidance unavailable")
         self.assertEqual(self.nav.diagnostics["status"], "missed_turn")
 
     def test_nearby_crossing_and_endpoint_do_not_advance_the_cursor(self):
@@ -124,7 +124,7 @@ class NavigationTests(unittest.TestCase):
             (42819, (-1123.674, 3670.805, -4.717), "missed_turn"),
         ]:
             with self.subTest(frame=frame):
-                self.assertEqual(agent._navigation(*pose(*position)), "Follow the current lane")
+                self.assertEqual(agent._navigation(*pose(*position)), "Route guidance unavailable")
                 self.assertEqual(agent.navigation_status, expected)
                 self.assertIsNone(agent.navigation_diagnostics["distance_to_maneuver_m"])
 

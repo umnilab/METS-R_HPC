@@ -49,15 +49,20 @@ class Town12BubbleMappingTests(unittest.TestCase):
     def test_failed_connector_retains_geometry_without_inventing_native_ownership(self):
         from scenic_integration.bubble_mapping import install_bubble_mapping
 
-        state = SimpleNamespace(metadata=self.metadata, controlled_roads={})
+        # The current Town12 export maps 6265 to :6244_5_0. Recreate the
+        # missing connector in a copy so the regression also covers that export.
+        lanes = {key: values for key, values in self.metadata.lane_mapping.items()
+                 if key.rsplit("_", 1)[0] != "6265"}
+        metadata = replace(self.metadata, lane_mapping=lanes)
+        state = SimpleNamespace(metadata=metadata, controlled_roads={})
         roads = self.bubbles[108]
         original = self.module.classify_bubble_roads
         with self.assertRaisesRegex(AssertionError, "associated ID for 6265"):
             original(state, roads, self.topology.roads_by_id)
         represented = tuple(road for road in roads
-                            if str(road.id) in self.metadata.roads_by_scenic)
+                            if str(road.id) in metadata.roads_by_scenic)
         expected = original(state, represented, self.topology.roads_by_id)
-        mapping_before = dict(self.metadata.roads_by_scenic)
+        mapping_before = dict(metadata.roads_by_scenic)
         restore = install_bubble_mapping(self.module)
         try:
             actual = self.module.classify_bubble_roads(state, roads, self.topology.roads_by_id)
@@ -68,19 +73,20 @@ class Town12BubbleMappingTests(unittest.TestCase):
         self.assertEqual(actual.entering, expected.entering)
         self.assertEqual(actual.leaving, expected.leaving)
         self.assertNotIn("6265", actual.native_road_ids)
-        self.assertEqual(dict(self.metadata.roads_by_scenic), mapping_before)
+        self.assertEqual(dict(metadata.roads_by_scenic), mapping_before)
         self.assertEqual(state.controlled_roads, {})
         # The sampled ego itself is on a mapped ordinary road/lane.
         self.assertTrue(self.metadata.roads_by_scenic["587"])
         self.assertTrue(self.metadata.lane_mapping["587_-1"])
 
-    def test_other_two_approaches_keep_native_classification_unchanged(self):
+    def test_fully_mapped_approaches_keep_native_classification_unchanged(self):
         from scenic_integration.bubble_mapping import install_bubble_mapping
 
         state = SimpleNamespace(metadata=self.metadata, controlled_roads={})
         original = self.module.classify_bubble_roads
+        candidates = (98, 43, 108) if "6265" in self.metadata.roads_by_scenic else (98, 43)
         expected = {candidate: original(state, self.bubbles[candidate], self.topology.roads_by_id)
-                    for candidate in (98, 43)}
+                    for candidate in candidates}
         restore = install_bubble_mapping(self.module)
         try:
             for candidate, selection in expected.items():

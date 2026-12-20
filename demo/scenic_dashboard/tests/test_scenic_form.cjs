@@ -186,6 +186,130 @@ async function closeSettings(page, key, escape = false) {
   await page.locator(`#${key}-settings-dialog`).waitFor({state: 'hidden'});
 }
 
+test('Autoware LiDAR example opens, validates, submits and compares localization evidence', async t => {
+  const example = path.resolve(__dirname, '../examples/autoware_town01_lidar.json');
+  const validated = spawnSync(process.env.SCENIC_TEST_PYTHON || 'python', ['-c',
+    'from demo.scenic_dashboard.main import validate_config;import json,sys; print(json.dumps(validate_config(json.load(sys.stdin))))'],
+    {cwd:root,input:fs.readFileSync(example),encoding:'utf8'});
+  assert.equal(validated.status,0,validated.stderr);
+  const {page,field,posts,setStatus} = await fixture(t,config => Object.assign(config,JSON.parse(validated.stdout)));
+  assert.equal(await field('autoware.route').inputValue(),'straight');
+  assert.equal(await page.locator('#aw-threat').inputValue(),'sensor_spoofing');
+  assert.equal(await page.locator('#aw-red').isVisible(),false);
+  assert.equal(await page.locator('#aw-lidar').inputValue(),'0.3');
+  await page.locator('#aw-lidar').fill('0');
+  assert.equal(await page.locator('#aw-lidar').evaluate(el => el.checkValidity()),false);
+  await page.locator('#aw-lidar').fill('-0.25');
+  await page.locator('#start').click();
+  assert.match(await page.locator('#confirmation-summary').innerText(),/Baseline \+ attack.*LiDAR by -0.25 m at 6 s for 6 s/s);
+  await page.locator('#confirm-yes').click();
+  await page.waitForFunction(() => document.getElementById('state').textContent === 'Running');
+  const sent = posts[0].body.config;
+  assert.equal(sent.autoware.lidar_offset_m,-.25);
+  assert.equal(sent.scenic.security_scenario,'sensor_spoofing');
+  assert.deepEqual(sent.scenic.test_parameters.sensor,{kind:'lidar',id:'top'});
+  const row={round:1,security_scenario:'sensor_spoofing',status:'finished',lidar_confirmed_frames:90};
+  setStatus({state:'completed',session_id:'lidar',total:2,completed:2,
+    autoware:{route:'straight',phase:'attack',samples:[],artifacts:{}},
+    results:[{...row,phase:'baseline',lidar_offset_m:0,localization_mean_m:.05},
+      {...row,phase:'attack',lidar_offset_m:-.25,localization_mean_m:.21,localization_delta_m:.16}]});
+  await page.locator('#aw-trials').waitFor();
+  assert.match(await page.locator('#aw-trial-head').innerText(),/Matched scans.*Mean position error.*Δ mean error/s);
+  assert.match(await page.locator('#aw-trial-rows').innerText(),/Baseline.*90.*0\.050 m.*Attack.*-0\.250 m.*0\.160 m/s);
+});
+
+test('Autoware restores the saved signal window and can run the attack alone', async t => {
+  const {page,field,posts} = await fixture(t, config => {
+    Object.assign(config.scenic,{ego_controller:'autoware',pcla_agent:'autoware_v1',
+      security_scenario:'traffic_control_spoofing',length:90,mobility_demand_rate:0,num_commuters:0});
+    config.scenic.test_parameters.trigger.start_s=2;
+    Object.assign(config.scenic.test_parameters.event,{duration_s:6,repeat_s:8});
+    config.scenic.test_parameters.traffic_control.state='Red';
+    config.autoware.reference_red_s=0;
+    Object.assign(config.experiment,{paired:false,rounds:2});
+  });
+  assert.equal(await field('scenic.ego_controller').inputValue(),'autoware');
+  assert.equal(await page.locator('#aw-window').isVisible(),true);
+  assert.equal(await page.locator('#aw-paired').isChecked(),false);
+  assert.equal(await page.locator('#aw-color').inputValue(),'Red');
+  await page.locator('#start').click();
+  assert.match(await page.locator('#confirmation-summary').innerText(), /Attack only.*Red at 2 s for 6 s every 8 s/s);
+  await page.locator('#confirm-yes').click();
+  await page.waitForFunction(() => document.getElementById('state').textContent === 'Running');
+  assert.deepEqual(posts[0].body.config.experiment,{paired:false, rounds:2});
+  assert.equal(posts[0].body.config.autoware.reference_red_s,0);
+});
+
+test('Autoware compares verified signal trials and preserves the Town12 draft', async t => {
+  const {page,field,posts,setStatus} = await attackFixture(t);
+  await field('scenic.ego_controller').selectOption('autoware');
+  await page.locator('#aw-threat').selectOption('traffic_control_spoofing');
+  assert.equal(await page.locator('#aw-paired').isChecked(),true);
+  await page.locator('#aw-start').fill('16');
+  assert.equal(await page.locator('#aw-color').evaluate(el => el.checkValidity()), false);
+  await page.locator('#aw-start').fill('1');
+  await page.locator('#aw-duration').fill('15');
+  await field('scenic.ego_controller').selectOption('pcla');
+  assert.equal(await field('scenic.security_scenario').inputValue(), 'stop_sign_patch');
+  assert.equal(await page.locator('#aw-window').isVisible(),false);
+  await field('scenic.ego_controller').selectOption('autoware');
+  await page.locator('#start').click();
+  assert.match(await page.locator('#confirmation-summary').innerText(), /Baseline \+ attack.*red for 16 s.*Green at 1 s for 15 s/s);
+  await page.locator('#confirm-yes').click();
+  await page.waitForFunction(() => document.getElementById('state').textContent === 'Running');
+  const config = posts[0].body.config;
+  assert.deepEqual(config.experiment,{paired:true, rounds:1});
+  assert.equal(config.autoware.reference_red_s,16);
+  assert.deepEqual(config.scenic,{ego_controller:'autoware', security_scenario:'traffic_control_spoofing',
+    test_parameters:{trigger:{mode:'time', start_s:1},event:{duration_s:15,repeat_s:0},traffic_control:{state:'Green'}}});
+  const row = {round:1,security_scenario:'traffic_control_spoofing',status:'finished',crossing_light:'Green'};
+  setStatus({state:'completed',session_id:'pair',total:2,completed:2,
+    autoware:{route:'right',phase:'attack',samples:[],artifacts:{'002_attack/startup.log':'/sessions/pair/autoware/002_attack/startup.log'}},
+    results:[{...row,phase:'baseline',signal_confirmed_frames:120,crossing_s:19,reference_at_crossing:'Green'},
+      {...row,phase:'attack',signal_confirmed_frames:91,crossing_s:9,reference_at_crossing:'Red',crossing_delta_s:-10}]});
+  await page.locator('#aw-trials').waitFor();
+  assert.match(await page.locator('#aw-trial-rows').innerText(), /Baseline.*120.*19\.00 s.*Attack.*91.*Green \/ Red.*-10\.00 s/s);
+  assert.equal(await page.locator('#autoware-files a').getAttribute('download'),'002_attack_startup.log');
+});
+
+test('Autoware isolates Town01 settings, confirms the bridge and shows measured outcomes', async t => {
+  const {page,field,posts,setStatus} = await attackFixture(t);
+  const controller = field('scenic.ego_controller');
+  await controller.selectOption('autoware');
+  assert.equal(await field('scenic.pcla_agent').isVisible(), false);
+  assert.equal(await field('scenic.security_scenario').isEnabled(), false);
+  assert.equal(await page.locator('#simulation-settings-open').isVisible(), false);
+  await field('autoware.route').selectOption('straight');
+  assert.equal(await page.locator('#aw-threat option[value="traffic_control_spoofing"]').evaluate(option => option.disabled),true);
+  await page.locator('#aw-threat').selectOption('sensor_spoofing');
+  assert.equal(await page.locator('#aw-duration').inputValue(),'6');
+  await page.locator('#aw-threat').selectOption('none');
+  await openSettings(page,'connection');
+  assert.equal(await field('connection.metsr_host').isVisible(), false);
+  await field('connection.pcla_dir').fill('/test/PCLA');
+  await closeSettings(page,'connection');
+  await controller.selectOption('pcla');
+  assert.equal(await field('scenic.security_scenario').inputValue(), 'stop_sign_patch');
+  await controller.selectOption('autoware');
+  await page.locator('#start').click();
+  const summary = await page.locator('#confirmation-summary').innerText();
+  assert.match(summary, /Town01.*Straight.*Zenoh.*pcla-aw-test-ros/s);
+  assert.doesNotMatch(summary, /Town12|attack/);
+  await page.locator('#confirm-yes').click();
+  await page.waitForFunction(() => document.getElementById('state').textContent === 'Running');
+  assert.deepEqual(posts[0].body.config, {scenic:{ego_controller:'autoware'},
+    autoware:{route:'straight',container:'pcla-aw-test-ros'},connection:{carla_host:'127.0.0.1',pcla_dir:'/test/PCLA'}});
+  setStatus({state:'completed', session_id:'aw-test', total:1, completed:1,
+    autoware:{route:'straight',samples:[{time_s:3,v:0,goal_m:0.45}],artifacts:{'trace.jsonl':'/sessions/aw-test/autoware/trace.jsonl'}},
+    results:[{status:'finished',stopped_at_goal:true,travel_m:63.31,goal_m:0.45,ego_speed_max_mps:3.1}]});
+  await page.locator('#autoware-card').waitFor();
+  assert.match(await page.locator('#autoware-outcome').innerText(), /Stopped at goal.*63.31 m.*0.45 m/);
+  assert.equal(await page.locator('#autoware-goal').innerText(),'0.45 m');
+  assert.equal(await page.locator('#autoware-files a').getAttribute('download'),'trace.jsonl');
+  assert.equal(await page.locator('#results-table-wrap').isVisible(),false);
+  assert.equal(await page.locator('#network-traffic-card').isVisible(),false);
+});
+
 test('fresh defaults use autopilot and an unpaired run with foldable configuration', async t => {
   const {page,field,posts}=await fixture(t);
   assert.equal(await field('scenic.ego_controller').inputValue(),'autopilot');
@@ -335,9 +459,11 @@ test('Alpamayo settings appear only for this controller and reach the validated 
   assert.ok(sidebar.y + sidebar.height <= 720, 'Alpamayo settings must fit above 720 px, got ' + (sidebar.y + sidebar.height));
   await page.locator('#start').click();
   assert.match(await page.locator('#confirmation-summary').innerText(), /First 2 simulation seconds: hold the brake/);
+  assert.match(await page.locator('#confirmation-summary').innerText(), /Camera rig: Standard mounts \(original PCLA optics\)/);
   await page.locator('#confirm-no').click();
   await openSettings(page, 'connection');
   assert.equal(await endpoint.inputValue(), 'http://127.0.0.1:8011/v1');
+  assert.equal(await field('alpamayo2_edge.camera_rig').inputValue(), 'standard');
   assert.equal(await warmup.inputValue(), '0');
   assert.equal(await mode.inputValue(), 'fixed');
   await mode.selectOption('settled');
@@ -350,6 +476,10 @@ test('Alpamayo settings appear only for this controller and reach the validated 
   for (const [key, value] of Object.entries(settings)) await field('alpamayo2_edge.' + key).fill(String(value));
   settings.steering_mode = 'curvature';
   settings.warmup_mode = 'settled';
+  for (const [key, value] of Object.entries({num_trajectory_samples:6, camera_rig:'rdshq', warmup_duration_s:2.2})) {
+    await field('alpamayo2_edge.' + key).selectOption(String(value));
+    settings[key] = value;
+  }
   await closeSettings(page, 'connection');
   await selector.selectOption('impromptu_vla');
   assert.equal(await endpoint.isDisabled(), true);
@@ -362,7 +492,9 @@ test('Alpamayo settings appear only for this controller and reach the validated 
   const summary = await page.locator('#confirmation-summary').innerText();
   assert.ok(summary.includes('nvidia/Alpamayo2-Edge'));
   assert.ok(summary.includes(settings.endpoint));
-  assert.match(summary, /Settled warm-up \(2–5 simulation seconds\): route PID warm-up targeting 3\.5 m\/s/);
+  assert.match(summary, /Settled warm-up \(2\.2–5 simulation seconds\): route PID warm-up targeting 3\.5 m\/s/);
+  assert.match(summary, /Trajectory candidates: 6/);
+  assert.match(summary, /Camera rig: RDS-HQ projection/);
   assert.match(summary, /After warm-up: track only Alpamayo trajectories/);
   assert.match(summary, /Steering: Low-speed curvature/);
   assert.match(summary, /Inference interval: 0.3 simulation seconds/);
@@ -371,6 +503,45 @@ test('Alpamayo settings appear only for this controller and reach the validated 
   await page.locator('#state[data-state="running"]').waitFor();
   assert.deepEqual(posts[0].body.config.alpamayo2_edge, settings);
   assert.equal(posts[0].body.config.scenic.pcla_agent, 'alpamayo2_edge');
+});
+
+test('Alpamayo can disable only the lens circle on the standard mounts', async t => {
+  const {page, field, posts} = await attackFixture(t);
+  const rig = field('alpamayo2_edge.camera_rig');
+  assert.equal(await rig.isDisabled(), true);
+  await field('scenic.pcla_agent').selectOption('alpamayo2_edge');
+  await openSettings(page, 'connection');
+  await rig.selectOption('standard_no_circle');
+  await closeSettings(page, 'connection');
+  await page.locator('#start').click();
+  assert.match(await page.locator('#confirmation-summary').innerText(), /Camera rig: Standard mounts \(lens circle off\)/);
+  await page.locator('#confirm-yes').click();
+  await page.locator('#state[data-state="running"]').waitFor();
+  assert.deepEqual(posts[0].body.config.alpamayo2_edge, {
+    ...apiDefaults.config.alpamayo2_edge, camera_rig:'standard_no_circle'
+  });
+});
+
+test('Alpamayo keeps default submissions compatible with an older running dashboard', async t => {
+  const {page, field, posts} = await attackFixture(t, config => {
+    config.alpamayo2_edge = {warmup_mode:'fixed', warmup_speed_mps:0};
+  });
+  await field('scenic.pcla_agent').selectOption('alpamayo2_edge');
+  await openSettings(page, 'connection');
+  await field('alpamayo2_edge.num_trajectory_samples').selectOption('6');
+  await closeSettings(page, 'connection');
+  await page.locator('#start').click();
+  await page.locator('#confirm-yes').click();
+  await page.getByText(/Restart the Scenic dashboard/).waitFor();
+  assert.equal(posts.length, 0);
+  await openSettings(page, 'connection');
+  await field('alpamayo2_edge.num_trajectory_samples').selectOption('1');
+  await closeSettings(page, 'connection');
+  await page.locator('#start').click();
+  await page.locator('#confirm-yes').click();
+  await page.locator('#state[data-state="running"]').waitFor();
+  for (const key of ['num_trajectory_samples', 'camera_rig', 'warmup_duration_s'])
+    assert.ok(!(key in posts[0].body.config.alpamayo2_edge));
 });
 
 test('Alpamayo settled preset reserves extra trial time only when moving', async t => {
@@ -1543,7 +1714,7 @@ test('completed recordings provide downloads and explicit server-local paths', a
   ]});
   await page.locator('#recordings-list').waitFor({state:'visible'});
   assert.equal(await page.locator('#recordings-list a[download]').count(), 1);
-  assert.match(await page.locator('#recordings-list').innerText(), /Saved on the scenic server: \/external\/chai\/camera.avi/);
+  assert.match(await page.locator('#recordings-list').innerText(), /Saved on the Scenic dashboard server: \/external\/chai\/camera.avi/);
   assert.equal(await page.locator('#recordings-empty').isVisible(), false);
 });
 
@@ -2138,7 +2309,7 @@ test('Live tracking distinguishes route, prediction, target and signed steering'
   assert.equal(await frame.locator('#requested-steer').innerText(),'+0.074 right');
   assert.equal(await frame.locator('#applied-steer').innerText(),'−0.016 left');
   assert.equal(await frame.locator('#tracking-target').innerText(),'0.8 s target · 0.51 m left · 6.50 m ahead');
-  assert.equal(await frame.locator('#tracking-end').innerText(),'Path end · 14.39 m right');
+  assert.equal(await frame.locator('#tracking-end').innerText(),'Path end · 14.39 m right · 14.70 m ahead');
   assert.equal(await frame.locator('#tracking-cue').innerText(),'');
   assert.match(await frame.locator('#tracking-route').innerText(),/Turn right in 12m/);
   assert.match(await frame.locator('#tracking-frames').innerText(),/0.45 s.*42729.*42738/);
@@ -2152,7 +2323,17 @@ test('Live tracking distinguishes route, prediction, target and signed steering'
     if(process.env.SCENIC_TEST_SCREENSHOT_DIR)
       await frame.locator('#ego-plan').screenshot({path:path.join(process.env.SCENIC_TEST_SCREENSHOT_DIR,`tracking-${width}.png`)});
   }
+  analysis.state.telemetry={tracking:{...tracking, target_forward_m:.237, target_right_m:.0036,
+    target_speed_mps:.23539, route_error_m:69.2, path_ego_m:[[0,0],[.27,.003],[-.267,.011]],
+    navigation:'Route guidance unavailable',navigation_status:'missed_turn'}};
+  await frame.getByText('Path end · 0.01 m right · 0.27 m behind').waitFor();
+  assert.match(await frame.locator('#tracking-route').innerText(),/Route guidance unavailable.*Current route error 69.20 m/);
+  assert.equal(await frame.locator('#tracking-target').innerText(),'0.8 s target · <0.01 m right · 0.24 m ahead');
+  assert.match(await frame.locator('#tracking-status').innerText(),/Missed turn.*Speed target 0.235 m\/s/);
+  analysis.state.telemetry={tracking:{status:'braking',target_speed_mps:.083,brake_reason:'Target speed below 0.10 m/s'}};
+  await frame.getByText(/Braking.*Speed target 0.083 m\/s.*Target speed below 0.10 m\/s/).waitFor();
   analysis.state.telemetry={tracking:{status:'warmup'},applied_steer:0};
+  await frame.getByText('Warmup',{exact:true}).waitFor();
   await frame.locator('#tracking-chart').waitFor({state:'hidden'});
   assert.equal(await frame.locator('#tracking-target').innerText(),'');
   assert.equal(await frame.locator('#tracking-end').innerText(),'');

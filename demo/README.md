@@ -9,6 +9,7 @@ configuration, preparation, launch, and cleanup helpers in `utils/`.
 | Birmingham transit | `python -m demo.transit_dashboard --preview` | [Stop/line editing, demand JSON, simulation and scores](transit_dashboard/README.md) |
 | Town12 transit + Scenic/CARLA | `python -m demo.transit_cosim --preview` | [Visualization, vehicle switching and waiting passengers](transit_cosim/README.md) |
 | Scenic experiment dashboard | `python demo/scenic_dashboard/main.py --pcla-dir /path/to/PCLA` | [Startup guide](scenic_dashboard/README.md) |
+| Autoware LiDAR and signal tests on CARLA Town01 | `python -m demo.autoware.launch_dashboard --carla-root G:/CARLA_0.9.16 --pcla-dir D:/Git/PCLA` | [Installed Windows stack and manual startup](autoware/README.md) |
 
 The Birmingham dashboard opens at <http://127.0.0.1:8090> and Town12 at
 <http://127.0.0.1:8091>. Preview mode supports planning and demand inspection;
