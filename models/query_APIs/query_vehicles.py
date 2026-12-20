@@ -1,6 +1,6 @@
 """Query APIs for vehicles."""
 
-from models._api_utils import _batch_field_values
+from models._api_utils import _batch_field_values, _set_vehicle_pos_refs
 from utils.primitives import _as_list
 
 
@@ -8,7 +8,8 @@ class QueryVehiclesMixin:
     """Query APIs for vehicles."""
 
     # By default query public vehicles
-    def query_vehicle(self, id = None, private_veh = False, transform_coords = False):
+    def query_vehicle(self, id = None, private_veh = False, transform_coords = False, *,
+                      pos_ref=None):
         """Query the full kinematic state of one or more vehicles.
 
         Without ``id`` the server returns two lists::
@@ -45,6 +46,8 @@ class QueryVehiclesMixin:
               'y':       <float> SIM/internal y coordinate; projected/local
                                   SUMO y if transform_coords=True,
               'z':       <float> elevation,
+              'pos_ref': <str> reference point for the vehicle pose,
+              'vehicleLength': <float> actual vehicle length in meters,
               'bearing': <float> heading in degrees (0 = north, clockwise),
               'acceleration':     <float> current longitudinal acceleration (m/sÂ²),
               'speed':   <float> current speed (m/s),
@@ -81,24 +84,26 @@ class QueryVehiclesMixin:
             ``False`` returns SIM/internal coordinates (WGS-84 lon/lat for
             georeferenced networks). ``True`` returns projected/local SUMO
             coordinates, which can be passed to the CARLA coordinate helpers.
+        pos_ref : str | list[str]
+            "frontBumper" (default), "center" or "rearBumper" for the pose
+            and distance to the segment end. Trip endpoints are unchanged.
         """
         msg = {"messageType": "vehicle"}
         if id is not None:
-            msg["data"] = []
-            if not isinstance(id, list):
-                id = [id]
-            if not isinstance(private_veh, list):
-                private_veh = [private_veh] * len(id)
-            if not isinstance(transform_coords, list):
-                transform_coords = [transform_coords] * len(id)
-            for veh_id, prv, tran in zip(id, private_veh, transform_coords):
-                msg["data"].append({"vehicleId": veh_id, "isPrivate": prv, "transformCoordinates": tran})
+            ids = _as_list(id)
+            flags = _batch_field_values(private_veh, len(ids), "private_veh", "id")
+            transforms = _batch_field_values(transform_coords, len(ids), "transform_coords", "id")
+            msg["data"] = [
+                {"vehicleId": vid, "isPrivate": private, "transformCoordinates": local}
+                for vid, private, local in zip(ids, flags, transforms)
+            ]
 
+        _set_vehicle_pos_refs(msg.get("data", []), pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "vehicle", res["messageType"]
         return res
 
-    def query_vehicle_route(self, id = None, private_veh = False):
+    def query_vehicle_route(self, id = None, private_veh = False, *, pos_ref=None):
         """Query the currently assigned remaining route of one or more vehicles.
 
         This reads the route already assigned by METS-R; it does not calculate
@@ -114,6 +119,9 @@ class QueryVehiclesMixin:
         private_veh : bool | list[bool]
             ``True`` for private vehicles (EV/GV), ``False`` for public
             vehicles (taxi/bus). A scalar is broadcast across a batch.
+        pos_ref : str | list[str]
+            "frontBumper" (default), "center" or "rearBumper" for
+            ``distanceToSegmentEnd``. Route metrics retain their native values.
         """
         msg = {"messageType": "vehicleRoute"}
         if id is not None:
@@ -126,6 +134,7 @@ class QueryVehiclesMixin:
                 for vehicle_id, private_flag in zip(vehicle_ids, private_flags)
             ]
 
+        _set_vehicle_pos_refs(msg.get("data", []), pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "vehicleRoute", res["messageType"]
         return res

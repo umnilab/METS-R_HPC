@@ -15,10 +15,13 @@ if _REPO_ROOT not in sys.path:
 os.chdir(_REPO_ROOT)
 
 from clients.METSRClient import METSRClient
+from utils.map_converter import paired_xodr
 from utils.carla_util import (
     CarlaCosimState,
+    blueprint_geometry,
     configure_metsr_cosim_roads,
     destroy_carla_actor,
+    guide_carla_autopilot,
     open_carla,
     release_ready_cosim_vehicles_from_queue,
     set_overlook_camera,
@@ -118,7 +121,7 @@ def get_arguments(argv):
     return config
 
 
-def get_all_roads(network_file):
+def get_all_roads(network_file, xodr_file=None):
     """Return all road IDs from a SUMO net.xml and its paired xodr file.
 
     metsr_road  - all non-internal SUMO edge IDs (strings, e.g. "-47", "0").
@@ -134,7 +137,7 @@ def get_all_roads(network_file):
         if not edge.get("id", "").startswith(":")
     ]
 
-    xodr_file = network_file.replace(".net.xml", ".xodr")
+    xodr_file = xodr_file or paired_xodr(network_file)
     carla_roads = []
     if os.path.exists(xodr_file):
         xodr_tree = ET.parse(xodr_file)
@@ -252,7 +255,7 @@ def stable_int(value):
         return sum(ord(char) for char in str(value))
 
 
-def seed_vehicle_on_each_cosim_road(metsr, roads, route_graph, vehicles_per_road, start_vid, min_hops, verbose=False):
+def seed_vehicle_on_each_cosim_road(metsr, roads, route_graph, vehicles_per_road, start_vid, min_hops, verbose=False, vehicle_length=None):
     veh_ids = []
     origins = []
     destinations = []
@@ -283,6 +286,7 @@ def seed_vehicle_on_each_cosim_road(metsr, roads, route_graph, vehicles_per_road
         vehID=veh_ids,
         origin=origins,
         destination=destinations,
+        length=vehicle_length,
     )
     vehicle_destinations = {}
     ok_count = 0
@@ -381,15 +385,22 @@ def manage_active_vehicle_routes(
         if isinstance(state, dict)
     }
 
+    transitions = {result["vehID"]: result for result in step_result.get("vehicles", [])}
     for vehicle in cosim_vehicles:
         veh_id = vehicle.get("vehicleId")
+        latest = transitions.get(veh_id, {})
+        if latest.get("STATUS") not in (None, "ACTIVE", "SPAWNED"):
+            continue
         private_veh = vehicle.get("isPrivate", True)
         # step_carla_metsr_cosim obtains segmentIds from vehicleRoute. This
         # policy counts physical roads, excluding intersection connectors.
         route = [segment for segment in vehicle.get("segmentIds", []) if segment in roads]
         state = vehicle_states.get(veh_id, {})
+        if latest.get("segmentType", state.get("segmentType")) == "connector":
+            continue
         current_road = (
-            state.get("segmentId")
+            latest.get("segmentId")
+            or state.get("segmentId")
             or (route[0] if route else None)
         )
 
@@ -461,6 +472,7 @@ def run_cosimulation(config, carla_client, carla_tm):
         getattr(config, "metsr_road", []),
         route_graph,
         vehicles_per_road=getattr(config, "vehicles_per_road", 1),
+        vehicle_length=blueprint_geometry(carla_client.get_world()).length,
         start_vid=getattr(config, "start_vid", 0),
         min_hops=getattr(config, "reroute_min_hops", 8),
         verbose=getattr(config, "verbose", False),
@@ -471,6 +483,7 @@ def run_cosimulation(config, carla_client, carla_tm):
     world = carla_client.get_world()
     set_overlook_camera(world)
     state = CarlaCosimState()
+    physical_roads = set(route_graph)
     sim_minutes = 10
     total_ticks = int(sim_minutes * 60 / config.sim_step_size)
 
@@ -488,6 +501,7 @@ def run_cosimulation(config, carla_client, carla_tm):
                 release_ready_queue=bool(getattr(config, "metsr_road", [])),
                 verbose=getattr(config, "verbose", False),
             )
+            guide_carla_autopilot(metsr, carla_tm, state, physical_roads)
             manage_active_vehicle_routes(
                 metsr,
                 step_result,
@@ -514,13 +528,13 @@ def run_cosimulation(config, carla_client, carla_tm):
 
 if __name__ == "__main__":
     config = get_arguments(sys.argv[1:])
+    xodr = getattr(config, "xodr_file", None) or paired_xodr(config.network_file)
+    metsr_roads, carla_roads = get_all_roads(config.network_file, xodr)
     os.chdir("docker")
     os.system("docker-compose up -d")
     os.chdir("..")
 
     prepare_sim_dirs(config)
-
-    metsr_roads, carla_roads = get_all_roads(config.network_file)
 
     config.all_metsr_roads = metsr_roads
     config.metsr_road = configured_cosim_roads(config, metsr_roads)

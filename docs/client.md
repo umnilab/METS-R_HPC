@@ -37,6 +37,58 @@ print(client.query_tick() - before)
 Supplying a different configuration to `client.reset(config_json=...)`
 can restart the simulator. Use `client.terminate()` when the experiment ends.
 
+### Choose a vehicle position
+
+Use `pos_ref` to choose which point on the vehicle a coordinate describes.
+For a 4 m vehicle facing east on level ground with its front at `(10, 5)` in local meters,
+the three options give these positions.
+
+| `pos_ref` | Point | Example `(x, y)` |
+| --- | --- | --- |
+| `"frontBumper"` (default) | Front of the vehicle | `(10, 5)` |
+| `"center"` | Half a vehicle length behind the front | `(8, 5)` |
+| `"rearBumper"` | One vehicle length behind the front | `(6, 5)` |
+
+For example, read and reapply the center of a private vehicle already under
+co-simulation control. Use the same reference and coordinate system both ways.
+
+```python
+pose = client.query_vehicle(
+    222, private_veh=True, transform_coords=True, pos_ref="center"
+)["data"][0]
+client.teleport_cosim_vehicle(
+    222, x=pose["x"], y=pose["y"], z=pose["z"], bearing=pose["bearing"],
+    speed=pose["speed"], private_veh=True, transform_coords=True, pos_ref="center",
+)
+```
+
+Calls with explicit vehicle IDs accept a single reference or one per ID,
+such as `pos_ref=["center", "rearBumper"]`. Fleet queries use one reference
+for the entire result.
+
+| Methods | What changes with `pos_ref` |
+| --- | --- |
+| `query_vehicle`, `query_taxi`, `query_bus`, `query_vehicle_route` | Current and previous coordinates and `distanceToSegmentEnd`, when present |
+| `query_cosim_vehicle`, `query_boundary_vehicle` | Trail coordinates and segment distances. The boundary filter still uses the front bumper. |
+| `query_available_taxis`, `query_almost_finished_taxis`, `query_ride_hailing_snapshot`, `advance_and_snapshot` | Taxi coordinates. For snapshots, request `field_mask="coordinates"` or `include_details=True`. |
+| `initialize_cosim_vehicle`, `teleport_cosim_vehicle`, `teleport_digital_twin_vehicle` | Input coordinates or distance to segment end and corresponding response fields |
+| `set_cosim_road` | Distance reported for a vehicle blocking road takeover |
+| `dispatch_taxi` | Passing `pos_ref` explicitly requests coordinates in the dispatch response |
+
+HPC sends your coordinates, distances and `pos_ref` to METS-R SIM. SIM uses
+the vehicle's actual length, heading and, for native poses, road grade.
+It calculates the requested point before returning local coordinates or
+WGS84 longitude and latitude. Vehicle position records include `pos_ref`.
+For a digital-twin coordinate teleport, supply `bearing` in degrees clockwise
+from north or omit it to use the vehicle's current heading.
+
+The front bumper determines segment membership. Center and rear distances
+refer to the same segment end and may exceed the segment length while the
+vehicle straddles a boundary. Trip endpoints and route metrics stay unchanged.
+Use `query_vehicle` for the current pose. The `coordinateTrail` returned by
+co-simulation and boundary queries contains waypoints, which can differ from
+the current pose.
+
 ### Read routes and queues
 
 Use `client.query_vehicle_route(id=..., private_veh=...)` to retrieve

@@ -1,5 +1,6 @@
 """Query APIs for ride hailing."""
 
+from models._api_utils import _validate_pos_ref
 from utils.primitives import _as_list
 
 
@@ -26,31 +27,35 @@ class QueryRideHailingMixin:
             field_mask=None,
             include_details=False,
             future_supply_thresholds=None,
-            event_cursor=0):
+            event_cursor=0, *, pos_ref="frontBumper"):
         """Return a non-advancing, field-masked ride-hailing snapshot.
 
         Combines the current taxi, availability, and zone queries without
         advancing simulation. Use :meth:`advance_and_snapshot` for an atomic
-        step and snapshot.
+        step and snapshot. ``pos_ref`` selects "frontBumper" (default),
+        "center" or "rearBumper" for requested taxi coordinates.
         """
         fields = self._field_mask_set(field_mask, include_details=include_details)
         if taxi_ids is None:
+            _validate_pos_ref(pos_ref)
             fleet = self.query_taxi()
             taxi_ids = fleet.get("taxiIds", []) or []
-        elif not isinstance(taxi_ids, list):
-            taxi_ids = [taxi_ids]
         else:
-            taxi_ids = list(taxi_ids)
+            taxi_ids = _as_list(taxi_ids)
+            _validate_pos_ref(pos_ref, len(taxi_ids))
 
         if taxi_ids:
-            taxi_response = self.query_taxi(taxi_ids)
+            if "coordinates" in fields or "*" in fields:
+                taxi_response = self.query_taxi(taxi_ids, pos_ref=pos_ref)
+            else:
+                taxi_response = self.query_taxi(taxi_ids)
             raw_records = taxi_response.get("data", [])
         else:
             raw_records = []
         taxis = []
         masked_fields = (
             ("state", ("state",)),
-            ("coordinates", ("x", "y", "z")),
+            ("coordinates", ("x", "y", "z", "pos_ref")),
             ("currentZoneId", ("currentZoneId",)),
             ("destinationZoneId", ("destinationZoneId",)),
             ("remainingDistance", ("remainingDistance",)),

@@ -44,6 +44,22 @@ def records(response):
     return rows
 
 
+def exercise_positions(client, vehicle):
+    """Check three references for the same vehicle at a single tick."""
+    refs = ["frontBumper", "center", "rearBumper"]
+    ids = [vehicle["vehicleId"]] * len(refs)
+    poses = records(client.query_vehicle(ids, private_veh=True, pos_ref=refs))
+    routes = records(client.query_vehicle_route(ids, private_veh=True, pos_ref=refs))
+    assert vehicle["pos_ref"] == "frontBumper"
+    assert [row["pos_ref"] for row in poses] == refs
+    assert [row["pos_ref"] for row in routes] == refs
+    for fraction, pose, route in zip((0, 0.5, 1), poses, routes):
+        distance = vehicle["distanceToSegmentEnd"] + fraction * vehicle["vehicleLength"]
+        assert math.isclose(pose["distanceToSegmentEnd"], distance, abs_tol=1e-6)
+        assert math.isclose(route["distanceToSegmentEnd"], distance, abs_tol=1e-6)
+    return poses
+
+
 def exercise_visualization(client, config, report):
     """Receive and decode a real v9 frame through the client's WebSocket server."""
     vehicle = records(client.query_vehicle(900001, private_veh=True))[0]
@@ -173,6 +189,7 @@ def exercise(client, config, report):
     assert "roadIds" not in assigned
     report["vehicle"] = vehicle
     report["assigned_route"] = assigned
+    report["vehicle_positions"] = exercise_positions(client, vehicle)
     client.tick(20)
     active = client.query_active_roads()
     assert "roadIds" not in active and "connectorIds" not in active

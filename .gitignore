@@ -16,8 +16,16 @@ output/*
 /pretrained_weight/*
 !/pretrained_weight/.gitkeep
 /.local/alpamayo2-edge/
+/.local/map-tools/
 
 # Local TRACR research demos are retained outside version control.
 /demo/tracr_demos/
 /demo/security_demos/
 /demo/rl_pricing/
+
+# Local map preparation intermediates.
+/utils/**/.ipynb_checkpoints/
+/utils/map_preparation/*.osm
+/utils/map_preparation/*.net.xml
+/utils/map_preparation/transit_routes_links.json
+/utils/map_preparation/nyc/output/

@@ -16,6 +16,32 @@ def _batch_field_values(value, count, name, batch_name="vehID"):
     return [value] * count
 
 
+def _validate_pos_ref(value, count=None):
+    """Validate a single reference or a parallel list for an explicit ID batch."""
+    if count is not None and _is_sequence(value):
+        return [_validate_pos_ref(ref) for ref in _batch_field_values(value, count, "pos_ref", "IDs")]
+    if value not in (None, "frontBumper", "center", "rearBumper"):
+        raise ValueError("pos_ref must be frontBumper, center, or rearBumper")
+    return value
+
+
+def _set_pos_ref(message, pos_ref, count=None):
+    """Flat ID and fleet requests put pos_ref alongside their other options."""
+    if pos_ref not in (None, "frontBumper"):
+        message["pos_ref"] = _validate_pos_ref(pos_ref, count)
+
+
+def _set_vehicle_pos_refs(records, pos_ref):
+    """Attach one reference per vehicle in an object batch."""
+    refs = _validate_pos_ref(pos_ref, len(records))
+    if refs is None:
+        return
+    for i, record in enumerate(records):
+        ref = refs[i] if isinstance(refs, list) else refs
+        if ref is not None:
+            record["pos_ref"] = ref
+
+
 def _optional_vehicle_lengths(value, count, batch_name):
     """Broadcast and validate optional vehicle lengths in meters."""
     values = _batch_field_values(value, count, "length", batch_name=batch_name)

@@ -2,6 +2,7 @@
 
 from models._api_utils import (
     _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
+    _set_vehicle_pos_refs,
 )
 from utils.primitives import (
     _as_list,
@@ -21,7 +22,7 @@ class ControlTaxiMixin:
             reqID,
             origin_zone_id=None,
             include_state=False,
-            command_id=None):
+            command_id=None, *, pos_ref=None):
         """Dispatch taxi(s) to serve already-pending request(s).
 
         The METS-R SIM Control API separates request creation from dispatching.
@@ -34,7 +35,9 @@ class ControlTaxiMixin:
         ``parkingReservationReleased`` in each response record.
 
         ``origin_zone_id`` activates the indexed request lookup. ``include_state``
-        requests the taxi ``state`` field in the dispatch response. A
+        requests the taxi ``state`` field in the dispatch response. Set
+        ``pos_ref`` to "frontBumper", "center" or "rearBumper" to also
+        request coordinates for each dispatched taxi. A
         ``command_id`` is sent as stable retry metadata, but SIM f1818b2 does
         not deduplicate dispatch commands; exactly-once behavior is guaranteed
         only by :meth:`advance_and_snapshot`.
@@ -56,8 +59,12 @@ class ControlTaxiMixin:
             if zone_id is not None:
                 record["originZoneId"] = zone_id
             msg["data"].append(record)
-        if include_state:
-            msg["fieldMask"] = ["state"]
+        _set_vehicle_pos_refs(msg["data"], pos_ref)
+        fields = ["state"] if include_state else []
+        if pos_ref is not None:
+            fields.append("coordinates")
+        if fields:
+            msg["fields"] = fields
         res = self.send_receive_msg(
             msg,
             ignore_heartbeats=True,

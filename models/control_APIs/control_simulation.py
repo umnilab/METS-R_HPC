@@ -4,6 +4,7 @@ import math
 import time
 import uuid
 
+from models._api_utils import _set_pos_ref
 from utils.primitives import _as_list
 
 
@@ -218,11 +219,13 @@ class ControlSimulationMixin:
             event_cursor=0,
             command_id=None,
             starting_tick=None,
-            timeout_ms=None):
+            timeout_ms=None, *, pos_ref="frontBumper"):
         """Atomically advance and return a compact ride-hailing snapshot.
 
         The command ID is stable across retries, making the optimized control
         idempotent. Requires the simulator's ``advanceAndSnapshot`` endpoint.
+        ``pos_ref`` selects "frontBumper" (default), "center" or "rearBumper"
+        for taxi coordinates at the final tick.
         """
         number_of_ticks = int(number_of_ticks)
         if number_of_ticks < 1:
@@ -252,8 +255,9 @@ class ControlSimulationMixin:
             "eventCursor": max(0, int(event_cursor)),
             "timeoutMs": timeout_ms,
         }
+        _set_pos_ref(data, pos_ref, len(taxi_ids))
         if fields:
-            data["fieldMask"] = sorted(fields)
+            data["fields"] = sorted(fields)
         if include_details:
             data["includeDetails"] = True
         if thresholds:

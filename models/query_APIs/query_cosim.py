@@ -2,6 +2,8 @@
 
 import math
 
+from models._api_utils import _set_pos_ref
+
 
 class QueryCosimMixin:
     """Query APIs for cosim."""
@@ -13,7 +15,7 @@ class QueryCosimMixin:
         assert res["messageType"] == "coSimEnteringVehicleQueue", res["messageType"]
         return res
 
-    def query_cosim_vehicle(self):
+    def query_cosim_vehicle(self, *, pos_ref="frontBumper"):
         """Query vehicles currently owned by the external co-simulator.
 
         Returns vehicles currently owned by the external co-simulator on roads
@@ -29,13 +31,15 @@ class QueryCosimMixin:
                                       internal simulation ID,
               'isPrivate': <bool>  True  â†’ private vehicle (EV / GV)
                                    False â†’ public vehicle (taxi / bus),
-              'coordinateTrail': <list> recent coordinate history (up to 6 entries),
-                                   each entry is [x, y, z, bearing, speed],
+              'coordinateTrail': <list> up to 6 local coordinate samples,
+                                   [x, y] or [x, y, z, bearing, speed],
               'segmentId': <str>   physical or connector segment ID,
               'onConnector': <bool>,
               'laneIndex':    <int> compact lane index, or None on a connector
             }
 
+        ``pos_ref`` selects "frontBumper" (default), "center" or "rearBumper"
+        for trail points and the distance to the segment end.
         Connector occupancy ends when the vehicle leaves that segment. Native
         vehicles just beyond a controlled connector are returned separately by
         :meth:`query_boundary_vehicle` and remain under METS-R control.
@@ -46,11 +50,12 @@ class QueryCosimMixin:
             ``{'data': [...], 'messageType': 'coSimVehicle'}``
         """
         my_msg = {"messageType": "coSimVehicle"}
+        _set_pos_ref(my_msg, pos_ref)
         res = self.send_receive_msg(my_msg, ignore_heartbeats=True)
         assert res["messageType"] == "coSimVehicle", res["messageType"]
         return res
 
-    def query_boundary_vehicle(self, boundary_dist=6.0):
+    def query_boundary_vehicle(self, boundary_dist=6.0, *, pos_ref="frontBumper"):
         """Query native vehicles near exits of co-simulation connectors.
 
         Sends ``boundaryVehicle`` (the simulator's ``queryBoundaryVeh`` handler)
@@ -74,6 +79,9 @@ class QueryCosimMixin:
             Finite, non-negative entry-distance cutoff in meters. Zero returns
             no vehicles, including those exactly at entry. The client sends
             this value as the required ``boundaryDist`` field.
+        pos_ref : str
+            "frontBumper" (default), "center" or "rearBumper" for returned
+            positions. The simulator always filters on the front bumper.
 
         Returns
         -------
@@ -97,6 +105,7 @@ class QueryCosimMixin:
         if not math.isfinite(boundary_dist) or boundary_dist < 0.0:
             raise ValueError(error)
         msg = {"messageType": "boundaryVehicle", "boundaryDist": boundary_dist}
+        _set_pos_ref(msg, pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "boundaryVehicle", res["messageType"]
         return res

@@ -40,6 +40,12 @@ should print a positive count, even before the first simulator starts.
 The launcher pulls `ghcr.io/umnilab/mets-r_sim:java25` on each launch by
 default. Allow access to the registry and enough space for the image and run data.
 
+On Linux (including WSL), run Python as the user who owns the checkout.
+The Java 25 image defaults to `10001:10001`. The launcher passes your non-root
+UID and GID to Docker so the simulator can write logs and results in the run
+directory even with permissions set to `0755`. An explicit `--user` or `-u`
+in `docker_args` or `METSR_DOCKER_ARGS` takes precedence.
+
 ## Check the first run
 
 Run the [first example](https://github.com/umnilab/METS-R_HPC/blob/master/tutorials/first_run.py) from the repository root.
@@ -91,5 +97,6 @@ to change the network or number of simulations.
 | --- | --- |
 | Python cannot import `clients` or `utils` | Start in the repository root and select the kernel with the project dependencies. |
 | Docker cannot pull the image | Try `docker pull ghcr.io/umnilab/mets-r_sim:java25` to see the registry response. |
+| Docker starts but METS-R reports `Permission denied` writing logs or trajectories | Check that your account can write to `output/`. Remove any stale Docker user override and run `prepare_sim_dirs(config)` again to create a fresh directory. |
 | The client cannot connect | Check host networking and the selected port, then inspect `logs/mets_r.log` in the run directory printed by the notebook. |
 | The viewer cannot find a recording | Check that binary trajectory output is enabled and the simulation has written a manifest. See [visualization](visualization.md). |

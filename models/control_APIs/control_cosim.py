@@ -4,6 +4,7 @@ import math
 
 from models._api_utils import (
     _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
+    _set_pos_ref, _set_vehicle_pos_refs,
 )
 from utils.primitives import _as_list, _broadcast, _is_sequence
 
@@ -12,13 +13,14 @@ class ControlCosimMixin:
     """Control APIs for cosim."""
 
     # set the road for co-simulation
-    def set_cosim_road(self, roadID):
+    def set_cosim_road(self, roadID, *, pos_ref="frontBumper"):
         """Hand one or more roads from native simulation to co-simulation.
 
         The latest simulator validates every vehicle on a road before freezing
         native control. Per-road failures use ``status='error'``,
         ``errorCode='FREEZE_BLOCKED'``, and ``retryable``; the top-level status
         becomes ``partial``. Successful records include ``connectorIds``.
+        ``pos_ref`` selects the reference for a blocking vehicle's distance.
         Callers should inspect every returned ``data`` record before treating a
         road as externally controlled.
         """
@@ -28,6 +30,7 @@ class ControlCosimMixin:
               }
         for i in _as_list(roadID):
             msg['data'].append(i)
+        _set_pos_ref(msg, pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "setCoSimRoad", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
@@ -137,12 +140,13 @@ class ControlCosimMixin:
             private_veh = True,
             transform_coords = False,
             length = None,
-            segment_id = None, *,
+            segment_id = None, *, connector_path_id=None, pos_ref=None,
             vehicle_mass=None, battery_capacity=None, initial_soc=None,
             meters_per_kwh=None, energy_parameters=None):
         """Create private EVs directly at authoritative co-simulation poses.
 
-        The latest METS-R SIM map-matches each front-bumper pose against the
+        ``pos_ref`` selects "frontBumper" (default), "center" or "rearBumper".
+        METS-R SIM resolves the vehicle length and map-matches the front bumper against the
         controlled physical roads and intersection connectors. ``segment_id``
         is an optional physical-road or connector hint. ``destination_road_id``
         must be a physical METS-R road with a destination zone. The server rejects
@@ -174,16 +178,17 @@ class ControlCosimMixin:
             length, count, batch_name="vehicleId"
         )
         segment_ids = _batch_field_values(segment_id, count, "segment_id")
+        path_ids = _batch_field_values(connector_path_id, count, "connector_path_id")
         destination_ids = _batch_field_values(
             destination_road_id, count, "destination_road_id"
         )
 
         for (veh_id, x_value, y_value, z_value, bearing_value, speed_value,
              private_flag, transform_flag, vehicle_length, segment_hint,
-             destination_id) in zip(
+             destination_id, path_id) in zip(
                 veh_ids, xs, ys, zs, bearings, speeds, private_flags,
                 transform_flags, vehicle_lengths, segment_ids,
-                destination_ids):
+                destination_ids, path_ids):
             record = {
                 "vehicleId": veh_id,
                 "isPrivate": private_flag,
@@ -195,6 +200,10 @@ class ControlCosimMixin:
                 "transformCoordinates": transform_flag,
                 "destinationRoadId": destination_id,
             }
+            if path_id is not None:
+                if segment_hint is None:
+                    raise ValueError("connector_path_id requires segment_id")
+                record["connectorPathId"] = path_id
             if vehicle_length is not None:
                 record["vehicleLength"] = vehicle_length
             if segment_hint is not None:
@@ -208,6 +217,7 @@ class ControlCosimMixin:
         for record, values in zip(msg["data"], parameters):
             record.update(values)
 
+        _set_vehicle_pos_refs(msg["data"], pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "initializeCoSimVeh", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
@@ -227,34 +237,17 @@ class ControlCosimMixin:
             segment_id = None,
             lane_index = None,
             connector_path_id = None,
-            pose_only = False):
+            pose_only = False, *, pos_ref=None, segment_resolution=None):
         """Apply an authoritative external pose to a co-simulation vehicle.
 
-        Set ``pose_only=True`` to mirror a CARLA-authoritative pose without
-        imposing METS-R road, lane, or connector membership. This mode requires
-        finite coordinates, bearing, and speed, and cannot be combined with
-        segment, lane, or connector-path selectors. ``pose_only`` accepts a
-        boolean or one boolean per vehicle. False uses native segment matching.
+        ``pos_ref`` selects "frontBumper" (default), "center" or "rearBumper"
+        per vehicle. METS-R SIM uses each vehicle's own length. With segment_resolution set
+        to "routeProjection", METS-R projects the pose on its assigned route.
+        A miss retains membership. Stop writing poses after releasedFromCoSim.
 
-        A successful pose-only response keeps ``controlMode='cosim'`` and
-        ``releasedFromCoSim=False``, sets ``externalPoseAuthoritative=True``, and
-        reports ``shadowMatched``. Nullable segment/lane/path fields describe
-        only the best-effort native shadow, not external vehicle authority.
-
-        Without ``pose_only`` or ``segment_id``, METS-R map-matches only against co-simulation
-        roads and connectors. An explicit segment is authoritative.
-        ``lane_index`` selects a road lane and ``connector_path_id`` selects a
-        connector path; both require a segment and are mutually exclusive.
-
-        An explicit native segment releases a co-simulation-owned vehicle back
-        to METS-R. The response reports ``controlMode='native'`` and
-        ``releasedFromCoSim=True``; callers should then remove their external
-        actor.
-
-        The wire payload uses ``segmentId``,
-        ``laneIndex``, and ``connectorPathId``. Record failures use
-        ``status='error'`` with ``errorCode``; the top-level status may be
-        ``partial``.
+        By default a segment_id is authoritative ("explicit"). Omitting
+        it retains membership ("retain"). Only explicit updates can select
+        a lane_index or connector_path_id. Legacy pose_only remains supported.
         """
         msg = {
                 "messageType": "teleportCoSimVeh",
@@ -276,11 +269,12 @@ class ControlCosimMixin:
         connector_path_ids = _batch_field_values(
             connector_path_id, count, "connector_path_id"
         )
+        resolutions = _batch_field_values(segment_resolution, count, "segment_resolution")
         pose_only_flags = _batch_field_values(pose_only, count, "pose_only")
 
         for (veh_id, x_value, y_value, z_value, bearing_value, speed_value,
              private_flag, transform_flag, selected_segment,
-             selected_lane, selected_connector_path, pose_only_flag) in zip(
+             selected_lane, selected_connector_path, pose_only_flag, resolution) in zip(
                 veh_ids,
                 xs,
                 ys,
@@ -292,7 +286,7 @@ class ControlCosimMixin:
                 segment_ids,
                 lane_indices,
                 connector_path_ids,
-                pose_only_flags):
+                pose_only_flags, resolutions):
             record = {
                 "vehicleId": veh_id,
                 "x": x_value,
@@ -303,6 +297,11 @@ class ControlCosimMixin:
                 "isPrivate": private_flag,
                 "transformCoordinates": transform_flag,
             }
+            if resolution is not None:
+                allowed = ("explicit",) if selected_segment is not None else ("retain", "routeProjection")
+                if resolution not in allowed or (pose_only_flag and resolution != "retain"):
+                    raise ValueError("segment_resolution conflicts with segment_id or pose_only")
+                record["segmentResolution"] = resolution
             if not isinstance(pose_only_flag, bool):
                 raise ValueError("pose_only must be a boolean for each vehicle")
             if pose_only_flag:
@@ -338,6 +337,7 @@ class ControlCosimMixin:
             if selected_connector_path is not None:
                 record["connectorPathId"] = selected_connector_path
             msg["data"].append(record)
+        _set_vehicle_pos_refs(msg["data"], pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "teleportCoSimVeh", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
@@ -355,7 +355,7 @@ class ControlCosimMixin:
             transform_coords = False,
             z = None,
             connector_path_id = None,
-            position_type = None):
+            position_type = None, *, pos_ref=None, bearing=None):
         """Teleport digital-twin vehicles by segment distance or coordinates.
 
         Each record uses exactly one position mode. Coordinate mode takes
@@ -364,6 +364,10 @@ class ControlCosimMixin:
         ``distance_to_segment_end`` and optionally ``lane_index`` for a road or
         ``connector_path_id`` for a connector. Set ``position_type`` explicitly
         or let this client infer it from the supplied fields.
+
+        ``pos_ref`` selects "frontBumper" (default), "center" or "rearBumper"
+        for both modes. For coordinate conversion, supply the target ``bearing``
+        clockwise from north or let METS-R SIM use the vehicle's current bearing.
 
         The server rejects co-simulation targets, co-simulation-owned
         vehicles, invalid geometry, and overlapping placements. Record errors
@@ -394,12 +398,13 @@ class ControlCosimMixin:
         position_types = _batch_field_values(
             position_type, count, "position_type"
         )
+        bearings = _batch_field_values(bearing, count, "bearing")
 
         for (veh_id, segment, lane, distance, private_flag, x_value, y_value,
-             z_value, transform_flag, connector_path, requested_mode) in zip(
+             z_value, transform_flag, connector_path, requested_mode, heading) in zip(
                 veh_ids, segment_ids, lane_indices, distances, private_flags,
                 xs, ys, zs, transform_flags, connector_path_ids,
-                position_types):
+                position_types, bearings):
             if lane == -1:
                 lane = None
 
@@ -452,7 +457,11 @@ class ControlCosimMixin:
                 if z_value is not None:
                     record["z"] = z_value
                 record["transformCoordinates"] = transform_flag
+                if heading is not None:
+                    record["bearing"] = heading
             else:
+                if heading is not None:
+                    raise ValueError("bearing applies only to coordinate teleport")
                 if has_coordinates:
                     raise ValueError(
                         "segment digital-twin teleport cannot include x, y, or z"
@@ -478,6 +487,7 @@ class ControlCosimMixin:
                     record["connectorPathId"] = connector_path
 
             msg["data"].append(record)
+        _set_vehicle_pos_refs(msg["data"], pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "teleportDigitalTwinVeh", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]

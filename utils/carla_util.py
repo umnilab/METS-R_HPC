@@ -57,6 +57,10 @@ class CarlaCosimState:
       # Native mirrors are keyed by (visible ID, isPrivate): the two ID spaces
       # can overlap. These actors never send authoritative poses back to METS-R.
       boundary_vehicles: dict = field(default_factory=dict)
+      # Last native front and clearance still needed after each handoff.
+      clearing: dict = field(default_factory=dict)
+      route_points: dict = field(default_factory=dict)
+      guided_routes: dict = field(default_factory=dict)
 
 
 def set_overlook_camera(world, x=0.0, y=0.0, z=300.0, yaw=-90.0, pitch=-90.0):
@@ -107,58 +111,85 @@ def _road_id_matches(road_id, road_ids):
       return road_id in road_values or str(road_id) in road_values
 
 
-def _observed_route_segment_id(
-      world, actor, cosim_vehicle, known_cosim_segments=None
-):
-      """Resolve CARLA's current non-junction road to a known METS-R segment.
+@dataclass(frozen=True)
+class VehicleGeometry:
+      """Actor-local front at road level and the vehicle's actual length."""
+      x: float
+      y: float
+      length: float
 
-      CARLA's pose is authoritative while it owns the actor. We therefore send
-      the matching route segment on every teleport, including the first native
-      segment beyond the co-simulation area. METS-R uses that native segment as
-      the explicit release request. Restricting candidates to the reported
-      route/current segment or configured co-simulation set prevents an
-      unrelated nearby native CARLA road from causing control-mode flicker.
-      """
-      if not isinstance(cosim_vehicle, dict):
-            return None
+      @classmethod
+      def from_actor(cls, actor):
+            box = actor.bounding_box
+            direction = box.rotation.get_forward_vector()
+            return cls(box.location.x + direction.x * box.extent.x,
+                       box.location.y + direction.y * box.extent.x,
+                       2.0 * box.extent.x)
 
-      candidates = []
-      for segment_id in (
-            cosim_vehicle.get("segmentId"),
-            *(cosim_vehicle.get("segmentIds") or []),
-            *(known_cosim_segments or []),
-      ):
-            if segment_id not in (None, "") and str(segment_id) not in candidates:
-                  candidates.append(str(segment_id))
+      def local_front(self):
+            # Keep the base elevation, not the vertical centre of the box.
+            return carla.Location(self.x, self.y, 0.0)
 
-      try:
-            waypoint = world.get_map().get_waypoint(
-                  actor.get_location(),
-                  project_to_road=False,
-                  lane_type=carla.LaneType.Driving,
-            )
-            if waypoint is None or waypoint.is_junction:
-                  return None
-            waypoint_road = int(waypoint.road_id)
-            waypoint_lane = int(waypoint.lane_id)
-      except (AttributeError, TypeError, ValueError, RuntimeError):
-            return None
 
-      if waypoint_lane == 0:
-            return None
+_BLUEPRINT_GEOMETRY = {}
+PRIVATE_BLUEPRINT = "vehicle.audi.tt"
 
-      for candidate in candidates:
-            candidate_base = candidate.split("#", 1)[0]
-            is_negative = candidate_base.startswith("-")
-            numeric_base = candidate_base[1:] if is_negative else candidate_base
-            if not numeric_base.isdigit():
-                  continue
-            if int(numeric_base) != waypoint_road:
-                  continue
-            if is_negative != (waypoint_lane < 0):
-                  continue
-            return candidate
-      return None
+
+def blueprint_geometry(world, blueprint_id=PRIVATE_BLUEPRINT):
+      """Measure a blueprint once before seeding trips in a synchronous world."""
+      if blueprint_id not in _BLUEPRINT_GEOMETRY:
+            actor = next(iter(world.get_actors().filter(blueprint_id)), None)
+            if actor is not None:
+                  _BLUEPRINT_GEOMETRY[blueprint_id] = VehicleGeometry.from_actor(actor)
+            else:
+                  # CARLA exposes the bounding box on an actor, not its blueprint.
+                  # Use an isolated probe, removed before the next physics tick.
+                  blueprint = world.get_blueprint_library().find(blueprint_id)
+                  probe = world.try_spawn_actor(blueprint, carla.Transform(carla.Location(z=500.0)))
+                  if probe is None:
+                        raise RuntimeError(f"Cannot measure CARLA blueprint {blueprint_id}")
+                  try:
+                        _BLUEPRINT_GEOMETRY[blueprint_id] = VehicleGeometry.from_actor(probe)
+                  finally:
+                        probe.destroy()
+      return _BLUEPRINT_GEOMETRY[blueprint_id]
+
+
+def carla_front_location(actor, transform=None):
+      transform = actor.get_transform() if transform is None else transform
+      point = VehicleGeometry.from_actor(actor).local_front()
+      transform.transform(point)
+      return point
+
+
+def carla_transform_from_front(front, rotation, geometry):
+      """Invert the same full rotation, including grade, used for observations."""
+      offset = geometry.local_front()
+      carla.Transform(carla.Location(), rotation).transform(offset)
+      origin = carla.Location(front.x - offset.x, front.y - offset.y, front.z - offset.z)
+      return carla.Transform(origin, rotation)
+
+
+def carla_observation(actor, speed=None):
+      transform = actor.get_transform()
+      front = carla_front_location(actor, transform)
+      if speed is None:
+            velocity = actor.get_velocity()
+            speed = math.sqrt(velocity.x ** 2 + velocity.y ** 2 + velocity.z ** 2)
+      return dict(x=front.x, y=-front.y, z=front.z,
+                  bearing=carla_yaw_to_metsr_bearing(transform.rotation.yaw),
+                  speed=speed, pos_ref="frontBumper")
+
+
+def initialize_metsr_vehicle_from_carla(metsr, veh_id, actor, destination_road_id,
+                                        segment_id=None, connector_path_id=None):
+      """Create a METS-R trip from an existing CARLA vehicle in local metres."""
+      return metsr.initialize_cosim_vehicle(
+            vehID=veh_id, private_veh=True, destination_road_id=destination_road_id,
+            length=VehicleGeometry.from_actor(actor).length, transform_coords=True,
+            segment_id=segment_id, connector_path_id=connector_path_id,
+            **carla_observation(actor),
+      )
 
 
 def _transition_result(veh_id, status, record=None):
@@ -174,6 +205,9 @@ def _transition_result(veh_id, status, record=None):
                   "connectorPathId",
                   "internalEdgeIds",
                   "laneIndex",
+                  "pos_ref",
+                  "segmentResolution",
+                  "segmentRetained",
                   "segmentAuthoritative",
                   "segmentInferred",
                   "laneInferred",
@@ -227,7 +261,7 @@ def spawn_carla_vehicle(
       private_veh,
       vehicle_state,
       actor_store=None,
-      private_blueprint="vehicle.audi.tt",
+      private_blueprint=PRIVATE_BLUEPRINT,
       public_blueprint="vehicle.tesla.model3",
       autopilot=True,
       ignore_lights_percentage=100,
@@ -240,9 +274,13 @@ def spawn_carla_vehicle(
             vehicle_state["y"],
             z=vehicle_state.get("z", 0.0),
       )
-      spawn_point = carla.Transform(location, rotation)
       blueprint_id = private_blueprint if private_veh else public_blueprint
       blueprint = world.get_blueprint_library().find(blueprint_id)
+      geometry = _BLUEPRINT_GEOMETRY.get(blueprint_id)
+      if geometry is None:
+            length = float(vehicle_state.get("vehicleLength") or 0.0)
+            geometry = VehicleGeometry(length / 2, 0.0, length)
+      spawn_point = carla_transform_from_front(location, rotation, geometry)
       actor = world.try_spawn_actor(blueprint, spawn_point)
       if actor is None:
             if verbose:
@@ -253,11 +291,22 @@ def spawn_carla_vehicle(
                   )
             return None
 
+      actual = VehicleGeometry.from_actor(actor)
+      _BLUEPRINT_GEOMETRY[blueprint_id] = actual
+      if actual != geometry:
+            actor.set_transform(carla_transform_from_front(location, rotation, actual))
+      if verbose and vehicle_state.get("vehicleLength") and abs(
+                  actual.length - float(vehicle_state["vehicleLength"])) > 0.05:
+            print(f"Vehicle {veh_id} length differs between CARLA ({actual.length:.2f} m) "
+                  f"and METS-R ({vehicle_state['vehicleLength']} m). Front bumpers aligned.")
       if autopilot:
             actor.set_autopilot(True)
       if traffic_manager is not None and ignore_lights_percentage is not None:
             traffic_manager.ignore_lights_percentage(actor, ignore_lights_percentage)
-      actor.set_target_velocity(carla_velocity_vector(vehicle_state.get("speed", 0.0), yaw))
+      if autopilot:
+            actor.set_target_velocity(carla_velocity_vector(vehicle_state.get("speed", 0.0), yaw))
+      else:
+            actor.set_simulate_physics(False)
 
       if actor_store is not None:
             actor_store[veh_id] = actor
@@ -287,6 +336,7 @@ def destroy_tracked_carla_vehicle(state, veh_id):
 
       state.coord_maps.pop(veh_id, None)
       state.routes.pop(veh_id, None)
+      state.guided_routes.pop(veh_id, None)
       state.dest_roads.pop(veh_id, None)
       state.entered.pop(veh_id, None)
       state.waiting_vehicles.discard(veh_id)
@@ -304,7 +354,8 @@ def update_carla_vehicle_from_metsr(world, actor, vehicle_state):
             vehicle_state["y"],
             z=vehicle_state.get("z", 0.0),
       )
-      actor.set_transform(carla.Transform(location, rotation))
+      actor.set_transform(carla_transform_from_front(
+            location, rotation, VehicleGeometry.from_actor(actor)))
       return True
 
 
@@ -319,26 +370,9 @@ def teleport_metsr_vehicle_from_carla(
       lane_index=None,
       connector_path_id=None,
 ):
-      loc = actor.get_location()
-      bearing = carla_yaw_to_metsr_bearing(actor.get_transform().rotation.yaw)
-      if speed is None:
-            try:
-                  velocity = actor.get_velocity()
-                  speed = math.sqrt(
-                        velocity.x ** 2 + velocity.y ** 2 + velocity.z ** 2
-                  )
-            except (AttributeError, TypeError, RuntimeError):
-                  speed = 0.0
-      request = {
-            "vehID": veh_id,
-            "x": loc.x,
-            "y": -loc.y,
-            "z": loc.z,
-            "bearing": bearing,
-            "speed": speed,
-            "private_veh": private_veh,
-            "transform_coords": transform_coords,
-      }
+      request = dict(vehID=veh_id, private_veh=private_veh, transform_coords=transform_coords,
+                     segment_resolution="explicit" if segment_id is not None else "routeProjection",
+                     **carla_observation(actor, speed))
       if segment_id is not None:
             request["segment_id"] = segment_id
       if lane_index is not None:
@@ -361,7 +395,7 @@ def drive_actor_toward_metsr_waypoints(
       if actor is None or coord_map is None:
             return False
 
-      loc = actor.get_location()
+      loc = carla_front_location(actor)
       if coord_map:
             next_pos = coord_map[0]
             dist = get_distance(loc.x, loc.y, next_pos[0], -next_pos[1])
@@ -378,9 +412,9 @@ def drive_actor_toward_metsr_waypoints(
       rotation = carla.Rotation(pitch=0.0, yaw=yaw, roll=0.0)
       target_z = target[2] if len(target) > 2 else vehicle_state.get("z", 0.0)
       actor.set_transform(
-            carla.Transform(
+            carla_transform_from_front(
                   metsr_to_carla_location(world, target[0], target[1], z=target_z),
-                  rotation,
+                  rotation, VehicleGeometry.from_actor(actor),
             )
       )
       speed = max(float(vehicle_state.get("speed", 0.0)), min_speed)
@@ -474,7 +508,7 @@ def _sync_active_carla_vehicle(
 ):
       try:
             actor = state.active_vehicles[veh_id]
-            loc = actor.get_location()
+            loc = carla_front_location(actor)
       except RuntimeError:
             print(f"Vehicle {veh_id} removed by CARLA, re-adding it.")
             cached_state = {
@@ -505,7 +539,7 @@ def _sync_active_carla_vehicle(
             state.entered[veh_id] = cached_state["entered"]
             if cached_state["failure"] is not None:
                   state.transition_failures[veh_id] = cached_state["failure"]
-            loc = actor.get_location()
+            loc = carla_front_location(actor)
 
       terminal_failure = state.transition_failures.get(veh_id)
       if terminal_failure is not None:
@@ -513,16 +547,12 @@ def _sync_active_carla_vehicle(
                   veh_id, "METS_R_MIRROR_FAILED", terminal_failure
             )
 
-      segment_id = _observed_route_segment_id(
-            world, actor, cosim_vehicle, known_cosim_segments=metsr_roads
-      )
       teleport_response = teleport_metsr_vehicle_from_carla(
             metsr,
             veh_id,
             private_veh,
             actor,
             transform_coords=transform_coords,
-            segment_id=segment_id,
       )
       teleport_records = (
             teleport_response.get("data", [])
@@ -561,8 +591,34 @@ def _sync_active_carla_vehicle(
             result = _transition_result(
                   veh_id, "RELEASED_TO_METS_R", teleport_record
             )
+            # Keep a passive mirror until the rear clears, including when
+            # the new road is shorter than a vehicle. No more pose writes.
+            key = (veh_id, private_veh)
+            actor.set_autopilot(False)
+            actor.set_target_velocity(carla.Vector3D())
+            actor.set_simulate_physics(False)
+            state.active_vehicles.pop(veh_id)
             destroy_tracked_carla_vehicle(state, veh_id)
+            state.boundary_vehicles[key] = actor
+            length = max(VehicleGeometry.from_actor(actor).length,
+                         float(vehicle_state.get("vehicleLength") or 0.0))
+            state.clearing[key] = (loc.x, -loc.y, length)
             return result
+
+      if teleport_record.get("segmentResolution") == "routeProjection":
+            if not teleport_record.get("segmentInferred"):
+                  # A map miss is recoverable. Do not infer a destination,
+                  # change ownership or discard a route from a CARLA road ID.
+                  return _transition_result(veh_id, "UNMATCHED", teleport_record)
+            state.entered[veh_id] = True
+            destination = vehicle_state.get("destinationRoadId")
+            if (destination is not None and teleport_record.get("segmentId") == destination
+                        and teleport_record.get("distanceToSegmentEnd") == 0.0):
+                  response = metsr.reach_dest(vehID=veh_id, private_veh=private_veh)
+                  if str(response["data"][0].get("status")).lower() == "ok":
+                        destroy_tracked_carla_vehicle(state, veh_id)
+                        return _transition_result(veh_id, "REACHED_DEST", teleport_record)
+            return _transition_result(veh_id, "ACTIVE", teleport_record)
 
       on_carla_road = is_location_on_carla_roads(
             world, loc.x, loc.y, carla_roads
@@ -639,6 +695,11 @@ def sync_carla_boundary_vehicles(
             (record["vehicleId"], record["isPrivate"]): record
             for record in response.get("data", [])
       }
+      # The regular boundary query can omit connectors and very short
+      # downstream links. Continue following these actors across such links.
+      regular = set(vehicles_by_key)
+      for key in state.clearing:
+            vehicles_by_key.setdefault(key, {"vehicleId": key[0], "isPrivate": key[1]})
       for key in list(state.boundary_vehicles):
             if key not in vehicles_by_key:
                   actor = state.boundary_vehicles.pop(key)
@@ -660,12 +721,28 @@ def sync_carla_boundary_vehicles(
       vehicle_states = vehicle_response.get("data", [])
       if len(vehicle_states) != len(keys):
             raise RuntimeError("Incomplete vehicle response for native boundary mirrors")
+      mirrored_states = []
       for key, vehicle_state in zip(keys, vehicle_states):
             veh_id, private_veh = key
             if vehicle_state.get("status", "ok") != "ok" \
-                        or vehicle_state.get("onRoad") is False:
+                        or vehicle_state.get("onRoad") is False or vehicle_state.get("controlMode") == "cosim":
+                  state.clearing.pop(key, None)
+                  vehicles_by_key.pop(key)
                   destroy_carla_actor(state.boundary_vehicles.pop(key, None))
                   continue
+            if key in state.clearing:
+                  x, y, remaining = state.clearing[key]
+                  nx, ny = vehicle_state["x"], vehicle_state["y"]
+                  remaining -= math.hypot(nx - x, ny - y)
+                  if remaining > 0:
+                        state.clearing[key] = (nx, ny, remaining)
+                  else:
+                        state.clearing.pop(key)
+                        if key not in regular:
+                              vehicles_by_key.pop(key)
+                              destroy_carla_actor(state.boundary_vehicles.pop(key, None))
+                              continue
+            mirrored_states.append(vehicle_state)
             actor = state.boundary_vehicles.get(key)
             if actor is None and private_veh:
                   actor = state.display_vehicles.pop(veh_id, None)
@@ -695,8 +772,41 @@ def sync_carla_boundary_vehicles(
 
       return {
             "boundary_vehicles": list(vehicles_by_key.values()),
-            "boundary_vehicle_states": vehicle_states,
+            "boundary_vehicle_states": mirrored_states,
       }
+
+
+def guide_carla_autopilot(metsr, traffic_manager, state, physical_roads):
+      """Give demo autopilot the assigned turns, avoiding random junction choices."""
+      pending = {}
+      missing = set()
+      for veh_id, actor in state.active_vehicles.items():
+            route = tuple(state.routes.get(veh_id, ()))
+            previous = state.guided_routes.get(veh_id, ())
+            if not route or previous[-len(route):] == route:
+                  continue
+            # Skip the occupied segment and guide by downstream physical
+            # roads. CARLA remains responsible for steering and lane choice.
+            targets = [segment for segment in route[1:] if segment in physical_roads]
+            if targets:
+                  pending[veh_id] = (actor, route, targets)
+                  missing.update(r for r in targets if r not in state.route_points)
+      ids = sorted(missing)
+      for start in range(0, len(ids), 50):
+            response = metsr.query_centerline(id=ids[start:start+50], lane_index=0, transform_coords=True)
+            for row in response.get("data", []):
+                  line = row.get("centerline", [])
+                  if len(line) < 2:
+                        continue
+                  a, b = line[0], line[1]
+                  # Aim inside the receiving lane even on two-point shapes.
+                  fraction = min(0.5, 4.0 / max(0.01, math.dist(a, b)))
+                  x, y, z = [a[i] + fraction * (b[i]-a[i]) for i in range(3)]
+                  state.route_points[row["segmentId"]] = carla.Location(x, -y, z)
+      for veh_id, (actor, route, targets) in pending.items():
+            if all(r in state.route_points for r in targets):
+                  traffic_manager.set_path(actor, [state.route_points[r] for r in targets])
+                  state.guided_routes[veh_id] = route
 
 
 def step_carla_metsr_cosim(
@@ -789,6 +899,7 @@ def step_carla_metsr_cosim(
       ):
             # A boundary road may have become controlled since the last query.
             # Remove the native mirror before spawning an externally owned actor.
+            state.clearing.pop((cosim_id, private_flag), None)
             destroy_carla_actor(
                   state.boundary_vehicles.pop((cosim_id, private_flag), None)
             )
@@ -868,6 +979,7 @@ def step_carla_metsr_cosim(
                                           True,
                                           vehicle_state,
                                           actor_store=state.display_vehicles,
+                                          autopilot=False,
                                           verbose=verbose,
                                     )
                         elif veh_id in state.display_vehicles:

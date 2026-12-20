@@ -1,5 +1,6 @@
 # python >= 3.10
 networkx
+tqdm  # map preparation
 shapely
 psutil
 seaborn

@@ -92,6 +92,16 @@ class ClientLifecycleTests(unittest.TestCase):
         self.assertEqual(client.state, "connected")
         self.register.assert_called_once_with(client)
 
+    def test_vehicle_position_is_sent_in_one_request(self):
+        client = self.create()
+        self.socket.recv.return_value = json.dumps({
+            "messageType": "vehicle", "status": "ok", "data": [],
+        })
+        client.query_vehicle(7, pos_ref="rearBumper")
+        self.socket.send.assert_called_once()
+        request = json.loads(self.socket.send.call_args.args[0])
+        self.assertEqual(request["data"][0]["pos_ref"], "rearBumper")
+
     def test_ready_and_successful_query_do_not_wait_for_docker_log_diagnostics(self):
         with mock.patch.object(client_module, "read_fatal_simulator_error") as diagnostics:
             client = self.create(sim_folder="server-run")
@@ -598,7 +608,7 @@ class ClientAPITests(unittest.TestCase):
         self.assertEqual([entry["name"] for entry in catalog], public_names)
         entries = {entry["name"]: entry for entry in catalog}
         self.assertTrue(all(entry["description"].strip() for entry in catalog))
-        self.assertEqual(entries["query_taxi"]["signature"], "(id=None)")
+        self.assertEqual(entries["query_taxi"]["signature"], "(id=None, *, pos_ref='frontBumper')")
         self.assertEqual(entries["reposition_taxi"]["signature"], "(vehID, zoneID=None, roadID=None)")
         self.assertEqual(entries["query_bus"]["category"], "query")
         self.assertEqual(entries["query_bus"]["topic"], "public_vehicles")

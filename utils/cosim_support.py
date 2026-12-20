@@ -61,6 +61,8 @@ def _deps():
     from clients.VeinsClient import VeinsClient, build_bsm_records, build_mobility_records
     from utils.carla_util import (
         CarlaCosimState,
+        VehicleGeometry,
+        carla_transform_from_front,
         carla_velocity_vector,
         destroy_carla_actor,
         destroy_tracked_carla_vehicle,
@@ -4129,9 +4131,10 @@ def _stabilize_projection_vehicle(runtime, deps, veh_id, actor, vehicle_state):
         target_yaw,
         alpha=getattr(runtime, "projection_heading_smoothing", 0.35),
     )
-    transform = carla_module.Transform(
+    transform = deps["carla_transform_from_front"](
         location,
         carla_module.Rotation(pitch=0.0, yaw=float(yaw), roll=0.0),
+        deps["VehicleGeometry"].from_actor(actor),
     )
     try:
         _zero_projection_actor_motion(actor, carla_module)

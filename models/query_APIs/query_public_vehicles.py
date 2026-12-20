@@ -1,12 +1,13 @@
 """Query APIs for public vehicles."""
 
-
+from models._api_utils import _set_pos_ref
+from utils.primitives import _as_list
 
 
 class QueryPublicVehiclesMixin:
     """Query APIs for public vehicles."""
 
-    def query_taxi(self, id = None):
+    def query_taxi(self, id = None, *, pos_ref="frontBumper"):
         """Query the state of one or more e-taxis.
 
         Without ``id`` returns a fleet-level summary::
@@ -48,20 +49,19 @@ class QueryPublicVehiclesMixin:
         ----------
         id : int | list[int] | None
             Taxi ID(s) to query. Pass ``None`` to get the full fleet ID list.
+        pos_ref : str | list[str]
+            "frontBumper" (default), "center" or "rearBumper" per taxi.
         """
         my_msg = {"messageType": "taxi"}
         if id is not None:
-            my_msg['data'] = []
-            if not isinstance(id, list):
-                id = [id]
-            for i in id:
-                my_msg['data'].append(i)
+            my_msg["data"] = _as_list(id)
 
+        _set_pos_ref(my_msg, pos_ref, len(my_msg["data"]) if id is not None else None)
         res = self.send_receive_msg(my_msg, ignore_heartbeats=True)
         assert res["messageType"] == "taxi", res["messageType"]
         return res
 
-    def query_available_taxis(self, zoneID = None):
+    def query_available_taxis(self, zoneID = None, *, pos_ref="frontBumper"):
         """Query taxis currently available for dispatch.
 
         Without ``zoneID`` returns available taxis across all zones. With a
@@ -69,8 +69,10 @@ class QueryPublicVehiclesMixin:
 
         Each entry in ``data`` includes ``taxiId``, ``zoneId``, state,
         position, battery level, battery feasibility, and passenger count.
+        ``pos_ref`` selects "frontBumper" (default), "center" or "rearBumper".
         """
         msg = {"messageType": "availableTaxis"}
+        _set_pos_ref(msg, pos_ref)
         if zoneID is not None:
             msg["data"] = zoneID
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
@@ -81,14 +83,16 @@ class QueryPublicVehiclesMixin:
             self,
             distance_threshold_miles = None,
             distance_threshold_meters = None,
-            zoneID = None):
+            zoneID = None, *, pos_ref="frontBumper"):
         """Query occupied taxis expected to become available soon.
 
         The simulator filters to occupied taxis with one onboard request, no
         queued pickup requests, and remaining trip distance below the supplied
         threshold. A ``zoneID`` filter selects the request destination zone.
+        ``pos_ref`` selects "frontBumper" (default), "center" or "rearBumper".
         """
         msg = {"messageType": "almostFinishedTaxis"}
+        _set_pos_ref(msg, pos_ref)
         params = {}
         if distance_threshold_meters is not None:
             params["distanceThresholdMeters"] = distance_threshold_meters
@@ -102,7 +106,7 @@ class QueryPublicVehiclesMixin:
         assert res["messageType"] == "almostFinishedTaxis", res["messageType"]
         return res
 
-    def query_bus(self, id = None):
+    def query_bus(self, id = None, *, pos_ref="frontBumper"):
         """Query the state of one or more electric buses.
 
         Without ``id`` returns::
@@ -133,14 +137,13 @@ class QueryPublicVehiclesMixin:
         ----------
         id : int | list[int] | None
             Bus ID(s) to query. Pass ``None`` to get the full fleet ID list.
+        pos_ref : str | list[str]
+            "frontBumper" (default), "center" or "rearBumper" per bus.
         """
         my_msg = {"messageType": "bus"}
         if id is not None:
-            my_msg['data'] = []
-            if not isinstance(id, list):
-                id = [id]
-            for i in id:
-                my_msg['data'].append(i)
+            my_msg["data"] = _as_list(id)
+        _set_pos_ref(my_msg, pos_ref, len(my_msg["data"]) if id is not None else None)
         res = self.send_receive_msg(my_msg, ignore_heartbeats=True)
         assert res["messageType"] == "bus", res["messageType"]
         return res

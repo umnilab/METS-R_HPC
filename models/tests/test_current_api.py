@@ -62,7 +62,7 @@ class CurrentApiTests(unittest.TestCase):
         command = client.send_receive_msg.call_args.args[0]
         self.assertEqual(command["data"]["startTick"], 10)
         self.assertEqual(command["data"]["commandId"], "step-1")
-        self.assertEqual(command["data"]["fieldMask"], ["state"])
+        self.assertEqual(command["data"]["fields"], ["state"])
         response["replayed"] = True
         client.advance_and_snapshot(4, command_id="step-1", starting_tick=10)
         client._record_server_tick_time.assert_called_once()
