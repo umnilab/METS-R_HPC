@@ -584,7 +584,8 @@ bool sendAll(int fd, const std::string& data)
     const char* buffer = data.data();
     std::size_t remaining = data.size();
     while (remaining > 0) {
-        ssize_t written = ::send(fd, buffer, remaining, 0);
+        // Without this flag, a client that has gone ends the process (SIGPIPE).
+        ssize_t written = ::send(fd, buffer, remaining, MSG_NOSIGNAL);
         if (written < 0) {
             if (errno == EINTR) {
                 continue;
@@ -696,6 +697,7 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
     json handleRequest(const json& request);
     json submitSyncTick(const json& request);
     void drainPendingSyncRequests();
+    void releaseUnfinishedRequests();
     void startSyncWork(const std::shared_ptr<SyncWork>& work);
     void handleSyncTickBoundary(omnetpp::cMessage* message);
     void expireSyncWorkDeliveries(const std::shared_ptr<SyncWork>& work);
@@ -774,6 +776,9 @@ Define_Module(MetsrVeinsBridge);
 MetsrVeinsBridge::~MetsrVeinsBridge()
 {
     running = false;
+    // OMNeT++ skips finish() after a runtime error. The server thread can then
+    // still wait for the current tick, and joining it would never return.
+    releaseUnfinishedRequests();
     closeServerSocket();
     if (serverThread.joinable()) {
         serverThread.join();
@@ -1179,17 +1184,17 @@ json MetsrVeinsBridge::submitSyncTick(const json& request)
     work->tick = intValue(request, "tick", 0);
     work->request = request;
 
-    if (!running) {
-        return {
-            {"type", "sync_tick_result"},
-            {"request_id", work->requestId},
-            {"status", "error"},
-            {"message", "bridge is not running"},
-        };
-    }
-
     {
+        // Check under the lock, so that shutdown cannot miss this request.
         std::lock_guard<std::mutex> lock(pendingMutex);
+        if (!running) {
+            return {
+                {"type", "sync_tick_result"},
+                {"request_id", work->requestId},
+                {"status", "error"},
+                {"message", "bridge is not running"},
+            };
+        }
         pendingSyncRequests.push_back(work);
     }
 
@@ -1208,6 +1213,34 @@ void MetsrVeinsBridge::drainPendingSyncRequests()
 
     for (const auto& work : pending) {
         startSyncWork(work);
+    }
+}
+
+void MetsrVeinsBridge::releaseUnfinishedRequests()
+{
+    std::vector<std::shared_ptr<SyncWork>> unfinished(
+        activeSyncWorkSet.begin(),
+        activeSyncWorkSet.end());
+    {
+        std::lock_guard<std::mutex> lock(pendingMutex);
+        unfinished.insert(
+            unfinished.end(),
+            pendingSyncRequests.begin(),
+            pendingSyncRequests.end());
+        pendingSyncRequests.clear();
+    }
+    for (const auto& work : unfinished) {
+        {
+            std::lock_guard<std::mutex> lock(work->mutex);
+            work->response = {
+                {"type", "sync_tick_result"},
+                {"request_id", work->requestId},
+                {"status", "error"},
+                {"message", "OMNeT++ stopped before the tick was complete; see the sidecar output"},
+            };
+            work->done = true;
+        }
+        work->cv.notify_all();
     }
 }
 
@@ -2994,10 +3027,13 @@ void MetsrVeinsBridge::runAbstractEventBackend(
             receivers.insert(receiverId);
         }
         const int explicitReceiver = bsmReceiverId(message);
-        if (receivers.empty() && explicitReceiver > 0) {
+        // An explicitly empty list means nobody, as in the radio backends.
+        const bool hasExpectedReceiverList =
+            message.find("expected_receiver_ids") != message.end();
+        if (!hasExpectedReceiverList && explicitReceiver > 0) {
             receivers.insert(explicitReceiver);
         }
-        if (receivers.empty()) {
+        if (!hasExpectedReceiverList && explicitReceiver <= 0) {
             for (const auto& vehicle : vehicleById) {
                 if (vehicle.first != senderId) {
                     receivers.insert(vehicle.first);

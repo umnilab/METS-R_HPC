@@ -23,6 +23,9 @@ except ModuleNotFoundError:
     sys.modules.setdefault("websockets", websockets_module)
     sys.modules.setdefault("websockets.sync", sync_module)
     sys.modules.setdefault("websockets.sync.client", socket_module)
+    InvalidMessage = None
+else:
+    from websockets.exceptions import InvalidMessage
 
 client_module = importlib.import_module("clients.METSRClient")
 visualization_module = importlib.import_module("utils.visualization.client")
@@ -48,6 +51,11 @@ class ClientLifecycleTests(unittest.TestCase):
         output = mock.patch("builtins.print")
         output.start()
         self.addCleanup(output.stop)
+
+    def start(self, patcher):
+        # TestCase.enterContext needs Python 3.11.
+        self.addCleanup(patcher.stop)
+        return patcher.start()
 
     def create(self, **kwargs):
         client = METSRClient("localhost", 4000, **kwargs)
@@ -178,6 +186,28 @@ class ClientLifecycleTests(unittest.TestCase):
         sleep.assert_called_once_with(0)
         self.socket.recv.assert_called_once()
         self.register.assert_called_once_with(client)
+
+    @unittest.skipUnless(InvalidMessage, "Requires websockets")
+    def test_failed_handshake_is_retried_but_programming_errors_are_not(self):
+        # Docker accepts connections on a published port before METS-R listens.
+        self.connect.side_effect = [InvalidMessage("no valid HTTP response"), self.socket]
+        client = self.create(connection_retry_interval=0)
+        self.assertEqual(self.connect.call_count, 2)
+        self.assertIs(client.ws, self.socket)
+        self.connect.side_effect = TypeError("unexpected keyword argument")
+        with self.assertRaisesRegex(TypeError, "unexpected keyword"):
+            self.create(connection_retry_interval=0)
+        self.assertEqual(self.connect.call_count, 3)
+
+    def test_fatal_simulator_error_ends_the_connection_attempts(self):
+        self.connect.side_effect = OSError("connection refused")
+        with mock.patch.object(
+                client_module, "read_fatal_simulator_error",
+                return_value="Unknown CAR_FOLLOWING_MODEL 'KRAUS'"):
+            with self.assertRaisesRegex(RuntimeError, "KRAUS"):
+                self.create(sim_folder="server-run", max_connection_wait=1)
+        self.connect.assert_called_once()
+        self.register.assert_not_called()
 
     def test_reconnect_clears_connection_caches_and_waits_for_new_readiness(self):
         client = self.create()
@@ -397,10 +427,10 @@ class ClientLifecycleTests(unittest.TestCase):
         expected.update(supplied)
         server_module = types.ModuleType("websockets.sync.server")
         server_module.serve = mock.Mock(return_value=mock.Mock())
-        self.enterContext(mock.patch.dict(sys.modules, {server_module.__name__: server_module}))
-        thread = self.enterContext(mock.patch.object(visualization_module.threading, "Thread"))
-        self.enterContext(mock.patch.object(client, "_wait_for_viz_stream_server"))
-        roads = self.enterContext(mock.patch.object(client, "query_road", return_value={"roadIds": ["r1"]}))
+        self.start(mock.patch.dict(sys.modules, {server_module.__name__: server_module}))
+        thread = self.start(mock.patch.object(visualization_module.threading, "Thread"))
+        self.start(mock.patch.object(client, "_wait_for_viz_stream_server"))
+        roads = self.start(mock.patch.object(client, "query_road", return_value={"roadIds": ["r1"]}))
         self.addCleanup(client.stop_viz_stream)
 
         result = client.start_viz(**supplied)
@@ -427,15 +457,15 @@ class ClientLifecycleTests(unittest.TestCase):
             for name, parameter in inspect.signature(client.start_offline_viz).parameters.items()
         }
         expected.update(supplied)
-        latest = self.enterContext(mock.patch.object(
+        latest = self.start(mock.patch.object(
             client, "latest_trajectory_output_dir", return_value="saved-trajectory",
         ))
-        self.enterContext(mock.patch.object(visualization_module, "_trajectory_format_name", return_value="binary"))
-        server = self.enterContext(mock.patch.object(
+        self.start(mock.patch.object(visualization_module, "_trajectory_format_name", return_value="binary"))
+        server = self.start(mock.patch.object(
             visualization_module, "run_visualization_server", return_value=(mock.Mock(), mock.Mock()),
         ))
-        self.enterContext(mock.patch.object(visualization_module, "stop_visualization_server"))
-        probe = self.enterContext(mock.patch.object(visualization_module.socket, "create_connection"))
+        self.start(mock.patch.object(visualization_module, "stop_visualization_server"))
+        probe = self.start(mock.patch.object(visualization_module.socket, "create_connection"))
         self.addCleanup(client.stop_offline_viz)
 
         result = client.start_offline_viz(**supplied)

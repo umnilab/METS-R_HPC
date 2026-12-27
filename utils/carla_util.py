@@ -38,6 +38,17 @@ def open_carla(config):
       return client, tm
 
 
+def release_carla(client, traffic_manager=None):
+      """Leave synchronous mode, or the CARLA server waits for ticks which never come."""
+      if traffic_manager is not None:
+            traffic_manager.set_synchronous_mode(False)
+      world = client.get_world()
+      settings = world.get_settings()
+      settings.synchronous_mode = False
+      settings.fixed_delta_seconds = None
+      world.apply_settings(settings)
+
+
 def snap_to_ground(world, location, z_offset=0.5):
       waypoint = world.get_map().get_waypoint(location)
       location.z = waypoint.transform.location.z + z_offset
@@ -46,6 +57,8 @@ def snap_to_ground(world, location, z_offset=0.5):
 
 @dataclass
 class CarlaCosimState:
+      # These stores are keyed by visible vehicle ID. If a private and a public
+      # vehicle share an ID, the later one uses (ID, isPrivate); see _vehicle_key.
       active_vehicles: dict = field(default_factory=dict)
       display_vehicles: dict = field(default_factory=dict)
       coord_maps: dict = field(default_factory=dict)
@@ -61,6 +74,25 @@ class CarlaCosimState:
       clearing: dict = field(default_factory=dict)
       route_points: dict = field(default_factory=dict)
       guided_routes: dict = field(default_factory=dict)
+      # isPrivate of the vehicle which holds each visible ID as its key.
+      id_spaces: dict = field(default_factory=dict)
+      # Queued vehicles which do not fit any lane of their origin road.
+      refused_entries: set = field(default_factory=set)
+
+
+def _vehicle_key(state, veh_id, private_veh):
+      """Return the store key of a vehicle, keeping equal private and public IDs apart."""
+      qualified = (veh_id, private_veh)
+      if qualified in state.active_vehicles or qualified in state.display_vehicles \
+                  or state.id_spaces.get(veh_id, private_veh) != private_veh:
+            return qualified
+      return veh_id
+
+
+def _track_vehicle(state, store, key, private_veh, actor):
+      store[key] = actor
+      if not isinstance(key, tuple):
+            state.id_spaces[key] = private_veh
 
 
 def set_overlook_camera(world, x=0.0, y=0.0, z=300.0, yaw=-90.0, pitch=-90.0):
@@ -341,6 +373,7 @@ def destroy_tracked_carla_vehicle(state, veh_id):
       state.entered.pop(veh_id, None)
       state.waiting_vehicles.discard(veh_id)
       state.transition_failures.pop(veh_id, None)
+      state.id_spaces.pop(veh_id, None)
       return destroyed
 
 
@@ -446,11 +479,23 @@ def resume_carla_vehicle(actor):
 
 
 def configure_metsr_cosim_roads(metsr, metsr_roads):
+      """Hand roads to co-simulation. Report and return the ones METS-R refused."""
+      refused = []
       for road in metsr_roads or []:
-            metsr.set_cosim_road(road)
+            for record in metsr.set_cosim_road(road).get("data", []):
+                  if str(record.get("status")).lower() != "ok":
+                        refused.append(record)
+                        print(f"METS-R kept control of road {road}: "
+                              f"{record.get('message') or 'road not found'}")
+      return refused
 
 
-def release_ready_cosim_vehicles_from_queue(metsr, verbose=False):
+def release_ready_cosim_vehicles_from_queue(metsr, verbose=False, refused=None):
+      """Admit queued vehicles whose departure tick has come.
+
+      ``refused`` is a set shared by repeated calls. Vehicles which no lane of
+      their road can take (``retryable=False``) are added and not sent again.
+      """
       if not hasattr(metsr, "query_cosim_entering_vehicle_queue"):
             return []
 
@@ -458,6 +503,7 @@ def release_ready_cosim_vehicles_from_queue(metsr, verbose=False):
       tick = response.get("tick")
       queues = response.get("data", [])
       requests = []
+      keys = []
       for road_queue in queues:
             road_id = road_queue.get("segmentId")
             entries = road_queue.get("queue", [])
@@ -478,16 +524,24 @@ def release_ready_cosim_vehicles_from_queue(metsr, verbose=False):
                         request["isPrivate"] = private_veh
                   if road_id is not None:
                         request["roadId"] = road_id
-                  if request:
+                  key = (veh_id, internal_id, private_veh, road_id, departure)
+                  if request and key not in (refused or ()):
                         requests.append(request)
+                        keys.append(key)
 
       if not requests:
             return []
 
       response = metsr.enter_road_from_queue(requests=requests)
+      records = response.get("data", requests)
       if verbose:
-            print(f"Released {len(requests)} ready vehicle(s) from co-sim entering queues.")
-      return response.get("data", requests)
+            released = sum(str(record.get("status")).lower() == "ok" for record in records)
+            print(f"Released {released} of {len(requests)} ready vehicle(s) from co-sim entering queues.")
+      for key, record in zip(keys, records):
+            if refused is not None and record.get("retryable") is False:
+                  refused.add(key)
+                  print(f"Vehicle {key[0]} cannot enter road {key[3]}: {record.get('message')}")
+      return records
 
 
 def _sync_active_carla_vehicle(
@@ -506,42 +560,43 @@ def _sync_active_carla_vehicle(
       verbose=False,
       cosim_vehicle=None,
 ):
+      key = _vehicle_key(state, veh_id, private_veh)
       try:
-            actor = state.active_vehicles[veh_id]
+            actor = state.active_vehicles[key]
             loc = carla_front_location(actor)
       except RuntimeError:
             print(f"Vehicle {veh_id} removed by CARLA, re-adding it.")
             cached_state = {
-                  "coord_map": state.coord_maps.get(veh_id),
-                  "route": state.routes.get(veh_id),
-                  "dest_road": state.dest_roads.get(veh_id),
-                  "entered": state.entered.get(veh_id, False),
-                  "failure": state.transition_failures.get(veh_id),
+                  "coord_map": state.coord_maps.get(key),
+                  "route": state.routes.get(key),
+                  "dest_road": state.dest_roads.get(key),
+                  "entered": state.entered.get(key, False),
+                  "failure": state.transition_failures.get(key),
             }
-            destroy_tracked_carla_vehicle(state, veh_id)
+            destroy_tracked_carla_vehicle(state, key)
             actor = spawn_carla_vehicle(
                   world,
                   traffic_manager,
                   veh_id,
                   private_veh,
                   vehicle_state,
-                  actor_store=state.active_vehicles,
                   verbose=verbose,
             )
             if actor is None:
                   return {"vehID": veh_id, "STATUS": "SPAWN_FAILED"}
+            _track_vehicle(state, state.active_vehicles, key, private_veh, actor)
             if cached_state["coord_map"] is not None:
-                  state.coord_maps[veh_id] = cached_state["coord_map"]
+                  state.coord_maps[key] = cached_state["coord_map"]
             if cached_state["route"] is not None:
-                  state.routes[veh_id] = cached_state["route"]
+                  state.routes[key] = cached_state["route"]
             if cached_state["dest_road"] is not None:
-                  state.dest_roads[veh_id] = cached_state["dest_road"]
-            state.entered[veh_id] = cached_state["entered"]
+                  state.dest_roads[key] = cached_state["dest_road"]
+            state.entered[key] = cached_state["entered"]
             if cached_state["failure"] is not None:
-                  state.transition_failures[veh_id] = cached_state["failure"]
+                  state.transition_failures[key] = cached_state["failure"]
             loc = carla_front_location(actor)
 
-      terminal_failure = state.transition_failures.get(veh_id)
+      terminal_failure = state.transition_failures.get(key)
       if terminal_failure is not None:
             return _transition_result(
                   veh_id, "METS_R_MIRROR_FAILED", terminal_failure
@@ -573,14 +628,14 @@ def _sync_active_carla_vehicle(
       teleport_status = str(teleport_record.get("status", "error")).lower()
       if teleport_status != "ok":
             stop_carla_vehicle(actor)
-            state.transition_failures[veh_id] = dict(teleport_record)
+            state.transition_failures[key] = dict(teleport_record)
             return _transition_result(
                   veh_id, "METS_R_MIRROR_FAILED", teleport_record
             )
 
-      state.transition_failures.pop(veh_id, None)
-      if veh_id in state.waiting_vehicles:
-            state.waiting_vehicles.discard(veh_id)
+      state.transition_failures.pop(key, None)
+      if key in state.waiting_vehicles:
+            state.waiting_vehicles.discard(key)
             resume_carla_vehicle(actor)
 
       control_mode = str(teleport_record.get("controlMode", "cosim")).lower()
@@ -593,16 +648,15 @@ def _sync_active_carla_vehicle(
             )
             # Keep a passive mirror until the rear clears, including when
             # the new road is shorter than a vehicle. No more pose writes.
-            key = (veh_id, private_veh)
             actor.set_autopilot(False)
             actor.set_target_velocity(carla.Vector3D())
             actor.set_simulate_physics(False)
-            state.active_vehicles.pop(veh_id)
-            destroy_tracked_carla_vehicle(state, veh_id)
-            state.boundary_vehicles[key] = actor
+            state.active_vehicles.pop(key)
+            destroy_tracked_carla_vehicle(state, key)
+            state.boundary_vehicles[veh_id, private_veh] = actor
             length = max(VehicleGeometry.from_actor(actor).length,
                          float(vehicle_state.get("vehicleLength") or 0.0))
-            state.clearing[key] = (loc.x, -loc.y, length)
+            state.clearing[veh_id, private_veh] = (loc.x, -loc.y, length)
             return result
 
       if teleport_record.get("segmentResolution") == "routeProjection":
@@ -610,13 +664,13 @@ def _sync_active_carla_vehicle(
                   # A map miss is recoverable. Do not infer a destination,
                   # change ownership or discard a route from a CARLA road ID.
                   return _transition_result(veh_id, "UNMATCHED", teleport_record)
-            state.entered[veh_id] = True
+            state.entered[key] = True
             destination = vehicle_state.get("destinationRoadId")
             if (destination is not None and teleport_record.get("segmentId") == destination
                         and teleport_record.get("distanceToSegmentEnd") == 0.0):
                   response = metsr.reach_dest(vehID=veh_id, private_veh=private_veh)
                   if str(response["data"][0].get("status")).lower() == "ok":
-                        destroy_tracked_carla_vehicle(state, veh_id)
+                        destroy_tracked_carla_vehicle(state, key)
                         return _transition_result(veh_id, "REACHED_DEST", teleport_record)
             return _transition_result(veh_id, "ACTIVE", teleport_record)
 
@@ -625,12 +679,12 @@ def _sync_active_carla_vehicle(
       )
 
       if on_carla_road:
-            if not state.entered.get(veh_id, False):
-                  state.entered[veh_id] = True
+            if not state.entered.get(key, False):
+                  state.entered[key] = True
             return _transition_result(veh_id, "ACTIVE", teleport_record)
 
-      if not state.entered.get(veh_id, False):
-            coord_map = state.coord_maps.get(veh_id, [])
+      if not state.entered.get(key, False):
+            coord_map = state.coord_maps.get(key, [])
             if drive_actor_toward_metsr_waypoints(
                   world,
                   actor,
@@ -650,12 +704,12 @@ def _sync_active_carla_vehicle(
             assert str(success).lower() == "ok", (
                   f"Vehicle {veh_id} failed to reach destination."
             )
-            destroy_tracked_carla_vehicle(state, veh_id)
+            destroy_tracked_carla_vehicle(state, key)
             return _transition_result(
                   veh_id, "FAILED_TO_ENTER", teleport_record
             )
 
-      if _road_id_matches(state.dest_roads.get(veh_id), metsr_roads):
+      if _road_id_matches(state.dest_roads.get(key), metsr_roads):
             response = metsr.reach_dest(vehID=veh_id, private_veh=private_veh)
             record = response.get("data", [])[0]
             success = record.get("status")
@@ -663,7 +717,7 @@ def _sync_active_carla_vehicle(
                   f"Vehicle {veh_id} failed to reach destination."
             )
             print(f"Vehicle {veh_id} reached destination.")
-            destroy_tracked_carla_vehicle(state, veh_id)
+            destroy_tracked_carla_vehicle(state, key)
             return _transition_result(veh_id, "REACHED_DEST", teleport_record)
 
       # Do not infer a release from a local map boundary. Keep CARLA
@@ -704,8 +758,9 @@ def sync_carla_boundary_vehicles(
             if key not in vehicles_by_key:
                   actor = state.boundary_vehicles.pop(key)
                   veh_id, private_veh = key
-                  if display_all and private_veh and veh_id not in state.display_vehicles:
-                        state.display_vehicles[veh_id] = actor
+                  display_key = _vehicle_key(state, veh_id, private_veh)
+                  if display_all and private_veh and display_key not in state.display_vehicles:
+                        _track_vehicle(state, state.display_vehicles, display_key, True, actor)
                   else:
                         destroy_carla_actor(actor)
 
@@ -745,7 +800,7 @@ def sync_carla_boundary_vehicles(
             mirrored_states.append(vehicle_state)
             actor = state.boundary_vehicles.get(key)
             if actor is None and private_veh:
-                  actor = state.display_vehicles.pop(veh_id, None)
+                  actor = state.display_vehicles.pop(_vehicle_key(state, veh_id, True), None)
             if actor is not None:
                   try:
                         update_carla_vehicle_from_metsr(world, actor, vehicle_state)
@@ -848,7 +903,8 @@ def step_carla_metsr_cosim(
 
       results = []
       if release_ready_queue:
-            release_ready_cosim_vehicles_from_queue(metsr, verbose=verbose)
+            release_ready_cosim_vehicles_from_queue(
+                  metsr, verbose=verbose, refused=state.refused_entries)
 
       metsr.tick(
             wait_forever=metsr_wait_forever,
@@ -858,7 +914,8 @@ def step_carla_metsr_cosim(
       )
 
       if release_ready_queue:
-            release_ready_cosim_vehicles_from_queue(metsr, verbose=verbose)
+            release_ready_cosim_vehicles_from_queue(
+                  metsr, verbose=verbose, refused=state.refused_entries)
 
       cosim_response = metsr.query_cosim_vehicle()
       cosim_vehicles = cosim_response.get("data", [])
@@ -903,12 +960,13 @@ def step_carla_metsr_cosim(
             destroy_carla_actor(
                   state.boundary_vehicles.pop((cosim_id, private_flag), None)
             )
-            if cosim_id in state.active_vehicles:
+            key = _vehicle_key(state, cosim_id, private_flag)
+            if key in state.active_vehicles:
                   route = cosim_vehicle.get(
                         "segmentIds"
                   )
                   if route is not None:
-                        state.routes[cosim_id] = route
+                        state.routes[key] = route
 
                   results.append(_sync_active_carla_vehicle(
                         metsr,
@@ -929,27 +987,27 @@ def step_carla_metsr_cosim(
                   continue
 
             if vehicle_state.get("state", 0) > 0:
-                  if cosim_id in state.display_vehicles:
-                        destroy_tracked_carla_vehicle(state, cosim_id)
+                  if key in state.display_vehicles:
+                        destroy_tracked_carla_vehicle(state, key)
                   actor = spawn_carla_vehicle(
                         world,
                         traffic_manager,
                         cosim_id,
                         private_flag,
                         vehicle_state,
-                        actor_store=state.active_vehicles,
                         verbose=verbose,
                   )
                   if actor is not None:
+                        _track_vehicle(state, state.active_vehicles, key, private_flag, actor)
                         route = cosim_vehicle.get(
                               "segmentIds", []
                         )
-                        state.coord_maps[cosim_id] = cosim_vehicle.get(
+                        state.coord_maps[key] = cosim_vehicle.get(
                               "coordinateTrail", []
                         )
-                        state.routes[cosim_id] = route
-                        state.dest_roads[cosim_id] = route[-1] if route else None
-                        state.entered[cosim_id] = False
+                        state.routes[key] = route
+                        state.dest_roads[key] = route[-1] if route else None
+                        state.entered[key] = False
                         results.append({"vehID": cosim_id, "STATUS": "SPAWNED"})
 
       if display_all:
@@ -970,27 +1028,29 @@ def step_carla_metsr_cosim(
                   for veh_id, vehicle_state in zip(batch_ids, batch_states):
                         if (veh_id, True) in state.boundary_vehicles:
                               continue
-                        if veh_id not in state.active_vehicles and veh_id not in state.display_vehicles:
+                        key = _vehicle_key(state, veh_id, True)
+                        if key not in state.active_vehicles and key not in state.display_vehicles:
                               if vehicle_state.get("state", 0) > 0:
-                                    spawn_carla_vehicle(
+                                    actor = spawn_carla_vehicle(
                                           world,
                                           traffic_manager,
                                           veh_id,
                                           True,
                                           vehicle_state,
-                                          actor_store=state.display_vehicles,
                                           autopilot=False,
                                           verbose=verbose,
                                     )
-                        elif veh_id in state.display_vehicles:
+                                    if actor is not None:
+                                          _track_vehicle(state, state.display_vehicles, key, True, actor)
+                        elif key in state.display_vehicles:
                               if vehicle_state.get("state", 0) > 0:
                                     update_carla_vehicle_from_metsr(
                                           world,
-                                          state.display_vehicles.get(veh_id),
+                                          state.display_vehicles.get(key),
                                           vehicle_state,
                                     )
                               else:
-                                    destroy_tracked_carla_vehicle(state, veh_id)
+                                    destroy_tracked_carla_vehicle(state, key)
 
       return {
             "state": state,

@@ -569,7 +569,7 @@ class RunRuntime(StopSignControllerRuntime):
                     render()
                 self.render_error = ""
             except Exception as exc:
-                self.render_error = str(exc).splitlines()[0]
+                self.render_error = (str(exc) or type(exc).__name__).splitlines()[0]
         if self.stats.steps % self.args.camera_every == 0:
             self._update_camera(actor)
         if self.stats.steps % self.args.dashboard_every == 0:

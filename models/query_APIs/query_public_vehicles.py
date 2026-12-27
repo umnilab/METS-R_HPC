@@ -19,20 +19,19 @@ class QueryPublicVehiclesMixin:
             {
               'taxiId':   <int>   internal vehicle ID,
               'state':    <int>   operational state:
-                                   0 = PARKING        â€“ parked at a zone, waiting for a request
-                                   1 = OCCUPIED_TRIP  â€“ carrying passenger(s) to drop-off
-                                   2 = INACCESSIBLE_RELOCATION_TRIP â€“ repositioning, not assignable
-                                   4 = CHARGING_TRIP  â€“ heading to a charging station
-                                   5 = CRUISING_TRIP  â€“ cruising without a passenger
-                                   6 = PICKUP_TRIP    â€“ en-route to pick up a passenger
-                                   7 = ACCESSIBLE_RELOCATION_TRIP â€“ repositioning but still assignable
-                                   -1 = NONE_OF_THE_ABOVE â€“ not on network, idle, or in an unrecognized state
+                                   0 = PARKING        – parked at a zone, waiting for a request
+                                   1 = OCCUPIED_TRIP  – carrying passenger(s) to drop-off
+                                   2 = INACCESSIBLE_RELOCATION_TRIP – repositioning, not assignable
+                                   4 = CHARGING_TRIP  – heading to a charging station
+                                   5 = CRUISING_TRIP  – cruising without a passenger
+                                   6 = PICKUP_TRIP    – en-route to pick up a passenger
+                                   -1 = NONE_OF_THE_ABOVE – not on network, idle, or in an unrecognized state
               'x':        <float> SIM/internal x coordinate,
               'y':        <float> SIM/internal y coordinate,
               'z':        <float> elevation,
               'originZoneId': <int> current origin zone ID,
               'destinationZoneId': <int> current destination zone ID
-                                  (negative â†’ heading to a charging station),
+                                  (negative → heading to a charging station),
               'passengerCount': <int> number of passengers currently on board,
               'remainingDistance': <float> connector-inclusive remaining
                                            active-trip distance in meters,
@@ -130,8 +129,7 @@ class QueryPublicVehiclesMixin:
         -----
         Bus trip states are the same integer codes as other vehicles
         (see :meth:`query_vehicle`). During normal operation buses use
-        ``BUS_TRIP (3)``, ``CHARGING_TRIP (4)``, and
-        ``CHARGING_RETURN_TRIP (9)``.
+        ``BUS_TRIP (3)`` and ``CHARGING_TRIP (4)``.
 
         Parameters
         ----------

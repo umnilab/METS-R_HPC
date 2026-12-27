@@ -267,8 +267,12 @@ class ControlTaxiMixin:
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
-    def add_taxi_requests_between_roads(self, orig, dest, num):
-        """Create taxi requests between origin and destination roads."""
+    def add_taxi_requests_between_roads(self, orig, dest, num, max_waiting_time = None):
+        """Create taxi requests between origin and destination roads.
+
+        ``max_waiting_time`` is an optional waiting limit in simulation ticks,
+        with the same meaning as in :meth:`add_taxi_requests`.
+        """
         msg = {
                 "messageType": "addTaxiReqBwRoads",
                 "data": []
@@ -280,8 +284,15 @@ class ControlTaxiMixin:
         if not isinstance(num, list):
             num = [num] * len(orig)
 
-        for orig, dest, num in zip(orig, dest, num):
-            msg["data"].append({"originRoadId": orig, "destinationRoadId": dest, "passengerCount": num})
+        max_waits = _batch_field_values(max_waiting_time, len(orig), "max_waiting_time", "orig")
+        assert len(orig) == len(dest) == len(num), \
+            "orig, dest, and num must have the same length"
+
+        for orig, dest, num, max_wait in zip(orig, dest, num, max_waits):
+            record = {"originRoadId": orig, "destinationRoadId": dest, "passengerCount": num}
+            if max_wait is not None:
+                record["maxWaitTicks"] = max_wait
+            msg["data"].append(record)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "addTaxiReqBwRoads", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]

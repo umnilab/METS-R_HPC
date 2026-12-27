@@ -211,6 +211,11 @@ def _viz_group_vehicle_records(records):
     return groups
 
 
+def _viz_energy(record):
+    """Read the energy used so far: vehicle and bus queries name it differently."""
+    return _viz_float(_viz_first(record, "totalEnergyConsumed", "energyConsumed", default=0.0))
+
+
 def _viz_vehicle_record_bytes(group_key, record, coord_scale, initial_x, initial_y):
     """Encode each vehicle type in wire order, sharing its movement fields."""
     x = _viz_first(record, "x", default=0.0)
@@ -247,8 +252,7 @@ def _viz_vehicle_record_bytes(group_key, record, coord_scale, initial_x, initial
         data.extend(_viz_pack_int(_viz_first(record, "originZoneId", default=-1), default=-1))
         data.extend(_viz_pack_int(_viz_first(record, "destinationZoneId", default=-1), default=-1))
     data.extend(_viz_pack_float(_viz_first(record, "battery", default=0.0)))
-    energy_field = "energyConsumed" if group_key == "bus" else "totalEnergyConsumed"
-    data.extend(_viz_pack_float(_viz_first(record, energy_field, default=0.0)))
+    data.extend(_viz_pack_float(_viz_energy(record)))
     # v9 uses an internal simulation segment ID. The query API's segmentId is
     # an original SUMO ID, and visualizationIndex is a dictionary index; neither
     # is interchangeable with roadId. Encode unknown internal IDs as -1.
@@ -324,8 +328,9 @@ def _viz_zone_record_bytes(record, coord_scale, initial_x, initial_y):
     data.extend(_viz_pack_int(_viz_first(record, "generatedPrivateGV")))
     data.extend(_viz_pack_int(_viz_first(record, "arrivedPrivateEV")))
     data.extend(_viz_pack_int(_viz_first(record, "arrivedPrivateGV")))
-    data.extend(_viz_pack_int(_viz_first(record, "pickupTaxiRequests")))
-    data.extend(_viz_pack_int(_viz_first(record, "pickupBusRequests")))
+    # The recorded format stores matched requests here, not completed pickups.
+    data.extend(_viz_pack_int(_viz_first(record, "matchedTaxiRequests")))
+    data.extend(_viz_pack_int(_viz_first(record, "matchedBusRequests")))
     data.extend(_viz_pack_int(_viz_first(record, "dropoffTaxiRequests")))
     data.extend(_viz_pack_int(_viz_first(record, "dropoffBusRequests")))
     data.extend(_viz_pack_int(_viz_first(record, "leftTaxiRequests")))
@@ -414,11 +419,7 @@ def _viz_chunk(records, tick, coord_scale, initial_x, initial_y, tick_interval,
     private_ev_energy = etaxi_energy = ebus_energy = 0.0
     for record in records:
         vehicle_class = _viz_int(_viz_first(record, "vehicleClass", default=-1), default=-1)
-        energy = _viz_float(_viz_first(
-            record,
-            "totalEnergyConsumed" if vehicle_class in (1, 2, 3) else "energyConsumed",
-            default=0.0,
-        ))
+        energy = _viz_energy(record)
         if vehicle_class == 3:
             private_ev_energy += energy
         elif vehicle_class == 1:

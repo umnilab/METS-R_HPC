@@ -30,9 +30,9 @@ class QuerySignalsMixin:
 
         Notes
         -----
-        Phase cycle order is always Green â†’ Yellow â†’ Red â†’ Green.
+        Phase cycle order is always Green → Yellow → Red → Green.
         Each tick corresponds to ``GlobalVariables.SIMULATION_STEP_SIZE`` seconds
-        (typically 0.5 s, so multiply ticks Ã— 0.5 to get seconds).
+        (typically 0.5 s, so multiply ticks × 0.5 to get seconds).
 
         Use :meth:`query_signal_group` to map a SUMO junction ID to the list of
         individual signal IDs it contains.

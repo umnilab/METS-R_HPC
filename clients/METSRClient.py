@@ -40,6 +40,16 @@ from utils.visualization.registry import register_metsr_client, unregister_metsr
 from utils.visualization.client import VisualizationMixin
 
 
+def _is_connection_failure(exc):
+    """Tell a simulator which is not listening yet from a programming error."""
+    if isinstance(exc, OSError):
+        return True
+    # A port published by Docker accepts connections before the simulator
+    # listens, so the WebSocket handshake can fail too.
+    from websockets.exceptions import ConnectionClosed, InvalidHandshake
+    return isinstance(exc, (ConnectionClosed, InvalidHandshake))
+
+
 class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
     """WebSocket client for the native METS-R SIM API.
 
@@ -232,8 +242,14 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                 if self.verbose:
                     print(f"Connected to {self.uri}")
                 break
-            except OSError as exc:
+            except Exception as exc:
+                if not _is_connection_failure(exc):
+                    raise
                 failed_attempts += 1
+                fatal_error = self._fatal_log_error()
+                if fatal_error is not None:
+                    self.state = "failed"
+                    raise RuntimeError(fatal_error) from exc
                 elapsed = time.time() - connection_start
                 if elapsed >= max_connection_wait:
                     self.state = "failed"

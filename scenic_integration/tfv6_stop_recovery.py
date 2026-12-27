@@ -440,7 +440,6 @@ def install_tfv6_stop_recovery(pcla, contract, *, mode=None):
         return result
 
     def gate(frame, speed, throttle, brake):
-        nonlocal motion
         if not completion.get("active") or not completion.get("completion_latched"):
             return "completion_inactive"
         current_alignment = contract.get("sensor_alignment", {})

@@ -81,7 +81,7 @@ def stop_all_visualization_servers(verbose=True, join_timeout=2.0):
             )
         except Exception as exc:
             record["returncode"] = 1
-            record["stderr"] = str(exc).splitlines()[0]
+            record["stderr"] = (str(exc) or type(exc).__name__).splitlines()[0]
             if verbose:
                 print(f"Failed to stop visualization server on port {record['port']}: {record['stderr']}")
         stopped.append(record)
@@ -124,7 +124,7 @@ def stop_all_metsr_client_servers(verbose=True):
                 )
         except Exception as exc:
             record["returncode"] = 1
-            record["stderr"] = str(exc).splitlines()[0]
+            record["stderr"] = (str(exc) or type(exc).__name__).splitlines()[0]
             if verbose:
                 print(f"Failed to stop METS-R client helper servers: {record['stderr']}")
         stopped.append(record)

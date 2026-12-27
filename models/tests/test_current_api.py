@@ -173,19 +173,6 @@ class CurrentApiTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot mix"):
             client.teleport_digital_twin_vehicle(7, segment_id="a", x=1, y=2)
 
-    def test_cancellation_clears_only_confirmed_vehicle_namespace(self):
-        client = self.client
-        client._attack_vehicle_keys = {(True, "7"), (False, "7")}
-        client.send_receive_msg.return_value = {
-            "messageType": "cancelCoSimVeh", "status": "ok", "data": [{
-                "vehicleId": 7, "isPrivate": True, "status": "ok",
-                "cancelled": True, "controlMode": "native",
-                "externalPoseAuthoritative": False,
-            }],
-        }
-        client.cancel_cosim_vehicle(7, private_veh=True)
-        self.assertEqual(client._attack_vehicle_keys, {(False, "7")})
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -111,10 +111,17 @@ def angle_to_degrees(value, angle_unit="degree"):
       return angle
 
 
-def bearing_from_yaw(yaw, angle_unit="degree", yaw_is_bearing=True):
+def bearing_from_yaw(yaw, angle_unit="degree", yaw_is_bearing=True, invert_y=False):
+      """Return degrees clockwise from north.
+
+      ``invert_y`` mirrors a counterclockwise yaw together with the y coordinate.
+      A yaw which already is a compass bearing does not depend on the axes.
+      """
       yaw_degrees = angle_to_degrees(yaw, angle_unit=angle_unit)
       if yaw_is_bearing:
             return yaw_degrees % 360.0
+      if invert_y:
+            yaw_degrees = -yaw_degrees
       return (90.0 - yaw_degrees) % 360.0
 
 
@@ -332,9 +339,11 @@ def normalize_vehicle_state(
             nested_get(msg, "pose", "orientation", "yaw"),
             nested_get(msg, "msg", "pose", "pose", "orientation", "yaw"),
       )
-      bearing = first_number(msg.get("bearing"), msg.get("heading"))
+      bearing = first_number(msg.get("bearing"))
       if bearing is None and yaw is not None:
-            bearing = bearing_from_yaw(yaw, angle_unit=angle_unit, yaw_is_bearing=yaw_is_bearing)
+            bearing = bearing_from_yaw(
+                  yaw, angle_unit=angle_unit, yaw_is_bearing=yaw_is_bearing, invert_y=invert_y,
+            )
 
       speed = first_number(
             msg.get("speed"),
@@ -394,6 +403,7 @@ def vehicle_state_from_apriltag(
                   tag.get("yaw", 0.0),
                   angle_unit=angle_unit,
                   yaw_is_bearing=yaw_is_bearing,
+                  invert_y=invert_y,
             ),
             "speed": tag.get("speed", 0.0),
             "source": tag,
@@ -546,8 +556,13 @@ def sync_duckietown_to_metsr(metsr, states, vehicle_map=None, robot_id=None):
                   speed=state.get("speed", 0.0),
                   private_veh=mapping.get("private_veh", state.get("private_veh", False)),
                   transform_coords=mapping.get("transform_coords", state.get("transform_coords", False)),
+                  segment_resolution="routeProjection",
             )
-            results.append({"robot_id": rid, "vehID": veh_id, "STATUS": "OK", "response": res})
+            record = (res.get("data") or [{}])[0]
+            result = {"robot_id": rid, "vehID": veh_id, "STATUS": "OK", "response": res}
+            if str(record.get("status")).lower() != "ok":
+                  result.update(STATUS="ERROR", reason=record.get("message") or "METS-R rejected the pose")
+            results.append(result)
       return results
 
 

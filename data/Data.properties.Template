@@ -24,8 +24,6 @@ SIMULATION_DEMAND_REFRESH_INTERVAL = 3600
 SIMULATION_SPEED_REFRESH_INTERVAL = 3600
 SIMULATION_NETWORK_REFRESH_INTERVAL = 300
 SIMULATION_CHARGING_STATION_REFRESH_INTERVAL = 30
-#### Time window length for matching vehicle and passenger in ride-hailing services
-SIMULATION_RH_MATCHING_WINDOW = 60
 ### After this amount of time vehicle will try to park to the closest zone with parking space available
 SIMULATION_RH_MAX_CRUISING_TIME = 600
 
@@ -41,7 +39,7 @@ DEMAND_DIFFUSION = true
 DISPATCHING_CONTROLLED_BY_CONTROL_APIS = false
 ### If REPOSITIONING (include parking and cruising) is controlled by the ControlAPIs
 REPOSITIONING_CONTROLLED_BY_CONTROL_APIS = false
-### If CHARGING is controlled by the ControlAPIs
+### If CHARGING is controlled by the ControlAPIs. No taxi, bus or private EV then charges on its own.
 CHARGING_CONTROLLED_BY_CONTROL_APIS = false
 
 #-----------------------------#
@@ -55,15 +53,15 @@ LANES_SHAPEFILE = data/NYC/facility/road/lane_fileNYC.shp
 LANES_CSV = data/NYC/facility/road/lane_fileNYC.csv
 
 ## This will override the above network references, example: data/IN/facility/road/indiana-35.net.xml
+NETWORK_FILE = 
+
 # Optional JSON lane policies; empty means unrestricted defaults.
 LANE_ACCESS_FILE =
 # Geometry-derived roundabout speed cap, m/s^2.
 ROUNDABOUT_LATERAL_ACCELERATION = 2.5
 
-NETWORK_FILE = 
-
 ZONES_SHAPEFILE = data/NYC/facility/zone/zone_centroid.shp
-ZONES_CSV = data/NYC/facility/zone/zone_fileNYC_capacity.csv
+ZONES_CSV = data/NYC/facility/zone/zone_centroid.csv
 CHARGER_SHAPEFILE = data/NYC/facility/charging_station/L_0_120000.shp
 CHARGER_CSV = data/NYC/facility/charging_station/L_0_120000.csv
 
@@ -124,15 +122,10 @@ BUS_ENERGY_FRONTAL_AREA = 6.93
 BUS_ENERGY_DRAG_COEFFICIENT = 0.68
 BUS_ENERGY_AUXILIARY_POWER = 5500
 
-## Event File, specify event like road closure or traffic regulation
-EVENT_FILE = data/Empty/operation/event/empty.csv
-
-### Check event for every X seconds, unit: second
-EVENT_CHECK_FREQUENCY = 10
-
 #-----------------------------#
 # Operation Options
 #-----------------------------#
+## If true, drivers choose among the K_VALUE fastest routes by a logit model with scale THETA_LOGIT (per second)
 K_SHORTEST_PATH = false
 PROACTIVE_RELOCATION = true
 
@@ -158,8 +151,6 @@ ENABLE_INTERSECTION_SWEPT_COLLISION_CHECK = false
 N_PARTITION = 8
 N_THREADS = 8
 SIMULATION_PARTITION_REFRESH_INTERVAL = 10000
-SIMULATION_MAX_PARTITION_REFRESH_INTERVAL = 40000
-THRESHOLD_VEHICLE_NUMBER = 200
 
 #-----------------------------#
 # Data collection
@@ -195,8 +186,6 @@ AGG_DEFAULT_PATH = agg_output
 ## Parameters for handling network connections
 ENABLE_NETWORK = true
 DEBUG_NETWORK = true
-NETWORK_BUFFER_REFRESH = 2500
-NETWORK_STATUS_REFRESH = 5000
 NETWORK_LISTEN_PORT = 61279
 NETWORK_MAX_MESSAGE_SIZE = 1000000000
 
@@ -210,20 +199,10 @@ ENABLE_SCHEDULER_PROFILING = false
 #-----------------------------#
 # Constants
 #-----------------------------#
-## Parameters for primitive move, 3 m/s
-TRAVEL_PER_TURN = 3
-
 ## Searching scope for nearby links and charging stations. unit: degree, default: ~5km
 SEARCHING_BUFFER = 0.05
-## unit: meter, minimum cruising scope for nearby links and charging stations, default: 0.5km
-CRUISING_BUFFER = 500
 
-## Car following status
-STATUS_REGIME_FREEFLOWING = 0
-STATUS_REGIME_CARFOLLOWING = 128
-STATUS_REGIME_EMERGENCY =256
-
-## Microscopic model options
+## Microscopic model options. An unknown name stops the run at startup.
 ## CAR_FOLLOWING_MODEL options: HERMAN, KRAUSS, IDM, WIEDEMANN74, WIEDEMANN99
 CAR_FOLLOWING_MODEL = HERMAN
 ## LANE_CHANGING_MODEL options: AHMED, LC2013
@@ -303,8 +282,6 @@ LANE_CHANGE_LATERAL_SPEED = 1.0
 LANE_CHANGE_MIN_DURATION = 1.0
 H_UPPER = 1.36
 H_LOWER = 0.5
-FLT_INF = Float.MAX_VALUE
-FLT_EPSILON = 1.0 / FLT_INF
 
 STREET_SPEED = 45
 HIGHWAY_SPEED = 70
@@ -386,6 +363,10 @@ CHARGING_UTILITY_ALPHA = -0.96f
 CHARGING_UTILITY_BETA = -0.324f
 CHARGING_UTILITY_GAMMA = -2.16f
 
+## For co-simulation
+### unit: meter, forward progress past a segment boundary before routeProjection updates change the segment
+COSIM_SEGMENT_HYSTERESIS = 0.05
+
 ## For resolving gridlock
 ### unit: seconds, after this amount of time we force the vehicle to move to the next available link
 MAX_ROAD_TRAVERSAL_PATIENCE = 600
@@ -396,3 +377,18 @@ DEBUG_STUCK_VEHICLE = false
 DEBUG_STUCK_VEHICLE_MIN_TIME = 3600
 ### unit: seconds, after the first log, log this vehicle again at this interval while still stuck
 DEBUG_STUCK_VEHICLE_LOG_INTERVAL = 60
+
+#-----------------------------#
+# Older simulator images
+#-----------------------------#
+## Images built before December 26, 2026 do not start without these settings. Newer images ignore them.
+SIMULATION_RH_MATCHING_WINDOW = 60
+SIMULATION_MAX_PARTITION_REFRESH_INTERVAL = 40000
+THRESHOLD_VEHICLE_NUMBER = 200
+NETWORK_BUFFER_REFRESH = 2500
+NETWORK_STATUS_REFRESH = 5000
+TRAVEL_PER_TURN = 3
+CRUISING_BUFFER = 500
+## Images built before August 13, 2026
+EVENT_FILE = data/Empty/operation/event/empty.csv
+EVENT_CHECK_FREQUENCY = 10

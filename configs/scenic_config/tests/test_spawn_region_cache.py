@@ -12,10 +12,14 @@ import shapely
 from shapely.geometry import MultiPolygon, Polygon, box
 from shapely.geometry.base import BaseGeometry
 
-from scenic.core.distributions import RejectionException
-from scenic.core.regions import PolygonalRegion, PolylineRegion
-from scenic.core.vectors import VectorField
-from scenic.domains.driving.roads import Road
+try:
+    from scenic.core.distributions import RejectionException
+    from scenic.core.regions import PolygonalRegion, PolylineRegion
+    from scenic.core.vectors import VectorField
+    from scenic.domains.driving.road_sampling import RoadSampler
+    from scenic.domains.driving.roads import Road
+except ImportError:
+    RoadSampler = None
 
 from scenic_integration.demand import (
     _interior_overlaps, prepare_spawn_roads, sampled_spawn_road, spawn_region_outside_bubble,
@@ -54,6 +58,7 @@ def bubble(*uids):
     return SimpleNamespace(_bubble_element_uids=uids)
 
 
+@unittest.skipUnless(RoadSampler, "Requires the METSR2 branch of the Scenic fork")
 class SpawnRegionCacheTests(unittest.TestCase):
     def setUp(self):
         self.simulation = SimpleNamespace()

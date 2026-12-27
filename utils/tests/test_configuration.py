@@ -68,6 +68,32 @@ class ConfigurationTests(unittest.TestCase):
             probe.close.assert_called_once_with()
         sleep.assert_called_once_with(1)
 
+    def test_busy_port_candidates_are_replaced_as_a_set(self):
+        probes = [Mock() for _ in range(7)]
+        for index, port in ((0, 61200), (1, 61201), (3, 61202), (4, 61203)):
+            probes[index].getsockname.return_value = ("localhost", port)
+        # The first probe stays open, or both simulations could get its port.
+        probes[1].bind.side_effect = lambda address: probes[0].close.assert_not_called()
+        probes[2].bind.side_effect = OSError("in use on another interface")
+        options = SimpleNamespace(ports=[99])
+        with patch.object(configuration.socket, "socket", side_effect=probes), \
+                patch.object(configuration.time, "sleep"), patch("builtins.print"):
+            configuration.find_free_ports(options, 2)
+        self.assertEqual(options.ports, [61202, 61203])
+
+    def test_port_search_ends_with_the_reason(self):
+        def bind(address):
+            if address[0] != "localhost":
+                raise OSError("in use on another interface")
+
+        probe = Mock()
+        probe.bind.side_effect = bind
+        probe.getsockname.return_value = ("localhost", 61200)
+        with patch.object(configuration.socket, "socket", return_value=probe), \
+                patch.object(configuration.time, "sleep"), patch("builtins.print"):
+            with self.assertRaisesRegex(OSError, "another interface"):
+                configuration.find_free_ports(SimpleNamespace(), 1, max_attempts=3)
+
     def test_implementation_modules_do_not_import_the_util_facade(self):
         script = """
 import importlib.abc

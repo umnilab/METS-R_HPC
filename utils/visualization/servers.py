@@ -6,6 +6,7 @@ lifecycle for cleanup, and disable manifest caching while a run is recording.
 
 import os
 import socket
+import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event
@@ -42,7 +43,8 @@ class CORSRequestHandler(SimpleHTTPRequestHandler):
 
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
-    allow_reuse_address = True
+    # On Windows, this option would let a second server share a busy port.
+    allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
     request_queue_size = 64
 

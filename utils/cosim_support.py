@@ -5,7 +5,6 @@ import math
 import os
 import random
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -102,7 +101,7 @@ def probe_viz_stream(stream_url, timeout_s=1.0):
         with websocket:
             return {"ok": True, "url": stream_url, "error": ""}
     except Exception as exc:
-        return {"ok": False, "url": stream_url, "error": str(exc).splitlines()[0]}
+        return {"ok": False, "url": stream_url, "error": (str(exc) or type(exc).__name__).splitlines()[0]}
 
 
 
@@ -184,8 +183,8 @@ def _mirror_metsr_vis_file(local_dir, base_url, filename, timeout_s=10, *, cache
         return True, ""
     except Exception as exc:
         if os.path.exists(target_path):
-            return True, str(exc).splitlines()[0]
-        return False, str(exc).splitlines()[0]
+            return True, (str(exc) or type(exc).__name__).splitlines()[0]
+        return False, (str(exc) or type(exc).__name__).splitlines()[0]
 
 
 def _patch_metsr_vis_script_for_tracr(script, stream_url, *, follow_vehicle=False, zoom=None,
@@ -2376,7 +2375,7 @@ class TRACRKafkaBSMStream:
             self.last_error = ""
             return records
         except Exception as exc:
-            self.last_error = str(exc).splitlines()[0]
+            self.last_error = (str(exc) or type(exc).__name__).splitlines()[0]
             return []
 
 
@@ -2416,7 +2415,9 @@ class TRACRSimu5GBSMStream:
         for vehicle_id, private_flag, vehicle_state in entries:
             if not _vehicle_is_live(vehicle_state):
                 continue
-            by_id[str(vehicle_id)] = (vehicle_id, bool(private_flag), vehicle_state)
+            # The bridge has one ID space. Private records come first and keep
+            # their ID when a public vehicle has the same number.
+            by_id.setdefault(str(vehicle_id), (vehicle_id, bool(private_flag), vehicle_state))
 
         preferred = []
         focus_vehicle = getattr(runtime, "focus_vehicle_id", None)
@@ -2518,7 +2519,7 @@ class TRACRSimu5GBSMStream:
                 records = records[-int(max_records):]
             return records
         except Exception as exc:
-            self.last_error = str(exc).splitlines()[0]
+            self.last_error = (str(exc) or type(exc).__name__).splitlines()[0]
             return []
 
 class TRACRDashboard:
@@ -2676,7 +2677,7 @@ class TRACRDashboard:
                 self.viz_frame_url = self._metsr_vis_frame_url()
                 self.viz_frame_status = (
                     "Embedded METS-R Vis is using the remote page; "
-                    f"local stream patch failed: {str(exc).splitlines()[0]}"
+                    f"local stream patch failed: {(str(exc) or type(exc).__name__).splitlines()[0]}"
                 )
         with open(os.path.join(self.external_directory, "index.html"), "w", encoding="utf-8") as output:
             output.write(self._external_page_html())
@@ -3914,7 +3915,9 @@ def _query_tracr_road_graph(runtime, batch_size=500):
             for road_id, upstream_roads in graph["upstream"].items()
         }
     except Exception as exc:
-        graph["error"] = str(exc).splitlines()[0]
+        # Do not cache a failed query, so that the next refresh tries again.
+        graph["error"] = (str(exc) or type(exc).__name__).splitlines()[0]
+        return graph
 
     setattr(runtime, "_tracr_road_graph", graph)
     return graph
@@ -3971,7 +3974,7 @@ def _query_tracr_focus_vehicle(runtime):
             transform_coords=True,
         )
     except Exception as exc:
-        return None, None, str(exc).splitlines()[0]
+        return None, None, (str(exc) or type(exc).__name__).splitlines()[0]
 
     first_live = None
     response_data = response.get("data", [])
@@ -3999,7 +4002,7 @@ def _query_tracr_road_vehicle_ids(runtime, road_ids):
     try:
         fleet = runtime.metsr.query_on_road_vehicles(roadID=road_ids)
     except Exception as exc:
-        return private_ids, public_ids, str(exc).splitlines()[0]
+        return private_ids, public_ids, (str(exc) or type(exc).__name__).splitlines()[0]
 
     if not isinstance(fleet, dict):
         return private_ids, public_ids, ""
@@ -4045,7 +4048,7 @@ def _query_tracr_vehicle_records(runtime, vehicle_ids, private_flag, batch_size=
                 transform_coords=True,
             )
         except Exception as exc:
-            return records, str(exc).splitlines()[0]
+            return records, (str(exc) or type(exc).__name__).splitlines()[0]
         response_data = response.get("data", [])
         for vehicle_id, record in zip(batch, response_data or []):
             if isinstance(record, dict):
@@ -4201,12 +4204,15 @@ def _sync_tracr_road_context_vehicles(runtime, deps):
     info["queried"] = len(vehicle_records)
 
     desired_ids = set()
+    used_private_ids = {veh_id for veh_id, _, _ in private_records}
     for veh_id, private_flag, vehicle_state in vehicle_records:
         if not _vehicle_is_live(vehicle_state):
             continue
-        desired_ids.add(veh_id)
+        # A public vehicle can have the same visible ID as a private one.
+        key = veh_id if private_flag or veh_id not in used_private_ids else (veh_id, False)
+        desired_ids.add(key)
         info["live"] += 1
-        actor = state.active_vehicles.get(veh_id) or state.display_vehicles.get(veh_id)
+        actor = state.active_vehicles.get(key) or state.display_vehicles.get(key)
         actor_alive = False
         if actor is not None:
             try:
@@ -4216,12 +4222,12 @@ def _sync_tracr_road_context_vehicles(runtime, deps):
 
         if actor is not None and actor_alive:
             try:
-                if _stabilize_projection_vehicle(runtime, deps, veh_id, actor, vehicle_state):
+                if _stabilize_projection_vehicle(runtime, deps, key, actor, vehicle_state):
                     info["updated"] += 1
                     continue
             except RuntimeError:
                 pass
-            deps["destroy_tracked_carla_vehicle"](state, veh_id)
+            deps["destroy_tracked_carla_vehicle"](state, key)
 
         actor = deps["spawn_carla_vehicle"](
             world,
@@ -4229,14 +4235,14 @@ def _sync_tracr_road_context_vehicles(runtime, deps):
             veh_id,
             bool(private_flag),
             vehicle_state,
-            actor_store=state.display_vehicles,
             autopilot=False,
             verbose=False,
         )
         if actor is None:
             info["failed"] += 1
         else:
-            _stabilize_projection_vehicle(runtime, deps, veh_id, actor, vehicle_state)
+            state.display_vehicles[key] = actor
+            _stabilize_projection_vehicle(runtime, deps, key, actor, vehicle_state)
             info["spawned"] += 1
 
     for veh_id, actor in list(state.display_vehicles.items()):

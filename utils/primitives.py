@@ -34,9 +34,13 @@ def _as_list(value):
 
 
 def _broadcast(value, length):
-    if length == 1:
-        return [value]
-    if _is_sequence(value) and len(value) == length:
+    """Give each batch entry its value, where one entry may itself be a list.
+
+    For a batch of one, a flat list belongs to that entry and a nested list is
+    already a batch. Use ``_batch_field_values`` for fields with scalar entries.
+    """
+    if _is_sequence(value) and len(value) == length and (
+            length != 1 or _is_sequence(value[0])):
         return list(value)
     return [value] * length
 

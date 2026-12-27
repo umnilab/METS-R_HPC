@@ -25,12 +25,12 @@ class QueryCosimMixin:
 
             {
               'vehicleId': <int>   vehicle ID
-                                    â€“ for private vehicles (EV/GV) this is the
+                                    – for private vehicles (EV/GV) this is the
                                       *external* private-vehicle ID
-                                    â€“ for public vehicles (taxi/bus) this is the
+                                    – for public vehicles (taxi/bus) this is the
                                       internal simulation ID,
-              'isPrivate': <bool>  True  â†’ private vehicle (EV / GV)
-                                   False â†’ public vehicle (taxi / bus),
+              'isPrivate': <bool>  True  → private vehicle (EV / GV)
+                                   False → public vehicle (taxi / bus),
               'coordinateTrail': <list> up to 6 local coordinate samples,
                                    [x, y] or [x, y, z, bearing, speed],
               'segmentId': <str>   physical or connector segment ID,

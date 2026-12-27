@@ -134,18 +134,22 @@ class ControlVehiclesMixin:
 
     # control vehicle with specified acceleration
     def control_vehicle(self, vehID, acc, private_veh = False):
-        """Apply the specified accelerations to private or public vehicles."""
+        """Apply the specified accelerations to private or public vehicles.
+
+        A scalar ``acc`` or ``private_veh`` applies to every vehicle in the batch.
+        """
         msg = {
                 "messageType": "controlVeh",
                 "data": []
                 }
-        if not isinstance(vehID, list):
-            vehID = [vehID]
-            acc = [acc]
-        if not isinstance(private_veh, list):
-            private_veh = [private_veh] * len(vehID)
-        for vehID, acc, private_veh in zip(vehID, acc, private_veh):
-            msg["data"].append({"vehicleId": vehID, "isPrivate": private_veh, "acceleration": acc})
+        vehicle_ids = _as_list(vehID)
+        accelerations = _batch_field_values(acc, len(vehicle_ids), "acc")
+        private_flags = _batch_field_values(
+            private_veh, len(vehicle_ids), "private_veh"
+        )
+        for vehicle_id, acceleration, private_flag in zip(
+                vehicle_ids, accelerations, private_flags):
+            msg["data"].append({"vehicleId": vehicle_id, "isPrivate": private_flag, "acceleration": acceleration})
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "controlVeh", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
@@ -238,19 +242,24 @@ class ControlVehiclesMixin:
 
     # update vehicle route
     def update_vehicle_route(self, vehID, route, private_veh = False):
-        """Replace vehicle routes with the supplied sequences of road IDs."""
+        """Replace vehicle routes with the supplied sequences of road IDs.
+
+        A batch of ``vehID`` values takes one route (a list of road IDs) per
+        vehicle. Routes contain physical roads only; leave out the connector
+        IDs which route queries return between them.
+        """
         msg = {
                 "messageType": "updateVehicleRoute",
                 "data": []
                 }
-        if not isinstance(vehID, list):
+        if not _is_sequence(vehID):
             vehID = [vehID]
             route = [route]
-        if not isinstance(private_veh, list):
-            private_veh = [private_veh] * len(vehID)
+        routes = _batch_field_values(route, len(vehID), "route")
+        private_flags = _batch_field_values(private_veh, len(vehID), "private_veh")
 
-        for vehID, route, private_veh in zip(vehID, route, private_veh):
-            msg["data"].append({"vehicleId": vehID, "routeRoadIds": route, "isPrivate": private_veh})
+        for vehicle_id, road_ids, private_flag in zip(vehID, routes, private_flags):
+            msg["data"].append({"vehicleId": vehicle_id, "routeRoadIds": road_ids, "isPrivate": private_flag})
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "updateVehicleRoute", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]

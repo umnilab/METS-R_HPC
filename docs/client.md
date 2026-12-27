@@ -131,6 +131,34 @@ records for errors, particularly when `status` is `partial`. Use
 The other categories are `private_gv` (default), `private_ev`, `taxi` and
 `microtransit`.
 
+### Send vehicles to charge
+
+`go_charging` sends a vehicle to a station and lets it resume its trip
+afterwards. Pass `veh_type=True` for private EVs and `False` for taxis and
+buses.
+
+```python
+# The simulator picks the station and the vehicle picks the charger.
+client.go_charging(taxi, veh_type=False)
+
+# Use a DC fast charger (1) at a chosen station. Station IDs are negative.
+station = client.query_chargingStation()["chargingStationIds"][0]
+response = client.go_charging(ev, veh_type=True, charger_type=1, cs_id=station)
+print(response["data"])
+```
+
+`charger_type` overrides the vehicle's own charging behavior. Use 0 for Level 2
+or 1 for DC fast on private EVs and taxis; buses require 2. The vehicle then
+charges only with that type. Without `cs_id`, it goes to the nearest station
+that has it. Simulator images built before commit `9c8cd03` ignore
+`charger_type`.
+
+Check individual records for errors. A record fails if no suitable station
+exists or if the vehicle is already on its way to charge. Its `errorCode` is
+`INVALID_CHARGER_TYPE` if the vehicle cannot use `charger_type`, or
+`CHARGER_TYPE_UNAVAILABLE` if the chosen station, or every station, lacks that
+type.
+
 ### Set electric vehicle parameters
 
 `add_taxi`, `add_bus`, `generate_trip`, `generate_trip_between_roads` and

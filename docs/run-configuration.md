@@ -66,6 +66,10 @@ Keep the launch group open until every worker finishes. Exiting the
 | `num_etaxi`, `num_ebus`, `rh_demand_factor` | Set fleet sizes and the ride-hailing demand multiplier. |
 | `lane_access_file`, `roundabout_lateral_acceleration` | Supply a JSON lane policy under `data/` and a lateral acceleration cap in m/s². |
 | `sim_step_size` | Simulated seconds per tick. A value of `0.1` advances one second in ten ticks. |
+| `car_following_model` | Select `HERMAN`, `KRAUSS`, `IDM`, `WIEDEMANN74` or `WIEDEMANN99`. An unknown name stops the run at startup. |
+| `lane_changing_model` | Select `AHMED` or `LC2013`. An unknown name stops the run at startup. |
+| `k_shortest_path`, `k_value`, `theta_logit` | With `k_shortest_path` set to `true`, drivers choose among the `k_value` fastest routes by a logit model with scale `theta_logit` (per second). Otherwise they take the fastest route. |
+| `dispatching_controlled_by_control_apis`, `repositioning_controlled_by_control_apis`, `charging_controlled_by_control_apis` | Leave these decisions to your controller. Enable only the ones it will make. |
 | `v2x` | Enable simulator messages for [Kafka](v2x.md). Turn it off for a run without a broker. |
 | `enable_trajectory_binary_write`, `json_output` | Enable binary recordings for [playback](visualization.md) or legacy JSON output. |
 | `thin_run` | Mount shared inputs read-only and write each run's properties separately. The default copies the data tree. |
@@ -93,6 +97,12 @@ Both runs stop at 85%. The first reduces power after 70%. The second
 charges at rated power throughout. The taper start can range from 0 to 1.
 Setting it at or above the target disables tapering. The target must be
 greater than 0 and at most 1.
+
+With `charging_controlled_by_control_apis` enabled, no vehicle charges on its
+own. Your controller has to [send taxis, buses and private EVs to a charger](client.md#send-vehicles-to-charge).
+It should watch their battery levels, because a vehicle with an empty battery
+keeps driving. Simulator images built before December 26, 2026 let buses and
+private EVs charge on their own, so controllers written for them need to add both.
 
 ### Record the experiment
 

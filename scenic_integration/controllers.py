@@ -48,7 +48,7 @@ def _import_pcla(pcla_dir: Optional[str]) -> Any:
     try:
         import omegaconf  # noqa: F401
     except Exception as exc:
-        detail = str(exc).splitlines()[0]
+        detail = (str(exc) or type(exc).__name__).splitlines()[0]
         if "Could not deserialize ATN" not in detail:
             raise
         repair = (
@@ -407,7 +407,7 @@ class PCLAController:
             try:
                 tap.close()
             except Exception as exc:
-                print(f"PCLA camera tap cleanup warning: {str(exc).splitlines()[0]}")
+                print(f"PCLA camera tap cleanup warning: {(str(exc) or type(exc).__name__).splitlines()[0]}")
         if self.pcla is not None:
             pcla, self.pcla = self.pcla, None
             try:
@@ -416,4 +416,4 @@ class PCLAController:
                 else:
                     pcla.cleanup(destroy_vehicle=False)
             except Exception as exc:
-                print(f"PCLA cleanup warning: {str(exc).splitlines()[0]}")
+                print(f"PCLA cleanup warning: {(str(exc) or type(exc).__name__).splitlines()[0]}")

@@ -7,7 +7,8 @@ import socket
 import threading
 import time
 
-from utils.primitives import _as_list, _broadcast
+from models._api_utils import _batch_field_values
+from utils.primitives import _as_list
 from .servers import run_visualization_server, stop_visualization_server
 from .trajectories import (
     _configured_trajectory_roots,
@@ -565,7 +566,9 @@ class VisualizationMixin:
                     query_groups.append((group_ids, private_flag))
         if vehicle_ids is not None:
             vehicle_ids = _as_list(vehicle_ids)
-            private_flags = _broadcast(private_veh, len(vehicle_ids))
+            private_flags = _batch_field_values(
+                private_veh, len(vehicle_ids), "private_veh", "vehicle_ids"
+            )
             for private_flag in (True, False):
                 group_ids = [vehicle_id for vehicle_id, flag in zip(vehicle_ids, private_flags)
                              if bool(flag) == private_flag]

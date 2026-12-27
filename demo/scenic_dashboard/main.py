@@ -838,6 +838,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         port = self.server.server_port
         return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
+    def _has_token(self) -> bool:
+        return secrets.compare_digest(self.headers.get("X-Scenic-Token", ""), self.manager.token)
+
     def do_GET(self) -> None:
         if not self._local_host():
             self._json(403, {"error": "Use the localhost dashboard URL"})
@@ -845,6 +848,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = unquote(urlsplit(self.path).path)
         if path == "/api/config":
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            # Any web page can send this GET. Without the token it could name a
+            # network share, which Windows would open with the user's credentials.
+            if "pcla_dir" in query and not self._has_token():
+                self._json(403, {"error": "Reload the local dashboard before refreshing the agent list"})
+                return
             pcla_dir = query.get("pcla_dir", [self.manager.config["connection"]["pcla_dir"]])[0]
             self._json(200, {"config": self.manager.config, "token": self.manager.token,
                              "safety_scenarios": SAFETY_SCENARIOS, "security_scenarios": SECURITY_SCENARIOS,
@@ -860,7 +868,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         elif path.startswith("/sessions/"):
             root = (self.manager.output_dir / "sessions").resolve()
             try:
-                target = (root / path[len("/sessions/"):]).resolve()
+                relative = Path(path[len("/sessions/"):])
+                if relative.anchor:  # An absolute or network path would replace the root.
+                    raise ValueError(relative)
+                target = (root / relative).resolve()
                 target.relative_to(root)
             except (ValueError, OSError):
                 self._json(403, {"error": "Invalid artifact path"})
@@ -871,8 +882,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self._file(target)
 
     def do_POST(self) -> None:
-        if not self._local_host() or not secrets.compare_digest(
-                self.headers.get("X-Scenic-Token", ""), self.manager.token):
+        if not self._local_host() or not self._has_token():
             self._json(403, {"error": "Reload the local dashboard before submitting"})
             return
         try:
@@ -908,10 +918,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json(200, result)
 
 
+class DashboardServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def close_request(self, request: Any) -> None:
+        # Closing with unread input resets the connection, which can drop the
+        # answer to a request rejected early. Let the client close first.
+        try:
+            request.settimeout(1)
+            for _ in range(512):
+                if not request.recv(65536):
+                    break
+        except OSError:
+            pass
+        super().close_request(request)
+
+
 def make_server(manager: BatchManager, port: int = 0) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), partial(DashboardHandler, manager=manager))
-    server.daemon_threads = True
-    return server
+    return DashboardServer(("127.0.0.1", port), partial(DashboardHandler, manager=manager))
 
 
 def main(argv: list[str] | None = None) -> int:

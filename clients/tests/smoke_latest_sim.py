@@ -119,6 +119,32 @@ def exercise_visualization(client, config, report):
     )
 
 
+def exercise_charging(client, origin, destination, report):
+    """Send EVs to charge with and without the optional charger type and station."""
+    ids = [900002, 900003]
+    records(client.generate_trip_between_roads(ids, [origin] * 2, [destination] * 2, initial_soc=.3))
+    client.tick(30)
+    # The network has no station yet, and a car cannot use a bus charger.
+    unserved = client.go_charging([ids[0], ids[0], ids[1]], veh_type=True, charger_type=[None, 1, 2])
+    assert unserved["status"] == "partial"
+    assert [(row["status"], row.get("errorCode")) for row in unserved["data"]] == [
+        ("error", None), ("error", "CHARGER_TYPE_UNAVAILABLE"), ("error", "INVALID_CHARGER_TYPE"),
+    ]
+    place = records(client.query_vehicle(900001, private_veh=True))[0]
+    station = records(client.add_charging_station(
+        place["x"], place["y"], num_l2=1, num_l3=1, num_bus=0, price_l2=1, price_l3=1,
+    ))[0]["chargingStationId"]
+    assert station < 0
+    chargers = records(client.query_chargingStation(station))[0]
+    for level in (2, 3):
+        assert chargers[f"level{level}ChargerCount"] == chargers[f"availableLevel{level}ChargerCount"] == 1
+    records(client.go_charging(ids[0], veh_type=True))
+    records(client.go_charging(ids[1], veh_type=True, charger_type=0, cs_id=station))
+    vehicles = records(client.query_vehicle(ids, private_veh=True))
+    assert [row["state"] for row in vehicles] == [4, 4]  # CHARGING_TRIP
+    report["charging"] = dict(unserved=unserved, station=chargers, vehicles=vehicles)
+
+
 def exercise(client, config, report):
     """Check actual server behavior, including an access-rule time boundary."""
     report["capabilities"] = client.query_capabilities()
@@ -202,6 +228,14 @@ def exercise(client, config, report):
     client.load("compatibility_snapshot.zip", reload_network=False)
     assert records(client.query_lane_access(lane))[0]["allowedVehicles"] == after["allowedVehicles"]
     report["snapshot_restored"] = True
+
+    request = records(client.add_taxi_requests_between_roads(
+        origin, destination, 1, max_waiting_time=50))[0]["requestId"]
+    pending = {row["requestId"]: row for row in records(client.query_pending_requests())}
+    assert pending[request]["maxWaitTicks"] == 50
+    rejected = client.teleport_cosim_vehicle([1, 2], 1, 1, 0, private_veh=True)
+    assert [row["errorCode"] for row in rejected["data"]] == ["VEHICLE_NOT_FOUND"] * 2
+    exercise_charging(client, origin, destination, report)
     report["final_tick"] = client.query_tick()
 
 

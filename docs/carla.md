@@ -8,8 +8,8 @@ use the [first run](installation.md) instead.
 
 1. Complete the [Python and Docker setup](installation.md). Install the
    `carla` Python package that matches your CARLA server build.
-2. Check `docker-compose --version`. The [demo script](https://github.com/umnilab/METS-R_HPC/blob/master/demo/cosim_example.py)
-   calls `docker-compose up -d` in the [docker directory](https://github.com/umnilab/METS-R_HPC/blob/master/docker/docker-compose.yml).
+2. Check `docker compose version`. The [demo script](https://github.com/umnilab/METS-R_HPC/blob/master/demo/cosim_example.py)
+   runs `docker compose up -d` on the [Compose file](https://github.com/umnilab/METS-R_HPC/blob/master/docker/docker-compose.yml).
    It starts the bundled services, including Kafka and PostgreSQL. Check
    for conflicts with existing services on ports 29092 and 5432.
 3. In [the Town05 configuration](https://github.com/umnilab/METS-R_HPC/blob/master/configs/metsr_config/run_cosim_CARLAT5.json),
@@ -32,7 +32,7 @@ co-simulation. To specify a subset, pass `--no_all_cosim_roads` with
 
 When finished, interrupt the demo with **Ctrl+C**. If you started a dedicated
 Compose stack for this experiment, stop it from the HPC root with
-`docker-compose -f docker/docker-compose.yml stop`. Leave shared services running.
+`docker compose -f docker/docker-compose.yml stop`. Leave shared services running.
 
 ## Convert a CARLA map
 

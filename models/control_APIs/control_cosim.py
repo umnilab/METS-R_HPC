@@ -6,7 +6,7 @@ from models._api_utils import (
     _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
     _set_pos_ref, _set_vehicle_pos_refs,
 )
-from utils.primitives import _as_list, _broadcast, _is_sequence
+from utils.primitives import _as_list, _is_sequence
 
 
 class ControlCosimMixin:
@@ -92,7 +92,10 @@ class ControlCosimMixin:
         Notes
         -----
         A temporarily blocked or occupied entry lane is reported per record
-        as ``status='error'`` with ``retryable=True`` and an ``errorCode``.
+        as ``status='error'`` with ``errorCode='ENTRY_BLOCKED'`` and
+        ``retryable=True``. ``NO_DEPARTURE_LANE`` has ``retryable=False``: that
+        road has no usable lane long enough for the vehicle, so do not send
+        the same request again.
         """
         msg = {"messageType": "enterRoadFromQueue", "data": []}
         if requests is not None:
@@ -106,10 +109,13 @@ class ControlCosimMixin:
                 if _is_sequence(value) and not isinstance(value, str)
             ]
             count = max(lengths) if lengths else 1
-            veh_ids = _broadcast(vehID, count)
-            road_ids = _broadcast(roadID, count)
-            private_flags = _broadcast(private_veh, count)
-            internal_ids = _broadcast(internal_vehicle_id, count)
+            batch = "the request batch"
+            veh_ids = _batch_field_values(vehID, count, "vehID", batch)
+            road_ids = _batch_field_values(roadID, count, "roadID", batch)
+            private_flags = _batch_field_values(private_veh, count, "private_veh", batch)
+            internal_ids = _batch_field_values(
+                internal_vehicle_id, count, "internal_vehicle_id", batch
+            )
 
             for vid, rid, prv, internal_id in zip(veh_ids, road_ids, private_flags, internal_ids):
                 record = {}
@@ -248,6 +254,10 @@ class ControlCosimMixin:
         By default a segment_id is authoritative ("explicit"). Omitting
         it retains membership ("retain"). Only explicit updates can select
         a lane_index or connector_path_id. Legacy pose_only remains supported.
+
+        Inspect every record. A rejected pose has ``status='error'`` with an
+        ``errorCode`` and ``message``; the top-level status is ``partial``, or
+        ``error`` when the simulator rejected every pose in the batch.
         """
         msg = {
                 "messageType": "teleportCoSimVeh",
@@ -340,7 +350,10 @@ class ControlCosimMixin:
         _set_vehicle_pos_refs(msg["data"], pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "teleportCoSimVeh", res["messageType"]
-        assert res["status"] in {"ok", "partial"}, res["status"]
+        # The records of a fully rejected batch say why. Only a request which
+        # the simulator could not process at all comes back without them.
+        assert res["status"] in {"ok", "partial"} or res.get("data"), \
+            res.get("message") or res["status"]
         return res
 
     def teleport_digital_twin_vehicle(
@@ -371,7 +384,8 @@ class ControlCosimMixin:
 
         The server rejects co-simulation targets, co-simulation-owned
         vehicles, invalid geometry, and overlapping placements. Record errors
-        make the top-level response ``partial``.
+        make the top-level response ``partial``. If it rejects every record,
+        this method raises an AssertionError with the reasons.
         """
         msg = {
                 "messageType": "teleportDigitalTwinVeh",
@@ -490,52 +504,6 @@ class ControlCosimMixin:
         _set_vehicle_pos_refs(msg["data"], pos_ref)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "teleportDigitalTwinVeh", res["messageType"]
-        assert res["status"] in {"ok", "partial"}, res["status"]
+        assert res["status"] in {"ok", "partial"}, \
+            res.get("message") or res.get("data") or res["status"]
         return res
-
-    def cancel_cosim_vehicle(self, vehID, private_veh=False):
-        """Cancel external vehicle ownership and return the server reply unchanged.
-
-        Vehicle IDs and private-vehicle flags accept scalars or equal-length
-        batches. Visualization annotations are cleared only when a matching
-        reply explicitly confirms successful cancellation.
-        """
-        vehicle_ids = _as_list(vehID)
-        private_flags = _batch_field_values(
-            private_veh, len(vehicle_ids), "private_veh"
-        )
-        if any(not isinstance(flag, bool) for flag in private_flags):
-            raise ValueError("private_veh must be a boolean for each vehicle")
-        msg = {
-            "messageType": "cancelCoSimVeh",
-            "data": [{"vehicleId": vehicle_id, "isPrivate": private_flag}
-                     for vehicle_id, private_flag in zip(vehicle_ids, private_flags)],
-        }
-        response = self.send_receive_msg(msg, ignore_heartbeats=True)
-        if (not isinstance(response, dict)
-                or response.get("messageType") != "cancelCoSimVeh"
-                or response.get("status") not in ("ok", "partial")
-                or not isinstance(response.get("data"), (list, tuple))):
-            return response
-
-        requested_namespaces = {}
-        for vehicle_id, private_flag in zip(vehicle_ids, private_flags):
-            requested_namespaces.setdefault(str(vehicle_id), set()).add(private_flag)
-        cancelled_keys = set()
-        for record in response["data"]:
-            if (not isinstance(record, dict) or record.get("vehicleId") is None
-                    or record.get("status") != "ok"
-                    or record.get("cancelled") is not True
-                    or record.get("controlMode") != "native"
-                    or record.get("externalPoseAuthoritative") is not False):
-                continue
-            vehicle_id = str(record["vehicleId"])
-            namespaces = requested_namespaces.get(vehicle_id, set())
-            if "isPrivate" in record:
-                private_flag = record["isPrivate"]
-                if isinstance(private_flag, bool) and private_flag in namespaces:
-                    cancelled_keys.add((private_flag, vehicle_id))
-        if cancelled_keys:
-            with self.viz_stream_lock:
-                self._attack_vehicle_keys.difference_update(cancelled_keys)
-        return response

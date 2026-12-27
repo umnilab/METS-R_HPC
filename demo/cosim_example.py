@@ -23,6 +23,7 @@ from utils.carla_util import (
     destroy_carla_actor,
     guide_carla_autopilot,
     open_carla,
+    release_carla,
     release_ready_cosim_vehicles_from_queue,
     set_overlook_camera,
     step_carla_metsr_cosim,
@@ -343,7 +344,13 @@ def reroute_vehicle(metsr, veh_id, private_veh, current_road, roads, route_graph
     if destination is None or destination == current_road:
         return False
 
-    route = route_from_response(metsr.query_route_between_roads(current_road, destination))
+    # Route queries list intersection connectors as well, but an assigned route
+    # consists of roads only.
+    route = [
+        segment
+        for segment in route_from_response(metsr.query_route_between_roads(current_road, destination))
+        if route_graph is None or segment in route_graph
+    ]
     if len(route) < 2:
         if verbose:
             print(f"No replacement route for vehicle {veh_id}: {current_road} -> {destination}")
@@ -522,6 +529,10 @@ def run_cosimulation(config, carla_client, carla_tm):
             for actor in list(store.values()):
                 destroy_carla_actor(actor)
             store.clear()
+        try:
+            release_carla(carla_client, carla_tm)
+        except RuntimeError as exc:
+            print(f"CARLA stayed in synchronous mode: {exc}")
         print("Terminating METS-R client and visualization server.")
         shutdown_metsr(metsr)
 
@@ -530,9 +541,7 @@ if __name__ == "__main__":
     config = get_arguments(sys.argv[1:])
     xodr = getattr(config, "xodr_file", None) or paired_xodr(config.network_file)
     metsr_roads, carla_roads = get_all_roads(config.network_file, xodr)
-    os.chdir("docker")
-    os.system("docker-compose up -d")
-    os.chdir("..")
+    os.system("docker compose -f docker/docker-compose.yml up -d")
 
     prepare_sim_dirs(config)
 

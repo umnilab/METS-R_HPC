@@ -87,6 +87,12 @@ class ServingProtocolTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_unread_input_is_read_before_closing(self):
+        # Otherwise Windows resets the connection and can drop the answer.
+        connection = Mock(**{"recv.side_effect": [b"unread", b""]})
+        self.server.close_request(connection)
+        self.assertEqual([call[0] for call in connection.method_calls], ["settimeout", "recv", "recv", "close"])
+
     def test_discovery_and_three_distinct_images_round_trip(self):
         status, models = self.request("GET", "/v1/models")
         self.assertEqual(status, 200)

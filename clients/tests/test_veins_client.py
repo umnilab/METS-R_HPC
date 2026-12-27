@@ -2,8 +2,11 @@
 
 import io
 import json
+import socket
+import sys
+import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from clients.VeinsClient import VeinsClient, VeinsConnectionError, VeinsProtocolError
 
@@ -119,6 +122,100 @@ class VeinsRequestTests(unittest.TestCase):
                     client.ping()
                 self.assertTrue(client.connected)
                 client.socket.close.assert_not_called()
+
+
+class VeinsConnectionTests(unittest.TestCase):
+    def client(self, port, **options):
+        client = VeinsClient(
+            host="127.0.0.1", port=port, j2735_codec="aligned", connect_timeout=5,
+            request_timeout=5, retry_interval=0.01, **options)
+        self.addCleanup(client.close)
+        return client
+
+    def listen(self):
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        listener.settimeout(20)
+        return listener, listener.getsockname()[1]
+
+    def test_sidecar_which_drops_the_first_handshake_is_tried_again(self):
+        listener, port = self.listen()
+
+        def serve():
+            listener.accept()[0].close()
+            peer = listener.accept()[0]
+            with peer, peer.makefile("rw", encoding="utf-8") as stream:
+                request = json.loads(stream.readline())
+                stream.write(json.dumps({"request_id": request["request_id"], "status": "ok"}) + "\n")
+                stream.flush()
+
+        server = threading.Thread(target=serve, daemon=True)
+        server.start()
+        client = self.client(port)
+        client.connect()
+        self.assertEqual(client.bridge_info["status"], "ok")
+        server.join(timeout=5)
+
+    def test_socket_connected_to_itself_is_not_a_sidecar(self):
+        # While nothing listens, the system can use the polled port as the
+        # local port as well. The client would read back its own hello.
+        itself = Mock()
+        itself.getsockname.return_value = itself.getpeername.return_value = ("127.0.0.1", 9100)
+        itself.makefile.side_effect = lambda *args, **kwargs: io.StringIO('{"type": "hello"}\n')
+        client = self.client(9100)
+        client.connect_timeout = 0.05
+        with patch("clients.VeinsClient.socket.create_connection", return_value=itself):
+            with self.assertRaises(VeinsConnectionError):
+                client.connect()
+        itself.sendall.assert_not_called()
+        itself.close.assert_called()
+
+    def test_close_also_stops_a_sidecar_started_through_a_shell(self):
+        listener, port = self.listen()
+        script = f"import socket, time; s = socket.create_connection(('127.0.0.1', {port})); time.sleep(20)"
+        # The second command keeps the shell as the parent of the sidecar.
+        client = self.client(port, command=f'"{sys.executable}" -c "{script}" && exit')
+        shell = client.launch()
+        sidecar = listener.accept()[0]
+        self.addCleanup(sidecar.close)
+        sidecar.settimeout(5)
+        client.close()
+        try:
+            self.assertEqual(sidecar.recv(1), b"")
+        except ConnectionResetError:
+            pass
+        shell.wait(timeout=5)
+
+    def test_close_terminates_a_process_which_the_client_did_not_launch(self):
+        client = self.client(9100)
+        process = client.process = Mock()
+        client.close()
+        process.terminate.assert_called_once_with()
+        self.assertIsNone(client.process)
+
+
+class DemoInputTests(unittest.TestCase):
+    def test_bridge_ids_are_positive_unique_and_kept_between_ticks(self):
+        from demo.v2x_veins_example import assign_bridge_ids
+
+        def vehicles(*keys):
+            return [{"vehicleId": number, "isPrivate": private} for number, private in keys]
+
+        ids = {}
+        first = assign_bridge_ids(vehicles((5, True), (5, False), (0, False)), ids)
+        numbers = [vehicle["vehicleId"] for vehicle in first]
+        self.assertEqual(numbers[0], 5)
+        self.assertEqual(len(set(numbers)), 3)
+        self.assertGreater(min(numbers), 0)
+        self.assertEqual([vehicle["metsrVehicleId"] for vehicle in first], [5, 5, 0])
+        again = assign_bridge_ids(vehicles((0, False), (5, False)), ids)
+        self.assertEqual([vehicle["vehicleId"] for vehicle in again], [numbers[2], numbers[1]])
+
+    def test_metsr_positions_are_requested_in_metres_by_default(self):
+        from demo.v2x_veins_example import get_arguments
+
+        self.assertIs(get_arguments([]).metsr_transform_coords, True)
+        self.assertIs(get_arguments(["--no-metsr_transform_coords"]).metsr_transform_coords, False)
 
 
 if __name__ == "__main__":

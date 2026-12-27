@@ -3,7 +3,7 @@
 from models._api_utils import (
     _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
 )
-from utils.primitives import _as_list
+from utils.primitives import _as_list, _is_sequence
 
 
 class ControlBusMixin:
@@ -28,21 +28,21 @@ class ControlBusMixin:
                     "messageType": "addBusRouteWithPath",
                     "data": []
                     }
-        if not isinstance(routeName, list):
+        if not _is_sequence(routeName):
             routeName = [routeName]
             zone = [zone]
             road = [road]
-            if has_paths:
-                paths = [paths]
-        elif has_paths and not isinstance(paths, list):
-            paths = [paths] * len(routeName)
+            paths = [paths]
+        count = len(routeName)
+        zones = _batch_field_values(zone, count, "zone", "routeName")
+        roads = _batch_field_values(road, count, "road", "routeName")
+        route_paths = _batch_field_values(paths, count, "paths", "routeName")
 
-        if not has_paths:
-            for routeName, zone, road in zip(routeName, zone, road):
-                msg["data"].append({"routeName": routeName, "stopZoneIds": zone, "stopRoadIds": road})
-        else:
-            for routeName, zone, road, paths in zip(routeName, zone, road, paths):
-                msg["data"].append({"routeName": routeName, "stopZoneIds": zone, "stopRoadIds": road, "pathRoadIds": paths})
+        for name, stop_zones, stop_roads, path in zip(routeName, zones, roads, route_paths):
+            record = {"routeName": name, "stopZoneIds": stop_zones, "stopRoadIds": stop_roads}
+            if has_paths:
+                record["pathRoadIds"] = path
+            msg["data"].append(record)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
 
         if not has_paths:
@@ -66,32 +66,37 @@ class ControlBusMixin:
                 "messageType": "addBusRun",
                 "data": []
                 }
-        if not isinstance(routeName, list):
+        if not _is_sequence(routeName):
             routeName = [routeName]
             departTime = [departTime]
+        departures = _batch_field_values(departTime, len(routeName), "departTime", "routeName")
 
-        for routeName, departTime in zip(routeName, departTime):
-            msg["data"].append({"routeName": routeName, "departureTicks": departTime})
+        for name, ticks in zip(routeName, departures):
+            msg["data"].append({"routeName": name, "departureTicks": ticks})
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "addBusRun", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
     def insert_bus_stop(self, busID, routeName, zoneID, roadName, stopIndex):
-        """Insert a zone and road stop at a specified index on a bus route."""
+        """Insert a zone and road stop at a specified index on a bus route.
+
+        Scalar arguments are broadcast across a batch of ``busID`` values;
+        lists must match its length.
+        """
         msg = {
                 "messageType": "insertStopToRoute",
                 "data": []
                 }
-        if not isinstance(busID, list):
-            busID = [busID]
-            routeName = [routeName] * len(busID)
-            zoneID = [zoneID] * len(busID)
-            roadName = [roadName] * len(busID)
-            stopIndex = [stopIndex] * len(busID)
-
-        for busID, routeName, zoneID, roadName, stopIndex in zip(busID, routeName, zoneID, roadName, stopIndex):
-            msg["data"].append({"busId": busID, "routeName": routeName, "stopZoneId": zoneID, "stopRoadId": roadName, "stopIndex": stopIndex})
+        bus_ids = _as_list(busID)
+        count = len(bus_ids)
+        for bus_id, route_name, zone_id, road_id, index in zip(
+                bus_ids,
+                _batch_field_values(routeName, count, "routeName", "busID"),
+                _batch_field_values(zoneID, count, "zoneID", "busID"),
+                _batch_field_values(roadName, count, "roadName", "busID"),
+                _batch_field_values(stopIndex, count, "stopIndex", "busID")):
+            msg["data"].append({"busId": bus_id, "routeName": route_name, "stopZoneId": zone_id, "stopRoadId": road_id, "stopIndex": index})
 
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "insertStopToRoute", res["messageType"]
@@ -99,18 +104,22 @@ class ControlBusMixin:
         return res
 
     def remove_bus_stop(self, busID, routeName, stopIndex):
-        """Remove the stop at a specified index from a bus route."""
+        """Remove the stop at a specified index from a bus route.
+
+        Scalar arguments are broadcast across a batch of ``busID`` values;
+        lists must match its length.
+        """
         msg = {
                 "messageType": "removeStopFromRoute",
                 "data": []
                 }
-        if not isinstance(busID, list):
-            busID = [busID]
-            routeName = [routeName] * len(busID)
-            stopIndex = [stopIndex] * len(busID)
-
-        for busID, routeName, stopIndex in zip(busID, routeName, stopIndex):
-            msg["data"].append({"busId": busID, "routeName": routeName, "stopIndex": stopIndex})
+        bus_ids = _as_list(busID)
+        count = len(bus_ids)
+        for bus_id, route_name, index in zip(
+                bus_ids,
+                _batch_field_values(routeName, count, "routeName", "busID"),
+                _batch_field_values(stopIndex, count, "stopIndex", "busID")):
+            msg["data"].append({"busId": bus_id, "routeName": route_name, "stopIndex": index})
 
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "removeStopFromRoute", res["messageType"]

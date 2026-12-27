@@ -4,7 +4,8 @@ networks:
 
 services:
   zookeeper:
-    image: confluentinc/cp-zookeeper:latest
+    # Version 8 removed ZooKeeper, so keep all three images on the 7.x line.
+    image: confluentinc/cp-zookeeper:7.9.1
     container_name: zookeeper
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
@@ -15,7 +16,7 @@ services:
           - zookeeper
 
   kafka:
-    image: confluentinc/cp-kafka
+    image: confluentinc/cp-kafka:7.9.1
     container_name: kafka
     depends_on:
       - zookeeper
@@ -34,7 +35,7 @@ services:
           - kafka
 
   init-kafka:
-    image: confluentinc/cp-kafka
+    image: confluentinc/cp-kafka:7.9.1
     depends_on:
       - kafka
     command: sh -c "echo 'init topics' && /bin/kafka-topics --bootstrap-server kafka:9092  --create --if-not-exists --topic link_energy --partitions 1 --replication-factor 1 &&\

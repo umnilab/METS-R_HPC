@@ -2,7 +2,6 @@
 
 The TRACR launchers referenced below are local-only in `demo/tracr_demos/`,
 which is excluded from Git. The shared Scenic runtime remains versioned.
-For the versioned transit example, see [Town12 transit](../../../demo/transit_cosim/README.md).
 
 Start with [traffic_template.scenic](traffic_template.scenic). Its numbered sections
 are the editable experiment specification: map, traffic flow, ego controller,
@@ -13,7 +12,7 @@ Their Python implementations remain available through explicit parameter/CLI
 overrides; uncomment only the options needed for an experiment. The shared
 Scenic implementation is included in `traffic_template.scenic`; presets import
 `Main` from that file. There are no separate helper `.scenic` modules.
-These scenarios require the [METSRSim Scenic fork](https://github.com/Kv139/Scenic/tree/METSRSim).
+These scenarios require the [METSR2 branch of the Scenic fork](https://github.com/Kv139/Scenic/tree/METSR2).
 
 Install the repository dependencies into the environment used to run the scenarios,
 and run the demo commands from the repository root:
