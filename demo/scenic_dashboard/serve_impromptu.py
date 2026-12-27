@@ -412,6 +412,18 @@ class ImpromptuServer(ThreadingHTTPServer):
         self.generation_lock = threading.Lock()
         super().__init__(address, ImpromptuHandler)
 
+    def close_request(self, request):
+        # Closing with unread input resets the connection, which can drop the
+        # answer to a request rejected early. Let the client close first.
+        try:
+            request.settimeout(1)
+            for _ in range(512):
+                if not request.recv(65536):
+                    break
+        except OSError:
+            pass
+        super().close_request(request)
+
 
 class ImpromptuHandler(BaseHTTPRequestHandler):
     server: ImpromptuServer

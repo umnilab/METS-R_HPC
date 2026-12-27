@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import time
 from collections.abc import Mapping
 
 from utils.configuration import config_value
@@ -143,26 +144,37 @@ def _temporary_id(value):
         return hashlib.blake2s(text.encode("utf-8"), digest_size=4).hexdigest()
 
 
-def _latitude_to_e7(value):
+def _latitude_to_e7(value, encoded=False):
     number = _to_float(value)
     if number is None:
         return BSM_LATITUDE_UNAVAILABLE
     if int(round(number)) == BSM_LATITUDE_UNAVAILABLE:
         return BSM_LATITUDE_UNAVAILABLE
-    if -90.0 <= number <= 90.0:
+    if not encoded and -90.0 <= number <= 90.0:
         number *= 10_000_000
     return max(-900000000, min(900000000, int(round(number))))
 
 
-def _longitude_to_e7(value):
+def _longitude_to_e7(value, encoded=False):
     number = _to_float(value)
     if number is None:
         return BSM_LONGITUDE_UNAVAILABLE
     if int(round(number)) == BSM_LONGITUDE_UNAVAILABLE:
         return BSM_LONGITUDE_UNAVAILABLE
-    if -180.0 <= number <= 180.0:
+    if not encoded and -180.0 <= number <= 180.0:
         number *= 10_000_000
     return max(-1799999999, min(1800000000, int(round(number))))
+
+
+def _select_e7(convert, core_value, encoded_values, degree_values):
+    """Encode a coordinate by its field, as a small value can be either unit."""
+    if core_value is not None:
+        # BSMcoreData holds integers in 1e-7 degrees. Accept degrees as floats.
+        return convert(core_value, encoded=isinstance(core_value, int))
+    encoded_value = _first_present(*encoded_values)
+    if encoded_value is not None:
+        return convert(encoded_value, encoded=True)
+    return convert(_first_present(*degree_values))
 
 
 def _e7_to_degrees(value, unavailable):
@@ -241,10 +253,24 @@ def _yaw_rate_to_bsm(value):
     return max(-32767, min(32767, int(round(number / 0.01))))
 
 
+def _accuracy_m_to_bsm(value):
+    # Units of 5 cm. 254 means 12.7 m or more, and 255 means unavailable.
+    number = _to_float(value)
+    return None if number is None else max(0, min(254, int(round(number / 0.05))))
+
+
+def _accuracy_orientation_to_bsm(value):
+    # Units of 360/65535 degrees. 65535 means unavailable.
+    number = _to_float(value)
+    return None if number is None else int(round((number % 360.0) * 65535 / 360.0)) % 65535
+
+
 def _size_centimeters(record, size, field, fallback):
     cm_keys = (f"vehicle_{field}_cm", f"{field}_cm")
     meter_keys = (f"vehicle_{field}_m", f"{field}_m")
-    value = _first_present(size.get(field), *(record.get(key) for key in cm_keys))
+    value = _first_present(
+        size.get(field), size.get(f"{field}_cm"), *(record.get(key) for key in cm_keys)
+    )
     meters = False
     if value is None:
         value = _first_present(*(record.get(key) for key in meter_keys))
@@ -263,7 +289,10 @@ def _size_centimeters(record, size, field, fallback):
 
 
 def _bsm_accel_set(record, core_data):
-    accel_set = _as_mapping(_first_present(core_data.get("accelSet"), record.get("accelSet")))
+    accel_set = _as_mapping(_first_present(
+        core_data.get("accelSet"), core_data.get("accel_set"),
+        record.get("accelSet"), record.get("accel_set"),
+    ))
     return {
         "long": _clamp_int(
             _first_present(
@@ -273,7 +302,11 @@ def _bsm_accel_set(record, core_data):
                 record.get("acc"),
             )
             if "long" in accel_set or "longitudinal" in accel_set
-            else _acceleration_to_bsm(_first_present(record.get("acceleration_mps2"), record.get("acc"))),
+            else _acceleration_to_bsm(_first_present(
+                record.get("acceleration_mps2"),
+                record.get("acc"),
+                accel_set.get("longitudinal_mps2"),
+            )),
             -2000,
             2001,
             BSM_ACCELERATION_UNAVAILABLE,
@@ -282,7 +315,10 @@ def _bsm_accel_set(record, core_data):
             _first_present(
                 accel_set.get("lat"),
                 accel_set.get("lateral"),
-                _acceleration_to_bsm(record.get("lateral_acceleration_mps2")),
+                _acceleration_to_bsm(_first_present(
+                    record.get("lateral_acceleration_mps2"),
+                    accel_set.get("lateral_mps2"),
+                )),
             ),
             -2000,
             2001,
@@ -292,7 +328,10 @@ def _bsm_accel_set(record, core_data):
             _first_present(
                 accel_set.get("vert"),
                 accel_set.get("vertical"),
-                _vertical_acceleration_to_bsm(record.get("vertical_acceleration_mps2")),
+                _vertical_acceleration_to_bsm(_first_present(
+                    record.get("vertical_acceleration_mps2"),
+                    accel_set.get("vertical_mps2"),
+                )),
             ),
             -127,
             127,
@@ -301,7 +340,10 @@ def _bsm_accel_set(record, core_data):
         "yaw": _clamp_int(
             _first_present(
                 accel_set.get("yaw"),
-                _yaw_rate_to_bsm(record.get("yaw_rate_deg_s")),
+                _yaw_rate_to_bsm(_first_present(
+                    record.get("yaw_rate_deg_s"),
+                    accel_set.get("yaw_rate_deg_per_s"),
+                )),
             ),
             -32767,
             32767,
@@ -382,22 +424,17 @@ def build_bsm_core_data(record):
         record.get("timestamp_ms"),
         record.get("tick"),
     )
-    lat = _first_present(
+    lat = _select_e7(
+        _latitude_to_e7,
         core_data.get("lat"),
-        core_data.get("latitude_e7"),
-        record.get("latitude_e7"),
-        record.get("lat_e7"),
-        record.get("latitude"),
-        record.get("lat"),
+        (core_data.get("latitude_e7"), record.get("latitude_e7"), record.get("lat_e7")),
+        (record.get("latitude"), record.get("lat")),
     )
-    lon = _first_present(
+    lon = _select_e7(
+        _longitude_to_e7,
         core_data.get("long"),
-        core_data.get("longitude_e7"),
-        record.get("longitude_e7"),
-        record.get("lon_e7"),
-        record.get("longitude"),
-        record.get("lon"),
-        record.get("long"),
+        (core_data.get("longitude_e7"), record.get("longitude_e7"), record.get("lon_e7")),
+        (record.get("longitude"), record.get("lon"), record.get("long")),
     )
     elevation = _first_present(
         core_data.get("elev"),
@@ -444,8 +481,8 @@ def build_bsm_core_data(record):
             )
         ),
         "secMark": _sec_mark(sec_mark),
-        "lat": _latitude_to_e7(lat),
-        "long": _longitude_to_e7(lon),
+        "lat": lat,
+        "long": lon,
         "elev": _clamp_int(
             elevation,
             -4096,
@@ -454,15 +491,18 @@ def build_bsm_core_data(record):
         ),
         "accuracy": {
             "semiMajor": _clamp_int(
-                _first_present(accuracy.get("semiMajor"), accuracy.get("semi_major")),
+                _first_present(accuracy.get("semiMajor"), accuracy.get("semi_major"),
+                               _accuracy_m_to_bsm(accuracy.get("semi_major_m"))),
                 0, 255, DEFAULT_BSM_POSITIONAL_ACCURACY["semiMajor"],
             ),
             "semiMinor": _clamp_int(
-                _first_present(accuracy.get("semiMinor"), accuracy.get("semi_minor")),
+                _first_present(accuracy.get("semiMinor"), accuracy.get("semi_minor"),
+                               _accuracy_m_to_bsm(accuracy.get("semi_minor_m"))),
                 0, 255, DEFAULT_BSM_POSITIONAL_ACCURACY["semiMinor"],
             ),
             "orientation": _clamp_int(
-                accuracy.get("orientation"),
+                _first_present(accuracy.get("orientation"),
+                               _accuracy_orientation_to_bsm(accuracy.get("orientation_deg"))),
                 0, 65535, DEFAULT_BSM_POSITIONAL_ACCURACY["orientation"],
             ),
         },
@@ -684,14 +724,15 @@ class KafkaDataProcessor:
         self.include_metadata = bool(config_value(config, "kafka_include_metadata", False))
 
         try:
-            from kafka import KafkaConsumer
-            from kafka.errors import NoBrokersAvailable
+            from kafka import KafkaConsumer, errors
         except ImportError as exc:
             raise ImportError(
                 "KafkaDataProcessor requires the optional 'kafka-python' package. "
                 "Install it with `pip install kafka-python` before consuming Kafka streams."
             ) from exc
 
+        # kafka-python 3 has no NoBrokersAvailable and times out instead.
+        no_brokers = getattr(errors, "NoBrokersAvailable", None) or errors.KafkaTimeoutError
         try:
             self.consumer = KafkaConsumer(
                 bootstrap_servers=self.bootstrap_servers,
@@ -700,7 +741,7 @@ class KafkaDataProcessor:
                 group_id=config_value(config, "kafka_group_id", None),
                 value_deserializer=_json_deserialize,
             )
-        except NoBrokersAvailable as exc:
+        except no_brokers as exc:
             raise ConnectionError(
                 f"Kafka broker at {self.bootstrap_servers!r} is unavailable. "
                 "Start it with `start_kafka(config)` from `utils.util`, or run "
@@ -717,26 +758,27 @@ class KafkaDataProcessor:
         normalize=None,
         include_metadata=None,
     ):
-        messages = self.consumer.poll(
+        """Return the next records, or None when none arrived in time.
+
+        ``topics`` selects some of the subscribed topics. Records of the other
+        topics stay unread, so a later call can still return them.
+        """
+        selected_topics = None
+        if topics is not None:
+            selected_topics = {_canonical_topic(topic) for topic in _as_topics(topics)}
+        messages = self._poll(
+            selected_topics,
             timeout_ms=self.poll_timeout_ms if timeout_ms is None else timeout_ms,
             max_records=max_records,
         )
         if not messages:
             return None
 
-        selected_topics = None
-        if topics is not None:
-            selected_topics = {_canonical_topic(topic) for topic in _as_topics(topics)}
-
         normalize = self.normalize if normalize is None else normalize
         include_metadata = self.include_metadata if include_metadata is None else include_metadata
 
         records = []
-        for topic_partition, consumer_records in messages.items():
-            topic = _canonical_topic(getattr(topic_partition, "topic", None))
-            if selected_topics is not None and topic not in selected_topics:
-                continue
-
+        for consumer_records in messages.values():
             for record in consumer_records:
                 value = record.value
                 if normalize:
@@ -754,6 +796,24 @@ class KafkaDataProcessor:
                 records.append(value)
 
         return records or None
+
+    def _poll(self, selected_topics, **kwargs):
+        if selected_topics is None:
+            return self.consumer.poll(**kwargs)
+
+        def excluded(partitions):
+            return [item for item in partitions if _canonical_topic(item.topic) not in selected_topics]
+
+        paused = excluded(self.consumer.assignment())
+        self.consumer.pause(*paused)
+        try:
+            messages = self.consumer.poll(**kwargs)
+        finally:
+            self.consumer.resume(*self.consumer.assignment().intersection(paused))
+        # Partitions assigned during this poll were not paused. Rewind them.
+        for partition in excluded(messages):
+            self.consumer.seek(partition, messages.pop(partition)[0].offset)
+        return messages
 
     def process_bsm(self, **kwargs):
         return self.process(topics=("bsm",), **kwargs)
@@ -777,13 +837,26 @@ class KafkaDataProcessor:
         return self.process(topics=("link_energy",), **kwargs)
 
     def clear(self, max_empty_polls=100, timeout_ms=None):
+        """Discard the records sent so far, until enough polls in a row are empty."""
+        def discard(wait_ms):
+            return self.process(timeout_ms=wait_ms, normalize=False, include_metadata=False)
+
+        # Polls are also empty until the broker has assigned the partitions, which
+        # takes seconds in a consumer group, and answered the first fetch. Read
+        # up to its current offsets before counting them.
+        deadline = time.monotonic() + 15
+        while not self.consumer.assignment() and time.monotonic() < deadline:
+            discard(100)
+        ends = self.consumer.end_offsets(list(self.consumer.assignment()))
+        while (
+            any(self.consumer.position(item) < end for item, end in ends.items())
+            and time.monotonic() < deadline
+        ):
+            discard(100)
+
         count = 0
         while count < max_empty_polls:
-            if self.process(
-                timeout_ms=self.poll_timeout_ms if timeout_ms is None else timeout_ms,
-                normalize=False,
-                include_metadata=False,
-            ) is not None:
+            if discard(self.poll_timeout_ms if timeout_ms is None else timeout_ms) is not None:
                 count = 0
             else:
                 count += 1

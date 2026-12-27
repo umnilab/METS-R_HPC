@@ -96,6 +96,43 @@ class StartBlankSimPathTests(unittest.TestCase):
                 effect.assert_not_called()
             fake_util.clear_all.assert_not_called()
 
+    def test_container_is_started_by_the_shared_launcher(self):
+        from utils import simulation_launch
+
+        for image, expected in ((None, "from-config"), ("custom:image", "custom:image")):
+            config = SimpleNamespace(docker_image="from-config", sim_dirs=["run"])
+            with (
+                self.subTest(image=image),
+                mock.patch.object(simulation_launch, "run_simulation_in_docker",
+                                  return_value=[SimpleNamespace(container_id="abc")]) as run,
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("Docker called directly")),
+            ):
+                self.assertEqual(start_blank_sim.start_metsr_docker_container(config, image), "abc")
+                run.assert_called_once_with(config)
+                self.assertEqual(config.docker_image, expected)
+
+    def test_startup_timeout_shows_the_simulator_error(self):
+        from utils import simulation_diagnostics
+
+        with (
+            mock.patch.object(sys, "argv", ["start_blank_sim.py", "--town", "Town05"]),
+            mock.patch("builtins.print"),
+            mock.patch.multiple(
+                start_blank_sim, check_docker_ready=mock.DEFAULT,
+                port_reachable=mock.Mock(return_value=False),
+                prepare_blank_config=mock.Mock(return_value=(SimpleNamespace(), "run-folder")),
+                start_metsr_docker_container=mock.Mock(return_value="abc"),
+                wait_for_port=mock.Mock(return_value=False),
+                stop_metsr_docker_container=mock.DEFAULT) as effects,
+            mock.patch.object(simulation_diagnostics, "read_fatal_simulator_error",
+                              return_value="Unknown CAR_FOLLOWING_MODEL 'KRAUS'") as read,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "KRAUS"):
+                start_blank_sim.main()
+            read.assert_called_once_with("run-folder")
+            start_blank_sim.start_metsr_docker_container.assert_called_once_with(mock.ANY, None)
+            effects["stop_metsr_docker_container"].assert_called_once_with("abc")
+
     def test_cli_reports_unavailable_cwd_without_traceback_for_both_file_forms(self):
         source = Path(start_blank_sim.__file__).read_text(encoding="utf-8")
         for script_file in (start_blank_sim.__file__, "start_blank_sim.py"):

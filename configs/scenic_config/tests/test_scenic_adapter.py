@@ -1,7 +1,7 @@
 """Optional real Scenic compilation/behavior checks; no simulator servers needed.
 
-Run in the PCLA environment with CARLA's Python API and the METSRSim Scenic
-fork installed. These checks deliberately skip when those dependencies are absent.
+Run in the PCLA environment with CARLA's Python API and the METSR2 branch of the
+Scenic fork installed. These checks deliberately skip when those dependencies are absent.
 """
 import importlib.util
 import os
@@ -29,7 +29,7 @@ def _scenic_dependencies_available():
 
 
 @unittest.skipUnless(_scenic_dependencies_available(),
-                     "Requires CARLA Python API and the METSRSim Scenic co-simulation fork")
+                     "Requires CARLA Python API and the METSR2 branch of the Scenic fork")
 class ScenicAdapterTests(unittest.TestCase):
     def setUp(self):
         original_cwd = os.getcwd()

@@ -29,7 +29,6 @@ from pathlib import Path
 import re
 import warnings
 from types import SimpleNamespace
-from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen

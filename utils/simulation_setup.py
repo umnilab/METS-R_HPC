@@ -84,7 +84,9 @@ def _property_override_value(key, options, port, instance):
             if not value.lower().endswith(extension):
                 value += extension
     elif not found and key == "RH_DEMAND_SHARABLE":
-        found, _ = _first_option_value(options, ("rh_wait_file", "rh_waiting_time"))
+        found, _ = _first_option_value(
+            options, ("rh_share_file", "rh_share_percentage", "rh_wait_file", "rh_waiting_time")
+        )
         value = True if found else None
     if found and key in {"BT_START_HOUR", "N_THREADS", "N_PARTITION"}:
         value = _instance_value(value, instance)

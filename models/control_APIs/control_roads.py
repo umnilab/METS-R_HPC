@@ -109,17 +109,22 @@ class ControlRoadsMixin:
                 raise ValueError("At least one road centerline is required")
 
             count = len(centerlines)
-            orig_ids = _broadcast(orig_id, count)
+            # A road may link to several others, so these can be lists per road.
             upstream_roads = _broadcast(upstream_road, count)
             downstream_roads = _broadcast(downstream_road, count)
-            road_types = _broadcast(road_type, count)
-            control_types = _broadcast(control_type, count)
-            upstream_control_types = _broadcast(upstream_control_type, count)
-            downstream_control_types = _broadcast(downstream_control_type, count)
-            lane_counts = _broadcast(num_lanes, count)
-            lane_widths = _broadcast(lane_width, count)
-            transform_coords = _broadcast(transform_coord, count)
-            parking_capacities = _broadcast(parking_capacity, count)
+
+            def per_road(value, name):
+                return _batch_field_values(value, count, name, "centerline")
+
+            orig_ids = per_road(orig_id, "orig_id")
+            road_types = per_road(road_type, "road_type")
+            control_types = per_road(control_type, "control_type")
+            upstream_control_types = per_road(upstream_control_type, "upstream_control_type")
+            downstream_control_types = per_road(downstream_control_type, "downstream_control_type")
+            lane_counts = per_road(num_lanes, "num_lanes")
+            lane_widths = per_road(lane_width, "lane_width")
+            transform_coords = per_road(transform_coord, "transform_coord")
+            parking_capacities = per_road(parking_capacity, "parking_capacity")
 
             for cl, oid, up, down, r_type, c_type, up_control, down_control, lane_count, width, tc, pcap in zip(
                     centerlines, orig_ids, upstream_roads, downstream_roads, road_types,

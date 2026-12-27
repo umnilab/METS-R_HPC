@@ -730,6 +730,30 @@ class OptimizedLauncherTests(unittest.TestCase):
                         "MixedCaseProperty = 7\n"
                     ))
 
+    def test_sharing_or_waiting_inputs_enable_shared_rides(self):
+        key = "RH_DEMAND_SHARABLE"
+        for name in ("rh_share_file", "rh_share_percentage", "rh_wait_file", "rh_waiting_time"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    simulation_setup._property_override_value(key, {name: "input"}, 61200, 0), (True, True))
+        self.assertFalse(simulation_setup._property_override_value(key, {}, 61200, 0)[0])
+        self.assertEqual(simulation_setup._property_override_value(
+            key, {"rh_demand_sharable": False, "rh_share_file": "input"}, 61200, 0), (True, False))
+
+    def test_template_lists_each_key_once_and_names_existing_inputs(self):
+        root = Path(__file__).resolve().parents[2]
+        lines = (root / "data/Data.properties.Template").read_text(encoding="utf-8").splitlines()
+        entries = [[part.strip() for part in line.split("=", 1)]
+                   for line in lines if "=" in line and not line.lstrip().startswith("#")]
+        keys = [key for key, _ in entries]
+        self.assertEqual(sorted(keys), sorted(set(keys)))
+        for key, value in entries:
+            # The shapefile network is not part of this repository. Run
+            # configurations replace it with a SUMO network.
+            if value.startswith("data/") and not key.startswith(("ROADS_", "LANES_")):
+                with self.subTest(key=key):
+                    self.assertTrue((root / value).is_file(), value)
+
     def test_docker_thin_run_adds_read_only_static_input_mount(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

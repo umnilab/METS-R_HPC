@@ -98,6 +98,11 @@ def wait_for_kafka(bootstrap_servers=DEFAULT_KAFKA_BOOTSTRAP_SERVERS, timeout_s=
     """Wait until a Kafka broker responds, raising a useful timeout on failure."""
     from kafka import KafkaAdminClient
 
+    # kafka-python 3 renamed the limit for one connection attempt.
+    attempt_timeout = next(
+        key for key in ("bootstrap_timeout_ms", "api_version_auto_timeout_ms")
+        if key in KafkaAdminClient.DEFAULT_CONFIG
+    )
     deadline = time.monotonic() + timeout_s
     last_error = None
     while time.monotonic() < deadline:
@@ -105,7 +110,7 @@ def wait_for_kafka(bootstrap_servers=DEFAULT_KAFKA_BOOTSTRAP_SERVERS, timeout_s=
             admin = KafkaAdminClient(
                 bootstrap_servers=bootstrap_servers,
                 request_timeout_ms=3000,
-                api_version_auto_timeout_ms=3000,
+                **{attempt_timeout: 3000},
             )
             admin.close()
             return bootstrap_servers

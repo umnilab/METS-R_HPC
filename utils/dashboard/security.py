@@ -16,7 +16,7 @@ import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from html import escape
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 
 _PALETTE = ("#42d3a5", "#ffbd59", "#ff6b6b", "#75a7ff", "#c38cff", "#52c7ea")

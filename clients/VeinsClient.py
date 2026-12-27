@@ -6,9 +6,11 @@ BSMs, then returns the packets that were actually delivered by the network
 simulation.
 """
 
+import atexit
 import json
 import math
 import os
+import signal
 import socket
 import subprocess
 import time
@@ -227,6 +229,7 @@ class VeinsClient:
             else bool(decode_j2735)
         )
         self.process = None
+        self._process_group = None
         self.socket = None
         self.reader = None
         self.request_id = 0
@@ -254,7 +257,13 @@ class VeinsClient:
 
         cwd = os.path.abspath(self.cwd) if self.cwd else None
         shell = isinstance(self.command, str)
-        self.process = subprocess.Popen(self.command, cwd=cwd, shell=shell)
+        # A shell command can leave OMNeT++ as a child of the shell. Give both
+        # their own process group so that close() stops the sidecar as well.
+        self.process = subprocess.Popen(
+            self.command, cwd=cwd, shell=shell, start_new_session=os.name == "posix"
+        )
+        self._process_group = self.process.pid
+        atexit.register(self.close)
         return self.process
 
     def connect(self):
@@ -272,15 +281,25 @@ class VeinsClient:
                     (self.host, self.port),
                     timeout=min(max(self.retry_interval, 1.0), self.connect_timeout),
                 )
+                if sock.getsockname() == sock.getpeername():
+                    # While no sidecar listens, the system can pick the same
+                    # local port. The socket then talks to itself.
+                    sock.close()
+                    raise ConnectionRefusedError("The VEINS sidecar is not listening yet")
                 sock.settimeout(self.request_timeout)
                 self.socket = sock
                 self.reader = sock.makefile("r", encoding="utf-8", newline="\n")
                 self.bridge_info = self.hello()
                 return
-            except OSError as exc:
+            except (OSError, VeinsConnectionError) as exc:
+                # A sidecar that is still starting can also accept the socket
+                # and drop it before it answers the handshake.
                 last_error = exc
                 self.close(close_process=False)
                 time.sleep(self.retry_interval)
+            except VeinsProtocolError:
+                self.close(close_process=False)
+                raise
 
         raise VeinsConnectionError(
             f"Could not connect to VEINS sidecar at {self.host}:{self.port}"
@@ -497,11 +516,20 @@ class VeinsClient:
                 pass
             self.socket = None
         if close_process and self.process is not None:
+            atexit.unregister(self.close)
             try:
-                self.process.terminate()
+                if self._process_group is None:
+                    self.process.terminate()
+                elif os.name == "posix":
+                    os.killpg(self._process_group, signal.SIGTERM)
+                elif self.process.poll() is None:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(self._process_group), "/T", "/F"],
+                        capture_output=True, check=False,
+                    )
             except OSError:
                 pass
-            self.process = None
+            self.process = self._process_group = None
 
 
 def create_v2x_client(config=None, **overrides):

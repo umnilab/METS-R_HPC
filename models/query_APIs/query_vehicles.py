@@ -39,7 +39,6 @@ class QueryVehiclesMixin:
                                    4 = CHARGING_TRIP
                                    5 = CRUISING_TRIP
                                    6 = PICKUP_TRIP
-                                   7 = ACCESSIBLE_RELOCATION_TRIP
                                    8 = PRIVATE_TRIP,
               'x':       <float> SIM/internal x coordinate; projected/local
                                   SUMO x if transform_coords=True,
@@ -49,7 +48,7 @@ class QueryVehiclesMixin:
               'pos_ref': <str> reference point for the vehicle pose,
               'vehicleLength': <float> actual vehicle length in meters,
               'bearing': <float> heading in degrees (0 = north, clockwise),
-              'acceleration':     <float> current longitudinal acceleration (m/sÂ²),
+              'acceleration':     <float> current longitudinal acceleration (m/s²),
               'speed':   <float> current speed (m/s),
               'originZoneId': <int> current trip origin zone ID,
               'destinationZoneId': <int> current trip destination zone ID,
@@ -60,7 +59,6 @@ class QueryVehiclesMixin:
               'onRoad':      <bool> whether the vehicle occupies a road-like facility,
               'onConnector': <bool> whether that facility is an intersection connector,
               'segmentId': <str> physical road or connector ID,
-                                 an intersection connector,
                'laneIndex': <int | None> compact 0-based physical-road lane
                                   index; None on a connector,
               'distanceToSegmentEnd': <float> distance to the next junction on a physical

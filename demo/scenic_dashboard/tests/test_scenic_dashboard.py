@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -1596,6 +1596,33 @@ class DashboardHTTPTests(unittest.TestCase):
             with self.subTest(path=path):
                 status, _ = self.request(path)
                 self.assertIn(status, (403, 404))
+        for path in ("/sessions/C:/Windows/win.ini", "/sessions/" + quote(str(root / "private.txt"))):
+            with self.subTest(path=path):
+                status, _ = self.request(path)
+                self.assertIn(status, (403, 404))
+
+    def test_unread_input_is_read_before_closing(self):
+        # Otherwise Windows resets the connection and can drop the answer.
+        connection = Mock(**{"recv.side_effect": [b"unread", b""]})
+        self.server.close_request(connection)
+        self.assertEqual([call[0] for call in connection.method_calls], ["settimeout", "recv", "recv", "close"])
+
+    def test_network_session_paths_are_denied_without_opening_them(self):
+        # Windows contacts the server while resolving such a path.
+        original, opened = Path.resolve, []
+
+        def resolve(path, *args, **kwargs):
+            if "share" in path.parts or "share" in str(path):
+                opened.append(path)
+                return path
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "resolve", resolve):
+            for path in ("/sessions/%5C%5Chost%5Cshare%5Cx", "/sessions///host/share/x"):
+                with self.subTest(path=path):
+                    status, _ = self.request(path)
+                    self.assertIn(status, (403, 404))
+        self.assertEqual(opened if os.name == "nt" else [], [])
 
 
 if __name__ == "__main__":

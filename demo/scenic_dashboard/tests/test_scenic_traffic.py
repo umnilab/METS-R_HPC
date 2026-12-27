@@ -231,7 +231,7 @@ class NativeScenicRoutingTests(unittest.TestCase):
         self.assertIs(routing_utils.choose_destination_route, original)
 
     def test_reported_ego_failure_with_current_api_response(self):
-        """Reproduce the reported failure in the installed Scenic router."""
+        """Connectors in the reply made older Scenic routers reject every route."""
         try:
             from scenic.simulators.metsr import routing_utils
         except ModuleNotFoundError as error:
@@ -256,10 +256,6 @@ class NativeScenicRoutingTests(unittest.TestCase):
         placement = dict(route_origin="527", route_query_origin="527", segment_id="527")
         with patch.object(routing_utils, "identify_nearest_road", return_value="528"), \
                 patch.object(routing_utils.utils, "carlaToScenicPosition", return_value=(0, 0, 0)):
-            with self.assertRaisesRegex(routing_utils.SimulationCreationError, "multi-road trajectory.*mapped segment 527"):
-                routing_utils.choose_destination_route(simulation, obj, placement)
-            self.assertEqual(query.call_count, 100)
-            query.reset_mock()
             restore = traffic.install_destination_routing()
             try:
                 self.assertEqual(routing_utils.choose_destination_route(simulation, obj, placement), ["527", "528"])

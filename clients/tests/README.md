@@ -6,7 +6,6 @@ Run offline checks from the repository root after installing `requirements.txt`:
 python -m unittest discover -s models/tests
 python -m unittest discover -s clients/tests
 python -m unittest discover -s utils/tests
-python -m unittest discover -s demo/transit_dashboard/tests
 python -m unittest discover -s demo/scenic_dashboard/tests
 ```
 
@@ -14,7 +13,7 @@ The live check is opt-in and requires Docker with host networking enabled:
 
 ```bash
 python clients/tests/smoke_latest_sim.py
-python clients/tests/smoke_latest_sim.py --image ennuilei/mets-r_sim:latest --report output/latest_sim_validation.json
+python clients/tests/smoke_latest_sim.py --image ghcr.io/umnilab/mets-r_sim:java25 --report output/latest_sim_validation.json
 ```
 
 It uses the ordinary run-directory and Docker launch code, a free local port,
@@ -25,15 +24,31 @@ with the actual Docker console error before trying client operations.
 
 The checks cover canonical route and active-segment responses, EV creation and
 departure, partial lane-query/control responses, a timed bus/microtransit lane
-rule, stepping past the rule boundary, and snapshot restoration. The test also
+rule, stepping past the rule boundary, sending EVs to charge with and without a
+chosen charger type and station, the error codes for charger types that cannot
+be used, and snapshot restoration. The test also
 receives and decodes a real v9 visualization WebSocket frame through its final
 byte and checks populated simulator trajectory chunks and manifest metadata.
+
+## December 26, 2026 verification
+
+Code was compared against upstream commit
+[`26fee49`](https://github.com/umnilab/METS-R_SIM/commit/26fee491e94b0ec4ce270ea17536fdde527ff0f5).
+Offline results: **676 passed, 36 skipped** across the four suites above,
+without CARLA and Scenic.
+
+The live check **passed** against `ghcr.io/umnilab/mets-r_sim:java25`, digest:
+
+```text
+sha256:d0c81124ca2d917ed8575d4594775fa125d13e02fb16f1225e3939328bc3ceec
+```
 
 ## December 3, 2026 verification
 
 Code was compared against upstream commit
 [`87df1ad`](https://github.com/umnilab/METS-R_SIM/commit/87df1ad2bdb48c907c0e5d9945a5307f52f6863b).
-Offline results: **561 passed, 21 skipped** across the five suites above.
+Offline results: **561 passed, 21 skipped** across these suites and those of the
+transit dashboard, which has since been removed.
 
 The live check **passed** against `ennuilei/mets-r_sim:latest`, digest:
 

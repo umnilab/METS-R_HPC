@@ -9,10 +9,14 @@ from unittest.mock import patch
 
 from shapely.geometry import MultiPolygon, Point, Polygon, box
 
-from scenic.core.distributions import RejectionException, Samplable
-from scenic.core.regions import PolygonalRegion, PolylineRegion, nowhere
-from scenic.core.vectors import VectorField
-from scenic.domains.driving.roads import Road
+try:
+    from scenic.core.distributions import RejectionException, Samplable
+    from scenic.core.regions import PolygonalRegion, PolylineRegion, nowhere
+    from scenic.core.vectors import VectorField
+    from scenic.domains.driving.road_sampling import RoadSampler
+    from scenic.domains.driving.roads import Road
+except ImportError:
+    RoadSampler = None
 
 from scenic_integration import demand
 from scenic_integration.demand import (
@@ -33,6 +37,9 @@ def road(road_id, polygon, heading=0, uid=None):
         orientation=VectorField(f"heading:{road_id}", lambda point: heading),
         lanes=(), forwardLanes=None, backwardLanes=None, sections=(), signals=(),
     )
+
+
+needs_scenic = unittest.skipUnless(RoadSampler, "Requires the METSR2 branch of the Scenic fork")
 
 
 class CountedRoads:
@@ -63,6 +70,7 @@ def resolved(simulation, road_network, prepared, road_ids=()):
     return sampled_spawn_road(simulation, road_network, prepared, road_ids).sample()
 
 
+@needs_scenic
 class RoadSpawnSamplingTests(unittest.TestCase):
     def setUp(self):
         self.simulation = SimpleNamespace()
@@ -235,6 +243,7 @@ class RoadSpawnTemplateTests(unittest.TestCase):
         explicit = spawn.split("elif not globalParameters.allow_bubble_spawns:", 1)[0]
         self.assertNotIn("sampled_spawn_road(", explicit)
 
+    @needs_scenic
     def test_real_spawn_scenario_keeps_explicit_poses_and_excludes_partial_roads(self):
         import scenic
         from scenic.core.simulators import DummySimulator

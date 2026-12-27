@@ -58,7 +58,6 @@ except WorkingDirectoryUnavailable as exc:
 _REPO_ROOT = _THIS_DIR.parent
 _DEFAULT_CONFIG = _REPO_ROOT / "configs" / "metsr_config" / "run_cosim_CARLAT5.json"
 _DEFAULT_TOWN = "Town05"
-_DEFAULT_IMAGE = "ennuilei/mets-r_sim"
 
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -75,7 +74,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=4000, help="METS-R websocket port.")
     parser.add_argument("--seed", type=int, default=42, help="Simulation random seed.")
     parser.add_argument("--name", default=None, help="Override the output folder run name.")
-    parser.add_argument("--image", default=_DEFAULT_IMAGE, help="Docker image to run.")
+    parser.add_argument("--image", default=None, help="Docker image to run instead of the config's or the published one. "
+                        "A legacy Repast image also needs container_use_repast in the config.")
     parser.add_argument("--sim-folder", default=None, help="Existing/prepared sim folder, useful with an already-running server.")
     parser.add_argument("--wait-seconds", type=float, default=60.0, help="Seconds to wait for METS-R to open the websocket.")
     parser.add_argument("--probe-interval-s", type=float, default=0.5, help="Port probe interval while waiting.")
@@ -192,35 +192,13 @@ def prepare_blank_config(args: argparse.Namespace) -> tuple[Any, str]:
     return config, str(sim_folder)
 
 
-def start_metsr_docker_container(config: Any, image: str) -> Optional[str]:
-    from utils.util import get_classpath2
+def start_metsr_docker_container(config: Any, image: Optional[str] = None) -> str:
+    from utils.simulation_launch import run_simulation_in_docker
 
-    sim_folder = str(Path(config.sim_dirs[0]).resolve())
-    sim_command = (
-        f"{config.java_path}java -Xmx16G "
-        f"-cp {get_classpath2(config, False)} "
-        f"repast.simphony.batch.BatchMain "
-        f"-params {config.sim_dir}mets_r.rs/batch_params.xml "
-        f"-interactive {config.sim_dir}mets_r.rs"
-    )
-    docker_args = [
-        "docker",
-        "run",
-        "-d",
-        "--rm",
-        "--mount",
-        f"src={sim_folder},target=/home/test,type=bind",
-        "--net=host",
-        str(image),
-        "/bin/bash",
-        "-c",
-        f"cd /home/test && {sim_command}",
-    ]
-    result = subprocess.run(docker_args, capture_output=True, text=True)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "unknown Docker error").strip()
-        raise RuntimeError(f"Failed to start METS-R Docker container: {detail}")
-    return result.stdout.strip() or None
+    if image:
+        config.docker_image = str(image)
+    return run_simulation_in_docker(config)[0].container_id
+
 
 def stop_metsr_docker_container(container_id: Optional[str]) -> None:
     if not container_id:
@@ -307,10 +285,13 @@ def main() -> int:
         if container_id:
             print(f"METS-R Docker container ID: {container_id}")
         if not wait_for_port(args.host, int(args.port), args.wait_seconds, args.probe_interval_s):
+            from utils.simulation_diagnostics import read_fatal_simulator_error
+
+            fatal_error = read_fatal_simulator_error(sim_folder)
             stop_metsr_docker_container(container_id)
             raise RuntimeError(
                 f"METS-R SIM did not open ws://{args.host}:{int(args.port)} within {float(args.wait_seconds):.1f}s. "
-                "Check Docker Desktop host networking and the METS-R logs in the output folder."
+                + (fatal_error or "Check Docker Desktop host networking and the METS-R logs in the output folder.")
             )
 
     print(f"METS-R websocket: ws://{args.host}:{int(args.port)}")

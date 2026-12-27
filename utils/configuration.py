@@ -5,7 +5,7 @@ import socket
 import sys
 import time
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import ExitStack, closing
 from types import SimpleNamespace
 
 
@@ -82,23 +82,30 @@ def _instance_value(value, index):
     return value
 
 
-def find_free_ports(options, num_simulations):
-    """Store candidate TCP ports on the options namespace before launch."""
-    options.ports = []
-    while True:
-        for _ in range(num_simulations):
-            with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as probe:
+def find_free_ports(options, num_simulations, max_attempts=20):
+    """Store distinct free TCP ports on the options namespace before launch."""
+    for attempt in range(1, max_attempts + 1):
+        candidates = []
+        # Hold every probe open so that two simulations cannot get one port.
+        with ExitStack() as probes:
+            for _ in range(num_simulations):
+                probe = probes.enter_context(
+                    closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+                )
                 probe.bind(("localhost", 0))
-                options.ports.append(probe.getsockname()[1])
+                candidates.append(probe.getsockname()[1])
         try:
-            for port in options.ports:
-                probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                probe.bind(("", port))
-                probe.close()
-            break
-        except:
-            print("The port is not valid anymore, regenerate it")
+            # A port can be free on localhost but taken on another interface.
+            for port in candidates:
+                with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as probe:
+                    probe.bind(("", port))
+        except OSError:
+            if attempt == max_attempts:
+                raise
+            print("A selected port is already in use; choosing new ports")
             continue
+        options.ports = candidates
+        break
     time.sleep(1)
 
 

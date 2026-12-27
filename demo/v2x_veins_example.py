@@ -132,8 +132,9 @@ def get_arguments(argv):
     )
     parser.add_argument(
         "--metsr_transform_coords",
-        action="store_true",
-        help="Ask METS-R for transformed lon/lat coordinates instead of network coordinates.",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Ask METS-R for coordinates in metres, which the radio models need, instead of lon/lat degrees.",
     )
     parser.add_argument("--host", default=None, help="Override Veins bridge host.")
     parser.add_argument("--port", type=int, default=None, help="Override Veins bridge port.")
@@ -359,6 +360,26 @@ def query_selected_metsr_vehicles(metsr, args):
                 if len(candidates) >= args.metsr_vehicle_count:
                     return candidates
     return candidates
+
+
+def assign_bridge_ids(vehicles, bridge_ids):
+    """Give each METS-R vehicle a positive ID which is unique in the bridge.
+
+    METS-R numbers private and public vehicles separately, while the bridge
+    knows one ID space and skips ID 0. Usable IDs stay as they are.
+    ``bridge_ids`` keeps the assignment between ticks.
+    """
+    for vehicle in vehicles:
+        key = (vehicle["isPrivate"], vehicle["vehicleId"])
+        if key not in bridge_ids:
+            used = set(bridge_ids.values())
+            candidate = vehicle["vehicleId"]
+            if candidate <= 0 or candidate in used:
+                candidate = max(1_000_000, *used, *(item["vehicleId"] for item in vehicles)) + 1
+            bridge_ids[key] = candidate
+        vehicle["metsrVehicleId"] = vehicle["vehicleId"]
+        vehicle["vehicleId"] = bridge_ids[key]
+    return vehicles
 
 
 def step_metsr(metsr):
@@ -1034,6 +1055,7 @@ def main(argv=None):
     )
     rows = []
     message_rows = []
+    bridge_ids = {}
     reported_model = False
     try:
         client.connect()
@@ -1050,7 +1072,9 @@ def main(argv=None):
                             "Pass --metsr_vehicle_ids with active vehicles, warm up METS-R, or use "
                             "--vehicle_source town05_seed for a static offline demo."
                         )
-                    vehicle_records = vehicle_records[: max(4, args.metsr_vehicle_count)]
+                    vehicle_records = assign_bridge_ids(
+                        vehicle_records[: max(4, args.metsr_vehicle_count)], bridge_ids
+                    )
                 else:
                     vehicle_records = make_town05_vehicle_records(args, tick)
                 messages = make_town05_bsm_messages(args, vehicle_records, tick)

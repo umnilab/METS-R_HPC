@@ -360,7 +360,7 @@ export METSR_BRIDGE_DIR="$HOME/src/METS-R_HPC/omnetpp_bridge"
 Scenic dashboard starts a fresh owned process on a private loopback port for each trial
 and stops it afterward; a manually started runner is unnecessary in this
 mode. Select **External** only when using a runner you started yourself.
-See the [Scenic dashboard V2X guide](../demo/tracr_demo/README.md#collection-and-chai-demo-setups)
+See the [Scenic dashboard V2X guide](../demo/scenic_dashboard/README.md#collection-and-chai-demo-setups)
 for configuration, lifecycle details, and per-trial native logs.
 
 ### Simu5G setup troubleshooting

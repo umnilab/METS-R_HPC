@@ -7,8 +7,8 @@ For an Autoware drive or paired LiDAR and traffic-light tests, follow the [Town0
 ## Quick start
 
 Run the commands below from the repository root using your existing PCLA
-environment, with the METSRSim Scenic fork and the Python CARLA package matching
-your server installed. The dashboard's simulation runtime is included in
+environment, with the [METSR2 branch of the Scenic fork](https://github.com/Kv139/Scenic/tree/METSR2)
+and the Python CARLA package matching your server installed. The dashboard's simulation runtime is included in
 [`support/`](support/); no local-only demo scripts are required.
 
 1. Start CARLA with Town12 installed. Loading Town12 before starting an experiment
@@ -412,20 +412,17 @@ does not release the model's brake. Impromptu removes CARLA's gravity contributi
 from acceleration, waits for consecutive settled sensor samples before its
 first inference, and records the synthetic camera calibration.
 
-The [comparison switches and validation limits](pcla_agent_audit.md#remaining-limits-and-interpreting-new-runs)
-describe original-input control modes, the optional MindDrive decision-projection
-optimization and stationary-start sensor check, and TFv6's separately selected
+Optional settings select original-input control modes, the MindDrive
+decision-projection optimization and stationary-start sensor check, and TFv6's
 bounded recovery controller.
 Recovery is disabled by default and its results are labeled as a modified
 controller. Selected profiles and their evidence are saved in each trial's
 `agent_input_contract`.
 
-The [23 November Town12 follow-up](pcla_agent_audit.md) does not establish a
-general driving fix. MindDrive's original road departure and contact reproduced;
-the released-example Impromptu input profile made no meaningful progress at four
-starts; and TFv6 remained stopped at all three sites in its 20-second native-control
-comparisons. The report separates those results from experimental departure
-assistance and from the longer check of TFv6's existing native stuck recovery.
+These settings are not a general driving fix. In Town12 runs on 23 November,
+MindDrive's original road departure and contact reproduced; the released-example
+Impromptu input profile made no meaningful progress at four starts; and TFv6
+remained stopped at all three sites in its 20-second native-control comparisons.
 
 `METSR_TFV6_STOP_RECOVERY=bounded_departure` selects the experimental departure
 controller for a confirmed stop. It adds front/rear LiDAR checks, a two-second
@@ -553,10 +550,6 @@ attack, and inspect the policy path, applied steering, lane offset, and first
 collision together. A stop-sign wait and a vehicle pushing against a pole need
 different fixes.
 
-The [follow-up driving diagnosis](pcla_agent_audit.md#follow-up-town12-driving-diagnosis)
-documents the reproduced MindDrive fence collision, verified loading/vehicle
-fixes, controlled input comparisons, and the TFv6 native stop/recovery wait.
-
 The optional **Save profiling results** run setting uses
 [Pyinstrument](https://pyinstrument.readthedocs.io/en/latest/guide.html) to sample
 the worker's call stack every **10 ms**. This replaces the previous
@@ -650,9 +643,6 @@ PCLA throttle/brake commands are saturated to 0–1 and steering to −1–1 bef
 command perturbations, using the same helper as the benchmark runner. Non-finite
 commands fail explicitly.
 
-See the [AV agent compatibility and GPU guide](pcla_gpu.md) for every installed
-agent's memory guidance and the [complete input/timing audit](pcla_agent_audit.md)
-for checked sensor formats, model-specific cadence, corrected defects and limits.
 Each trial saves its clock/vehicle checks and sensor frame diagnostics in
 `results.json` under `agent_input_contract`. The installed LBC registry entries
 need a genuine LBC `rgb_model_dir` checkpoint; their WOR configurations are

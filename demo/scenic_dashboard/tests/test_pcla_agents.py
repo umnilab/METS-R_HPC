@@ -8,8 +8,9 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -316,7 +317,14 @@ class AgentCatalogApiTests(unittest.TestCase):
                         initial = json.load(response)
                     catalog.assert_called_with(manager.config["connection"]["pcla_dir"])
                     query = urlencode({"pcla_dir": "a path/with spaces"})
-                    with urlopen(base + "?" + query, timeout=5) as response:
+                    # Any web page can send the plain request, so it must not choose a path.
+                    with self.assertRaises(HTTPError) as refused:
+                        urlopen(base + "?" + query, timeout=5)
+                    self.assertEqual(refused.exception.code, 403)
+                    refused.exception.close()
+                    self.assertEqual(catalog.call_count, 1)
+                    request = Request(base + "?" + query, headers={"X-Scenic-Token": initial["token"]})
+                    with urlopen(request, timeout=5) as response:
                         refreshed = json.load(response)
                     catalog.assert_called_with("a path/with spaces")
                     self.assertEqual(refreshed["config"], initial["config"])

@@ -14,6 +14,9 @@ from pathlib import Path
 
 from utils.transit_routes import fixed_route_paths
 
+# Passengers per taxi in METS-R SIM (ElectricTaxi.MAX_PASSENGERS).
+TAXI_CAPACITY = 4
+
 
 def mounted_network_path(network, config, repo_root=None):
     """Translate a host SUMO path to the launcher's data mount namespace."""
@@ -442,23 +445,25 @@ class TransitService:
         stops = {s["id"]: s for s in self.stops}
         origin, destination = stops[event["origin"]], stops[event["destination"]]
         passengers = event["passengers"]
+        parties = [passengers]
+        if event["mode"] == "taxi":
+            # METS-R refuses to dispatch a taxi to a party which does not fit in it.
+            parties = [min(TAXI_CAPACITY, passengers - start) for start in range(0, passengers, TAXI_CAPACITY)]
         if self.client:
             wait = max(1, round(self.demand["max_wait_seconds"] / self.step_size))
-            if event["mode"] == "bus":
-                response = checked(self.client.add_bus_requests(origin["zone_id"], destination["zone_id"],
-                                                                passengers, max_waiting_time=wait))
-            else:
-                response = checked(self.client.add_taxi_requests(origin["zone_id"], destination["zone_id"],
-                                                                 passengers, max_waiting_time=wait))
-            for record in records(response):
-                if "requestId" in record:
-                    self._request_modes[record["requestId"]] = event["mode"]
+            add_requests = self.client.add_bus_requests if event["mode"] == "bus" else self.client.add_taxi_requests
+            for party in parties:
+                response = checked(add_requests(origin["zone_id"], destination["zone_id"],
+                                                party, max_waiting_time=wait))
+                for record in records(response):
+                    if "requestId" in record:
+                        self._request_modes[record["requestId"]] = event["mode"]
         else:
             origin["waiting"] += passengers
             if event["mode"] == "bus":
                 origin["bus_waiting"] = origin.get("bus_waiting", 0) + passengers
         self.generated_passengers += passengers
-        self.generated_requests += 1
+        self.generated_requests += len(parties)
 
     def _inject_due(self):
         if self.demand["mode"] == "events":

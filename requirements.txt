@@ -10,8 +10,7 @@ contextily # for figures in tutorial notebooks
 pyproj
 scipy>=1.11  # compiled sparse routing for the transit intermodal planner
 ujson
-websockets
-networkx
+websockets>=14
 # Optional
 # kafka-python
 # adtk

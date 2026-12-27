@@ -72,7 +72,7 @@ class QueryRoutingMixin:
         if not isinstance(transform_coords, list):
             transform_coords = [transform_coords] * len(orig_x)
 
-        assert len(orig_x) == len(orig_y) == len(dest_x) == len(dest_y), "Length of orig_x, orig_y, dest_x, and dest_y must be the same"
+        assert len(orig_x) == len(orig_y) == len(dest_x) == len(dest_y) == len(transform_coords), "Length of orig_x, orig_y, dest_x, dest_y, and transform_coords must be the same"
 
         for orig_x, orig_y, dest_x, dest_y, transform_coord in zip(orig_x, orig_y, dest_x, dest_y, transform_coords):
             msg["data"].append({
@@ -139,7 +139,7 @@ class QueryRoutingMixin:
         if not isinstance(k, list):
             k = [k] * len(orig_x)
 
-        assert len(orig_x) == len(orig_y) == len(dest_x) == len(dest_y), "Length of orig_x, orig_y, dest_x, and dest_y must be the same"
+        assert len(orig_x) == len(orig_y) == len(dest_x) == len(dest_y) == len(transform_coords) == len(k), "Length of orig_x, orig_y, dest_x, dest_y, transform_coords, and k must be the same"
 
         for orig_x, orig_y, dest_x, dest_y, transform_coord, k in zip(orig_x, orig_y, dest_x, dest_y, transform_coords, k):
             msg["data"].append({
@@ -241,7 +241,7 @@ class QueryRoutingMixin:
         if not isinstance(k, list):
             k = [k] * len(orig_road)
 
-        assert len(orig_road) == len(dest_road), "Length of orig_road and dest_road must be the same"
+        assert len(orig_road) == len(dest_road) == len(k), "Length of orig_road, dest_road, and k must be the same"
 
         for orig_road, dest_road, k in zip(orig_road, dest_road, k):
             msg["data"].append({
@@ -1074,7 +1074,7 @@ class QueryRoutingMixin:
                 continue
             road_id = str(road_id)
             status = str(road.get("status", "ok")).lower()
-            if status in {"error", "REMOVED", "DELETE", "DELETED"}:
+            if status in {"error", "removed", "delete", "deleted"}:
                 if road_id in graph and status != "error":
                     graph.remove_node(road_id)
                 continue

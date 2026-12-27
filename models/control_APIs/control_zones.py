@@ -24,8 +24,8 @@ class ControlZonesMixin:
             z = [z] * len(x)
         if not isinstance(transform_coord, list):
             transform_coord = [transform_coord] * len(x)
-        assert len(x) == len(y) == len(z) == len(capacity) == len(zone_type), \
-            "x, y, z, capacity, and zone_type must have the same length"
+        assert len(x) == len(y) == len(z) == len(capacity) == len(zone_type) == len(transform_coord), \
+            "x, y, z, capacity, zone_type, and transform_coord must have the same length"
         for xi, yi, zi, cap, ztype, tc in zip(x, y, z, capacity, zone_type, transform_coord):
             msg["data"].append({"x": xi, "y": yi, "z": zi, "transformCoordinates": tc, "capacity": cap, "zoneType": ztype})
         res = self.send_receive_msg(msg, ignore_heartbeats=True)

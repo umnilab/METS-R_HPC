@@ -40,10 +40,11 @@ class KafkaDataSender:
                 "Invalid topic. Choose from: " + ", ".join(sorted(ALLOWED_TOPICS))
             )
         records = data if isinstance(data, list) else [data]
-        for record in records:
-            self.producer.send(topic, record)
+        futures = [self.producer.send(topic, record) for record in records]
         if flush:
             self.producer.flush()
+            for future in futures:
+                future.get()  # flush() does not report records the broker refused
 
     def close(self):
         self.producer.flush()

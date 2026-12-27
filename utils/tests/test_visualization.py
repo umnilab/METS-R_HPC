@@ -28,7 +28,9 @@ def client_class(test_case):
         modules["websockets"].sync = modules["websockets.sync"]
         modules["websockets.sync"].client = modules["websockets.sync.client"]
         modules["websockets.sync.client"].connect = Mock()
-        test_case.enterContext(patch.dict(sys.modules, modules))
+        stubs = patch.dict(sys.modules, modules)
+        test_case.addCleanup(stubs.stop)
+        stubs.start()
     return importlib.import_module("clients.METSRClient").METSRClient
 
 
@@ -81,6 +83,20 @@ class VisualizationProtocolTests(unittest.TestCase):
                     100, 0, 0,
                 )
                 self.assertEqual(struct.unpack_from(">i", data, offset)[0], -1)
+
+    def test_energy_is_read_from_vehicle_and_bus_records(self):
+        for group, offset in (("ev_private", 40), ("ev_occupied", 40), ("bus", 36)):
+            for field in ("totalEnergyConsumed", "energyConsumed"):
+                with self.subTest(group=group, field=field):
+                    data = protocol._viz_vehicle_record_bytes(
+                        group, {"vehicleId": 1, "x": 0, "y": 0, field: 2.5}, 100, 0, 0)
+                    self.assertEqual(struct.unpack_from(">f", data, offset), (2.5,))
+
+    def test_zone_frame_holds_matched_requests(self):
+        data = protocol._viz_zone_record_bytes(
+            dict(zoneId=1, x=0, y=0, matchedTaxiRequests=21, matchedBusRequests=22,
+                 pickupTaxiRequests=1, pickupBusRequests=2), 100, 0, 0)
+        self.assertEqual(struct.unpack_from(">2i", data, 56), (21, 22))
 
     def test_manifest_step_size_is_seconds_per_tick_independent_of_frame_interval(self):
         manifest = protocol._viz_manifest([], 100, 0, 0, 4, 10, step_size=0.05)
@@ -365,6 +381,17 @@ class VisualizationLifetimeTests(unittest.TestCase):
         server.shutdown.assert_called_once_with()
         thread.join.assert_called_once_with(timeout=0.1)
         self.assertEqual(result[0]["returncode"], 0)
+
+    def test_error_without_a_message_does_not_end_the_cleanup(self):
+        with patch.object(registry, "_VISUALIZATION_SERVER_REGISTRY", [{"port": 1}, {"port": 2}]), \
+                patch.object(servers, "stop_visualization_server", side_effect=[TimeoutError(), None]):
+            records = registry.stop_all_visualization_servers(verbose=False)
+        self.assertEqual([record["stderr"] for record in records], ["TimeoutError", ""])
+
+    def test_second_file_server_cannot_share_a_busy_port(self):
+        with servers.ReusableThreadingHTTPServer(("127.0.0.1", 0), servers.CORSRequestHandler) as first:
+            with self.assertRaises(OSError):
+                servers.ReusableThreadingHTTPServer(first.server_address, servers.CORSRequestHandler).server_close()
 
     def test_start_from_config_resolves_binary_output_and_returns_owned_stop(self):
         with tempfile.TemporaryDirectory() as temporary:

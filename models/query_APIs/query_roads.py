@@ -211,13 +211,12 @@ class QueryRoadsMixin:
         my_msg = {"messageType": "centerLine"}
         if id is not None:
             my_msg['data'] = []
-            if not isinstance(id, list):
-                id = [id]
-            if not isinstance(lane_index, list):
-                lane_index = [lane_index] * len(id)
-            if not isinstance(transform_coords, list):
-                transform_coords = [transform_coords] * len(id)
-            for i, lane_idx, tran in zip(id, lane_index, transform_coords):
+            ids = _as_list(id)
+            lane_indices = _batch_field_values(lane_index, len(ids), "lane_index", "id")
+            transforms = _batch_field_values(
+                transform_coords, len(ids), "transform_coords", "id"
+            )
+            for i, lane_idx, tran in zip(ids, lane_indices, transforms):
                 my_msg['data'].append({
                     "segmentId": i,
                     "laneIndex": lane_idx,
