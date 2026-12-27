@@ -6,6 +6,30 @@ from unittest.mock import Mock, patch
 from utils import cosim_support
 
 
+class DashboardRenderingTests(unittest.TestCase):
+    def test_ego_edges_and_peer_counts(self):
+        records = [{"vid": 1, "receiver_id": 2}, {"vid": "2", "receiver_id": 1},
+                   {"vid": 3, "receiver_id": 5, "_tracr_ego_heard": True},
+                   {"vid": 4, "receiver_id": 4}]
+        hub, nodes, edges, count = cosim_support._bsm_graph(records, 1)
+        self.assertEqual(count, 3)
+        self.assertEqual([(node["key"], node["count"]) for node in nodes],
+                         [("4", 2), ("3", 1), ("2", 2)])
+        self.assertEqual([(e["source"], e["target"], e["role"]) for e in edges],
+                         [(hub, "2", "outbound"), ("2", hub, "inbound"), ("3", hub, "inbound")])
+
+    def test_only_edges_between_visible_peers_are_drawn(self):
+        records = [{"vid": i, "receiver_id": i + 1} for i in range(20)]
+        _, nodes, edges, count = cosim_support._bsm_graph(records, None)
+        self.assertEqual((len(nodes), len(edges), count), (12, 11, 21))
+        self.assertEqual({node["key"] for node in nodes}, {str(i) for i in range(9, 21)})
+
+    def test_external_page_embeds_styles_from_the_dashboard_directory(self):
+        css = cosim_support.TRACRDashboard._external_css()
+        self.assertIn(".tracr-wrap", css)
+        self.assertIn("@media (max-width: 900px)", css)
+
+
 class RoadGraphTests(unittest.TestCase):
     def test_failed_road_query_is_reported_and_tried_again(self):
         metsr = Mock()

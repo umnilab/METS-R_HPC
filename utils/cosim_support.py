@@ -8,6 +8,7 @@ import shutil
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
@@ -1998,15 +1999,9 @@ def _short_bsm_node_label(value, limit=10):
     return text[: max(1, limit - 1)] + "..."
 
 
-def bsm_map_png(records, source_label="Kafka", ego_vehicle_id=None, ego_state=None, ego_marker_records=None):
-    import matplotlib.pyplot as plt
-
-    records = list(records or [])[-80:]
-    if not records:
-        return blank_png(f"Waiting for {source_label} BSM records", width=6.4, height=3.6)
-
+def _bsm_graph(records, ego_vehicle_id):
+    """Collect the latest twelve peers and the edges whose endpoints are visible."""
     hub_key = "__ego__" if ego_vehicle_id is not None else "__bsm__"
-    hub_label = f"ego {ego_vehicle_id}" if ego_vehicle_id is not None else "BSM"
     nodes = {}
     edges = []
 
@@ -2020,7 +2015,6 @@ def bsm_map_png(records, source_label="Kafka", ego_vehicle_id=None, ego_state=No
         if node is None:
             node = {
                 "key": key,
-                "raw_id": raw_id,
                 "label": _short_bsm_node_label(raw_id),
                 "role": role,
                 "count": 0,
@@ -2033,80 +2027,47 @@ def bsm_map_png(records, source_label="Kafka", ego_vehicle_id=None, ego_state=No
             node["role"] = role
         return key
 
-    def add_edge(source, target, role, index):
-        if source is None or target is None or source == target:
-            return
-        edges.append({"source": source, "target": target, "role": role, "latest": int(index)})
-
     for index, record in enumerate(records):
         sender = bsm_sender_id(record)
         receiver = bsm_receiver_id(record)
         if sender is None:
             sender = f"record-{index}"
-        sender_is_ego = ego_vehicle_id is not None and _same_vehicle_id(sender, ego_vehicle_id)
-        receiver_is_ego = ego_vehicle_id is not None and _same_vehicle_id(receiver, ego_vehicle_id)
-        heard_by_ego = bool(isinstance(record, Mapping) and record.get("_tracr_ego_heard"))
-
-        if ego_vehicle_id is not None:
-            if sender_is_ego:
-                target = touch_node(receiver if receiver is not None else "broadcast", "outbound", index)
-                add_edge(hub_key, target, "outbound", index)
-            elif receiver_is_ego or heard_by_ego or receiver is None:
-                source = touch_node(sender, "inbound", index)
-                add_edge(source, hub_key, "inbound", index)
-            else:
-                source = touch_node(sender, "other", index)
-                target = touch_node(receiver if receiver is not None else "broadcast", "other", index)
-                add_edge(source, target, "other", index)
+        target_id = receiver if receiver is not None else "broadcast"
+        if ego_vehicle_id is not None and _same_vehicle_id(sender, ego_vehicle_id):
+            role = "outbound"
+            source = hub_key
+            target = touch_node(target_id, role, index)
+        elif ego_vehicle_id is not None and (
+            receiver is None or _same_vehicle_id(receiver, ego_vehicle_id)
+            or (isinstance(record, Mapping) and record.get("_tracr_ego_heard"))
+        ):
+            role = "inbound"
+            source = touch_node(sender, role, index)
+            target = hub_key
         else:
-            source = touch_node(sender, "other", index)
-            target = touch_node(receiver if receiver is not None else "broadcast", "other", index)
-            add_edge(source, target, "other", index)
+            role = "other"
+            source = touch_node(sender, role, index)
+            target = touch_node(target_id, role, index)
+        if source is not None and target is not None and source != target:
+            edges.append({"source": source, "target": target, "role": role, "latest": index})
+
+    visible = sorted(nodes.values(), key=lambda node: (node["latest"], node["count"]), reverse=True)[:12]
+    keys = {node["key"] for node in visible}
+    keys.add(hub_key)
+    edges = [edge for edge in edges if edge["source"] in keys and edge["target"] in keys]
+    return hub_key, visible, edges, len(nodes)
 
 
-    node_items = sorted(nodes.values(), key=lambda item: (item["latest"], item["count"]), reverse=True)
-    max_visible_nodes = 12
-    visible_nodes = node_items[:max_visible_nodes]
-    hidden_count = max(0, len(node_items) - len(visible_nodes))
-    visible_keys = {node["key"] for node in visible_nodes}
-    visible_edges = [
-        edge
-        for edge in edges[-120:]
-        if (edge["source"] == hub_key or edge["source"] in visible_keys)
-        and (edge["target"] == hub_key or edge["target"] in visible_keys)
-    ]
-
-    fig, ax = plt.subplots(figsize=(6.4, 3.6))
-    fig.patch.set_facecolor("#050608")
-    fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
-    ax.set_facecolor("#050608")
-    ax.set_xlim(-3.15, 3.15)
-    ax.set_ylim(-1.78, 1.78)
-    ax.set_aspect("equal", adjustable="box")
-
-    ring = plt.Circle((0.0, 0.0), 1.18, color="#0f172a", fill=False, linewidth=1.0, alpha=0.46)
-    ax.add_patch(ring)
-    ring = plt.Circle((0.0, 0.0), 1.52, color="#1e293b", fill=False, linewidth=0.75, alpha=0.28)
-    ax.add_patch(ring)
-
-    positions = {hub_key: (0.0, 0.0)}
-    count = max(1, len(visible_nodes))
-    ring_radius = 1.42 if count > 6 else 1.22
-    for index, node in enumerate(visible_nodes):
-        angle = (2.0 * math.pi * index / count) - (math.pi / 2.0)
-        positions[node["key"]] = (ring_radius * math.cos(angle), ring_radius * math.sin(angle))
-
-    latest_edge_index = max((edge["latest"] for edge in visible_edges), default=-1)
+def _draw_bsm_edges(ax, positions, visible_edges):
+    latest_edge_index = visible_edges[-1]["latest"] if visible_edges else -1
     edge_styles = {
         "inbound": ("#22d3ee", 0.52),
         "outbound": ("#f59e0b", 0.58),
         "other": ("#64748b", 0.30),
     }
     for edge in visible_edges:
-        source = positions.get(edge["source"])
-        target = positions.get(edge["target"])
-        if source is None or target is None:
-            continue
+        source = positions[edge["source"]]
+        target = positions[edge["target"]]
         color, alpha = edge_styles.get(edge["role"], edge_styles["other"])
         width = 1.9 if edge["latest"] == latest_edge_index else 1.1
         ax.annotate(
@@ -2125,6 +2086,8 @@ def bsm_map_png(records, source_label="Kafka", ego_vehicle_id=None, ego_state=No
             zorder=1,
         )
 
+
+def _draw_bsm_nodes(ax, positions, visible_nodes, hub_label):
     for color, width, zorder in (("#ffffff", 8.0, 5), ("#f43f5e", 4.8, 6)):
         ax.plot([-0.24, 0.24], [0.0, 0.0], color=color, linewidth=width, solid_capstyle="round", zorder=zorder)
         ax.plot([0.0, 0.0], [-0.24, 0.24], color=color, linewidth=width, solid_capstyle="round", zorder=zorder)
@@ -2183,10 +2146,42 @@ def bsm_map_png(records, source_label="Kafka", ego_vehicle_id=None, ego_state=No
                 zorder=6,
             )
 
-    summary = f"{source_label} ego view"
-    if ego_vehicle_id is None:
-        summary = f"{source_label} BSM nodes"
-    detail = f"{len(visible_nodes)} shown / {len(node_items)} nodes"
+
+def bsm_map_png(records, source_label="Kafka", ego_vehicle_id=None, ego_state=None, ego_marker_records=None):
+    import matplotlib.pyplot as plt
+
+    records = deque(records or (), maxlen=80)
+    if not records:
+        return blank_png(f"Waiting for {source_label} BSM records", width=6.4, height=3.6)
+
+    hub_key, visible_nodes, visible_edges, node_count = _bsm_graph(records, ego_vehicle_id)
+    hub_label = f"ego {ego_vehicle_id}" if ego_vehicle_id is not None else "BSM"
+    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    fig.patch.set_facecolor("#050608")
+    fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
+    ax.set_facecolor("#050608")
+    ax.set_xlim(-3.15, 3.15)
+    ax.set_ylim(-1.78, 1.78)
+    ax.set_aspect("equal", adjustable="box")
+
+    ring = plt.Circle((0.0, 0.0), 1.18, color="#0f172a", fill=False, linewidth=1.0, alpha=0.46)
+    ax.add_patch(ring)
+    ring = plt.Circle((0.0, 0.0), 1.52, color="#1e293b", fill=False, linewidth=0.75, alpha=0.28)
+    ax.add_patch(ring)
+
+    positions = {hub_key: (0.0, 0.0)}
+    count = max(1, len(visible_nodes))
+    ring_radius = 1.42 if count > 6 else 1.22
+    for index, node in enumerate(visible_nodes):
+        angle = (2.0 * math.pi * index / count) - (math.pi / 2.0)
+        positions[node["key"]] = (ring_radius * math.cos(angle), ring_radius * math.sin(angle))
+
+    _draw_bsm_edges(ax, positions, visible_edges)
+    _draw_bsm_nodes(ax, positions, visible_nodes, hub_label)
+
+    summary = f"{source_label} ego view" if ego_vehicle_id is not None else f"{source_label} BSM nodes"
+    hidden_count = node_count - len(visible_nodes)
+    detail = f"{len(visible_nodes)} shown / {node_count} nodes"
     if hidden_count:
         detail += f" (+{hidden_count})"
     ax.text(0.02, 0.94, summary, transform=ax.transAxes, ha="left", va="center", fontsize=8.6, color="#e2e8f0", weight="bold")
@@ -2910,224 +2905,12 @@ class TRACRDashboard:
         </div>
         """
 
-    def _external_css(self):
-        return """
-          :root {color-scheme: dark;}
-          html, body {
-            margin: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            background: #101114;
-          }
-          body {font-family: system-ui, -apple-system, Segoe UI, sans-serif;}
-          .tracr-wrap {
-            width: 100vw;
-            height: 100vh;
-            box-sizing: border-box;
-            padding: 10px;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            overflow: hidden;
-            background: #101114;
-            color: #f3f4f6;
-          }
-          .tracr-wrap h2 {
-            margin: 0;
-            font-size: 20px;
-            line-height: 1.1;
-            font-weight: 700;
-            letter-spacing: 0;
-          }
-          .tracr-wrap h3 {
-            margin: 0 0 6px 0;
-            font-size: 13px;
-            line-height: 1.15;
-            font-weight: 650;
-            letter-spacing: 0;
-            color: #f3f4f6;
-          }
-          .tracr-note {
-            min-height: 16px;
-            font-size: 12px;
-            line-height: 1.25;
-            color: #a7b0c0;
-          }
-          .tracr-note--ok {color: #86efac;}
-          .tracr-note--warn {color: #fbbf24;}
-          .tracr-note code {font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; color: #f8fafc;}
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def _external_css():
+        with open(os.path.join(_THIS_DIR, "dashboard", "tracr.css"), encoding="utf-8") as stylesheet:
+            return stylesheet.read()
 
-          .tracr-grid {
-            flex: 1 1 auto;
-            min-height: 0;
-            display: grid;
-            grid-template-columns: repeat(8, minmax(0, 1fr));
-            grid-template-rows: minmax(0, 6fr) minmax(0, 4fr);
-            gap: 10px;
-          }
-          .tracr-panel {
-            min-width: 0;
-            min-height: 0;
-            overflow: hidden;
-            box-sizing: border-box;
-            padding: 8px;
-            display: flex;
-            flex-direction: column;
-            background: #181a1f;
-            border: 1px solid #303744;
-            border-radius: 8px;
-            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
-          }
-          .tracr-panel--major {grid-column: span 4;}
-          .tracr-panel--minor {grid-column: span 2;}
-          .tracr-panel--bsm {gap: 6px;}
-          .bsm-layout {
-            flex: 1 1 auto;
-            min-height: 0;
-            display: flex;
-            gap: 6px;
-            overflow: hidden;
-          }
-          .bsm-map-inline {
-            flex: 0 0 60%;
-            width: 60%;
-            height: 100%;
-            min-width: 0;
-            object-fit: contain;
-          }
-          .bsm-table-pane {
-            flex: 1 1 40%;
-            width: 40%;
-            min-width: 0;
-            height: 100%;
-            overflow: auto;
-          }
-          .tracr-frame {
-            flex: 1 1 auto;
-            min-height: 0;
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-          }
-          .tracr-frame iframe {
-            flex: 1 1 auto;
-            min-height: 0;
-            width: 100%;
-            height: 100%;
-            border: 0;
-            background: #ffffff;
-          }
-          .tracr-frame .tracr-note {
-            flex: 0 0 auto;
-            overflow: hidden;
-            white-space: nowrap;
-            text-overflow: ellipsis;
-          }
-          .tracr-panel > img {
-            flex: 1 1 auto;
-            min-height: 0;
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            display: block;
-            background: #050608;
-            border-radius: 4px;
-          }
-          #bsm-map {
-            flex: 0 0 60%;
-            width: 60%;
-            height: 100%;
-            min-width: 0;
-            min-height: 0;
-            margin: 0;
-            object-fit: contain;
-          }
-          #bsm-table {
-            flex: 1 1 40%;
-            width: 40%;
-            height: 100%;
-            max-height: 100%;
-            min-width: 0;
-            min-height: 0;
-            overflow-x: auto;
-            overflow-y: scroll;
-            scrollbar-gutter: stable;
-            background: transparent;
-            border-radius: 4px;
-          }
-          .bsm-summary {
-            flex: 0 0 auto;
-            font-size: 9.5px;
-            line-height: 1.15;
-            color: #cbd5e1;
-            padding: 0 0 2px;
-          }
-          .bsm-table {
-            width: 100%;
-            border-collapse: collapse;
-            table-layout: fixed;
-            font-size: 9px;
-            background: #f8fafc;
-            color: #0f172a;
-          }
-          .bsm-table th, .bsm-table td {
-            border-bottom: 1px solid #cbd5e1;
-            padding: 2px 4px;
-            text-align: left;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-          }
-          .bsm-table th {
-            position: sticky;
-            top: 0;
-            z-index: 1;
-            background: #e2e8f0;
-            color: #334155;
-            font-weight: 800;
-          }
-          .bsm-table td {
-            color: #111827;
-          }
-          .bsm-table tr.bsm-attack-row td {
-            background: #dc2626;
-            color: #ffffff;
-            font-weight: 750;
-          }
-          .bsm-table .num {
-            font-variant-numeric: tabular-nums;
-          }
-          .bsm-layout--table-only #bsm-map, .bsm-layout--table-only .bsm-map-inline {
-            display: none;
-          }
-          .bsm-layout--table-only #bsm-table, .bsm-layout--table-only .bsm-table-pane {
-            flex: 1 1 100%;
-            width: 100%;
-            height: 100%;
-            max-height: 100%;
-          }
-          .tracr-table th, .tracr-table td {
-            border: 1px solid #cbd5e1;
-            padding: 3px 5px;
-            white-space: nowrap;
-          }
-          .tracr-table th {
-            position: sticky;
-            top: 0;
-            background: #e2e8f0;
-            z-index: 1;
-          }
-          @media (max-width: 900px) {
-            body {overflow: auto;}
-            .tracr-wrap {height: auto; min-height: 100vh; overflow: visible;}
-            .tracr-grid {grid-template-columns: 1fr; grid-template-rows: none;}
-            .tracr-panel, .tracr-panel--major, .tracr-panel--minor {grid-column: auto; min-height: 42vh;}
-            .bsm-layout {flex-direction: column;}
-            #bsm-map, .bsm-map-inline {flex: 1 1 72%; width: 100%; height: 72%;}
-            #bsm-table, .bsm-table-pane {flex: 0 0 24%; width: 100%; height: 24%; max-height: 24%;}
-          }
-        """
 
     def _external_page_html(self):
         stream = escape(self.stream_url or "not started yet")
@@ -3539,6 +3322,7 @@ class TRACRDemoRuntime:
                     except Exception:
                         pass
                 store.clear()
+            getattr(state, "id_spaces", {}).clear()
         if self.kafka_processor is not None:
             try:
                 self.kafka_processor.close()
@@ -4245,13 +4029,9 @@ def _sync_tracr_road_context_vehicles(runtime, deps):
             _stabilize_projection_vehicle(runtime, deps, key, actor, vehicle_state)
             info["spawned"] += 1
 
-    for veh_id, actor in list(state.display_vehicles.items()):
-        if veh_id in desired_ids:
-            continue
-        try:
-            deps["destroy_carla_actor"](actor)
-        finally:
-            state.display_vehicles.pop(veh_id, None)
+    for key in list(state.display_vehicles):
+        if key not in desired_ids:
+            deps["destroy_tracked_carla_vehicle"](state, key)
             info["destroyed"] += 1
     return info
 

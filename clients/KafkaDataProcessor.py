@@ -144,26 +144,24 @@ def _temporary_id(value):
         return hashlib.blake2s(text.encode("utf-8"), digest_size=4).hexdigest()
 
 
-def _latitude_to_e7(value, encoded=False):
+def _to_e7(value, minimum, maximum, unavailable, encoded=False):
+    """Scale degree inputs and preserve J2735 sentinels before clamping."""
     number = _to_float(value)
     if number is None:
-        return BSM_LATITUDE_UNAVAILABLE
-    if int(round(number)) == BSM_LATITUDE_UNAVAILABLE:
-        return BSM_LATITUDE_UNAVAILABLE
-    if not encoded and -90.0 <= number <= 90.0:
+        return unavailable
+    # The input range is symmetric, even though -180° encodes as -1799999999.
+    if not encoded and abs(number) <= maximum / 10_000_000:
         number *= 10_000_000
-    return max(-900000000, min(900000000, int(round(number))))
+    result = round(number)
+    return unavailable if result == unavailable else max(minimum, min(maximum, result))
+
+
+def _latitude_to_e7(value, encoded=False):
+    return _to_e7(value, -900_000_000, 900_000_000, BSM_LATITUDE_UNAVAILABLE, encoded)
 
 
 def _longitude_to_e7(value, encoded=False):
-    number = _to_float(value)
-    if number is None:
-        return BSM_LONGITUDE_UNAVAILABLE
-    if int(round(number)) == BSM_LONGITUDE_UNAVAILABLE:
-        return BSM_LONGITUDE_UNAVAILABLE
-    if not encoded and -180.0 <= number <= 180.0:
-        number *= 10_000_000
-    return max(-1799999999, min(1800000000, int(round(number))))
+    return _to_e7(value, -1_799_999_999, 1_800_000_000, BSM_LONGITUDE_UNAVAILABLE, encoded)
 
 
 def _select_e7(convert, core_value, encoded_values, degree_values):
@@ -293,63 +291,45 @@ def _bsm_accel_set(record, core_data):
         core_data.get("accelSet"), core_data.get("accel_set"),
         record.get("accelSet"), record.get("accel_set"),
     ))
-    return {
-        "long": _clamp_int(
-            _first_present(
-                accel_set.get("long"),
-                accel_set.get("longitudinal"),
-                record.get("acceleration_mps2"),
-                record.get("acc"),
-            )
-            if "long" in accel_set or "longitudinal" in accel_set
-            else _acceleration_to_bsm(_first_present(
-                record.get("acceleration_mps2"),
-                record.get("acc"),
-                accel_set.get("longitudinal_mps2"),
-            )),
-            -2000,
-            2001,
-            BSM_ACCELERATION_UNAVAILABLE,
-        ),
-        "lat": _clamp_int(
-            _first_present(
-                accel_set.get("lat"),
-                accel_set.get("lateral"),
-                _acceleration_to_bsm(_first_present(
-                    record.get("lateral_acceleration_mps2"),
-                    accel_set.get("lateral_mps2"),
-                )),
-            ),
-            -2000,
-            2001,
-            BSM_ACCELERATION_UNAVAILABLE,
-        ),
-        "vert": _clamp_int(
-            _first_present(
-                accel_set.get("vert"),
-                accel_set.get("vertical"),
-                _vertical_acceleration_to_bsm(_first_present(
-                    record.get("vertical_acceleration_mps2"),
-                    accel_set.get("vertical_mps2"),
-                )),
-            ),
-            -127,
-            127,
-            BSM_VERTICAL_ACCELERATION_UNAVAILABLE,
-        ),
-        "yaw": _clamp_int(
-            _first_present(
-                accel_set.get("yaw"),
-                _yaw_rate_to_bsm(_first_present(
-                    record.get("yaw_rate_deg_s"),
-                    accel_set.get("yaw_rate_deg_per_s"),
-                )),
-            ),
-            -32767,
-            32767,
-            0,
-        ),
-    }
+    # Encoded components take precedence. The physical-unit converters already
+    # clamp their results, so only encoded inputs need a separate range check.
+    longitudinal = _first_present(record.get("acceleration_mps2"), record.get("acc"))
+    if "long" in accel_set or "longitudinal" in accel_set:
+        # Preserve the legacy encoded fallback even when the key contains None.
+        longitudinal = _clamp_int(
+            _first_present(accel_set.get("long"), accel_set.get("longitudinal"), longitudinal),
+            -2000, 2001, BSM_ACCELERATION_UNAVAILABLE,
+        )
+    else:
+        longitudinal = _acceleration_to_bsm(
+            _first_present(longitudinal, accel_set.get("longitudinal_mps2"))
+        )
+
+    lateral = _first_present(accel_set.get("lat"), accel_set.get("lateral"))
+    if lateral is None:
+        lateral = _acceleration_to_bsm(_first_present(
+            record.get("lateral_acceleration_mps2"), accel_set.get("lateral_mps2"),
+        ))
+    else:
+        lateral = _clamp_int(lateral, -2000, 2001, BSM_ACCELERATION_UNAVAILABLE)
+
+    vertical = _first_present(accel_set.get("vert"), accel_set.get("vertical"))
+    if vertical is None:
+        vertical = _vertical_acceleration_to_bsm(_first_present(
+            record.get("vertical_acceleration_mps2"), accel_set.get("vertical_mps2"),
+        ))
+    else:
+        vertical = _clamp_int(vertical, -127, 127, BSM_VERTICAL_ACCELERATION_UNAVAILABLE)
+
+    yaw = accel_set.get("yaw")
+    if yaw is None:
+        yaw = _yaw_rate_to_bsm(_first_present(
+            record.get("yaw_rate_deg_s"), accel_set.get("yaw_rate_deg_per_s"),
+        ))
+    else:
+        yaw = _clamp_int(yaw, -32767, 32767, 0)
+
+    return {"long": longitudinal, "lat": lateral, "vert": vertical, "yaw": yaw}
 
 
 def _bsm_transmission(record, core_data):

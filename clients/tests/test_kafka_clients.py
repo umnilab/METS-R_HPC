@@ -144,6 +144,30 @@ class BsmTests(unittest.TestCase):
         core = normalize_bsm_record({"vid": 1, "latitude": 40.4237, "longitude": -71})["coreData"]
         self.assertEqual((core["lat"], core["long"]), (404237000, -710000000))
 
+    def test_coordinate_limits_and_unavailable_values(self):
+        for record, expected in [
+            ({"lat": -90, "lon": -180}, (-900000000, -1799999999)),
+            ({"lat": 90, "lon": 180}, (900000000, 1800000000)),
+            ({"lat_e7": 900000001, "lon_e7": 1800000001}, (900000001, 1800000001)),
+            ({"lat_e7": 900000002, "lon_e7": -1800000001}, (900000000, -1799999999)),
+            ({"lat": "bad", "lon": float("nan")}, (900000001, 1800000001)),
+            ({"coreData": {"lat": 1.5, "long": 1}, "longitude": 2}, (15000000, 1)),
+        ]:
+            with self.subTest(record=record):
+                core = normalize_bsm_record(record)["coreData"]
+                self.assertEqual((core["lat"], core["long"]), expected)
+
+    def test_acceleration_aliases_preserve_encoded_zero_and_limits(self):
+        record = {"acc": 1.5, "lateral_acceleration_mps2": 3, "vertical_acceleration_mps2": 4,
+                  "yaw_rate_deg_s": 5, "coreData": {"accelSet": {
+                      "long": 0, "longitudinal": 2, "lateral": -3000, "vert": 200, "yaw": -40000}}}
+        self.assertEqual(normalize_bsm_record(record)["coreData"]["accelSet"],
+                         {"long": 0, "lat": -2000, "vert": 127, "yaw": -32767})
+        # Even a null encoded longitudinal field selects the legacy raw fallback.
+        record = {"accel_set": {"long": None, "lat": None, "lateral_mps2": 0.5}, "acc": 2}
+        self.assertEqual(normalize_bsm_record(record)["coreData"]["accelSet"],
+                         {"long": 2, "lat": 50, "vert": -127, "yaw": 0})
+
 
 class ProducerTests(unittest.TestCase):
     def test_a_record_refused_by_the_broker_is_reported(self):

@@ -101,13 +101,14 @@ class FrontTests(unittest.TestCase):
         self.client.query_centerline.assert_called_once()
 
     def test_native_release_retains_passive_actor_across_short_segments(self):
-        state = bridge.CarlaCosimState(active_vehicles={42: self.actor})
+        state = bridge.CarlaCosimState(active_vehicles={42: self.actor}, id_spaces={42: True})
         self.client.teleport_cosim_vehicle.return_value = {"data": [
             dict(status="ok", controlMode="native", releasedFromCoSim=True)]}
         result = bridge._sync_active_carla_vehicle(
             self.client, self.world, None, state, 42, True, {"vehicleLength": 5}, [], [])
         self.assertEqual(result["STATUS"], "RELEASED_TO_METS_R")
         self.assertFalse(state.active_vehicles)
+        self.assertFalse(state.id_spaces)
         self.actor.set_simulate_physics.assert_called_with(False)
         self.client.query_boundary_vehicle.return_value = {"data": []}
         for x in (13, 15, 18):
