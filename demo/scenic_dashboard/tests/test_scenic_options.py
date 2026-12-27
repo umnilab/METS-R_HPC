@@ -1,14 +1,29 @@
 """Launcher validation and saved-media HTTP behavior without simulator dependencies."""
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from demo.scenic_dashboard import main as scenic_dashboard
+
+
+_environment = patch.dict(os.environ)
+
+
+def setUpModule():
+    # The expected defaults assume that no PCLA checkout is configured.
+    _environment.start()
+    os.environ.pop("PCLA_HOME", None)
+
+
+def tearDownModule():
+    _environment.stop()
 
 
 class DemoOptionsTests(unittest.TestCase):

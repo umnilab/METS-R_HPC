@@ -1,7 +1,8 @@
 """CARLA co-simulation bookkeeping, without the CARLA package or a simulator."""
 import importlib
+from pathlib import Path
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -103,6 +104,21 @@ class CarlaCosimTests(unittest.TestCase):
         settings = world.apply_settings.call_args.args[0]
         self.assertIs(settings.synchronous_mode, False)
         self.assertIsNone(settings.fixed_delta_seconds)
+
+    def test_failed_setup_still_releases_carla_and_metsr(self):
+        carla_client, traffic_manager = Mock(), Mock()
+        metsr = Mock(viz_server=None, timeout=30)
+        metsr.start_offline_viz.side_effect = OSError("port in use")
+        with patch.object(self.demo, "open_metsr_client", return_value=metsr), \
+                patch.object(self.demo, "release_carla") as release, \
+                self.assertRaisesRegex(OSError, "port in use"):
+            self.demo.run_cosimulation(SimpleNamespace(), carla_client, traffic_manager)
+        release.assert_called_once_with(carla_client, traffic_manager)
+        metsr.terminate.assert_called_once_with()
+
+    def test_trajectory_server_leaves_port_8000_to_the_traffic_manager(self):
+        run_config = Path(__file__).resolve().parents[2] / "configs/metsr_config/run_cosim_CARLAT5.json"
+        self.assertEqual(self.demo.get_arguments(["-r", str(run_config)]).viz_port, 8001)
 
     def test_replacement_route_leaves_out_connectors(self):
         client = Mock()

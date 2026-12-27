@@ -1,12 +1,15 @@
 """Launcher regression contracts migrated from the legacy utility test suite.
 
-Every process/container call is mocked. Tests exercise the owning modules so
-mocking helper functions does not depend on the public util facade internals.
+Every container call is mocked. Only the crash guard test starts processes, and
+those run Python. Tests exercise the owning modules so mocking helper functions
+does not depend on the public util facade internals.
 """
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -271,6 +274,39 @@ class OptimizedLauncherTests(unittest.TestCase):
 
         fails.cleanup.assert_called_once_with(timeout=4)
         succeeds.cleanup.assert_called_once_with(timeout=4)
+
+    def test_crash_guard_stops_containers_only_without_a_cleanup(self):
+        program = (
+            "import os, sys\n"
+            "from utils.simulation_handles import SimulationLaunchGroup, SimulationLaunchHandle\n"
+            "handle = SimulationLaunchHandle('docker', [], '.', container_id='sim-1',\n"
+            "                                docker_executable=sys.executable)\n"
+            "group = SimulationLaunchGroup([handle]).stop_on_crash()\n"
+            "if sys.argv[1] == 'cleanup':\n"
+            "    group.cleanup(timeout=2)\n"
+            # Like a native abort, this skips finally blocks and exit handlers.
+            "os._exit(3)\n"
+        )
+        environment = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[2]))
+        for ending, expected in (("crash", "sim-1\n"), ("cleanup", "--time 2 sim-1\n")):
+            with (
+                self.subTest(ending=ending),
+                # Windows keeps the directory of a process that is still ending.
+                tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory,
+            ):
+                # Python stands in for Docker, so "stop" is the script that it runs.
+                Path(directory, "stop").write_text(
+                    "import sys\nopen('calls', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+                    encoding="utf-8",
+                )
+                calls = Path(directory, "calls")
+                result = subprocess.run([sys.executable, "-c", program, ending],
+                                        cwd=directory, env=environment, timeout=60)
+                self.assertEqual(result.returncode, 3)
+                deadline = time.monotonic() + 20
+                while not (calls.exists() and calls.stat().st_size) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(calls.read_text(encoding="utf-8"), expected)
 
     def test_windows_shell_args_preserve_legacy_option_paths(self):
         with mock.patch.object(simulation_commands.platform, "system", return_value="Windows"):

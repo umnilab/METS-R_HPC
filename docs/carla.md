@@ -17,11 +17,12 @@ use the [first run](installation.md) instead.
    on Windows or launch script on Linux. Check `carla_host`, `carla_port`
    and `carla_map`. The demo attempts to load the selected world on a running
    CARLA server before starting its own local server.
-4. From the HPC repository root, launch the demo. The command sets the
-   trajectory file server to port 8001, leaving 8000 for the traffic manager.
+4. From the HPC repository root, launch the demo. The trajectory file server
+   uses port 8001. You can change it with `--viz_port`, but leave port 8000
+   to CARLA's Traffic Manager.
 
 ```bash
-python demo/cosim_example.py -r configs/metsr_config/run_cosim_CARLAT5.json --viz_port 8001 -v
+python demo/cosim_example.py -r configs/metsr_config/run_cosim_CARLAT5.json -v
 ```
 
 The demo synchronizes vehicle positions, creates and removes actors, and
@@ -29,6 +30,12 @@ uses the METS-R step size for CARLA. By default it marks all roads for
 co-simulation. To specify a subset, pass `--no_all_cosim_roads` with
 `--cosim_roads` and a comma-separated list of SUMO road IDs. Use
 `--display_all` to mirror all private vehicles. `-v` enables verbose logging.
+
+If you start CARLA yourself, keep its default rendering quality. On Town05,
+servers started with `-quality-level=Low` crash at the first tick, once the
+demo has moved the camera 300 m above the map. When CARLA goes away, its Python
+library can end the demo without a traceback. The demo's METS-R container is
+stopped in this case too.
 
 When finished, interrupt the demo with **Ctrl+C**. If you started a dedicated
 Compose stack for this experiment, stop it from the HPC root with

@@ -1036,6 +1036,37 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
+def run_summary(args, rows, message_rows):
+    """Describe the finished run in the terms of the scenario which was used."""
+    if args.scenario == "noise":
+        scope = (
+            f"target={args.target_id} senders={args.noise_senders} "
+            f"messages_per_sender={args.messages_per_sender}"
+        )
+        receivers = "the target vehicle"
+    else:
+        delivered = sum(1 for row in message_rows if row["delivered"])
+        scope = (
+            f"vehicles={max((row['vehicles'] for row in rows), default=0)} "
+            f"messages={sum(row['tx_noise_messages'] for row in rows)} "
+            f"delivered={delivered}/{len(message_rows)}"
+        )
+        receivers = "any vehicle"
+    latency_means = [
+        row["latency_mean_ms"] for row in rows if row["latency_mean_ms"] is not None
+    ]
+    if not latency_means:
+        return (
+            f"summary ticks={len(rows)} {scope} "
+            f"no latency values were returned for {receivers}"
+        )
+    return (
+        f"summary ticks={len(rows)} {scope} "
+        f"avg_mean_ms={format_latency(sum(latency_means) / len(latency_means))} "
+        f"worst_tick_mean_ms={format_latency(max(latency_means))}"
+    )
+
+
 def main(argv=None):
     args = get_arguments(sys.argv[1:] if argv is None else argv)
     config = read_run_config(args.run_config) if args.run_config else None
@@ -1122,6 +1153,7 @@ def main(argv=None):
                 sender_radius_for_tick(args, tick) if args.scenario == "noise" else None
             )
             summary["scenario"] = args.scenario
+            summary["vehicles"] = len(mobility)
             summary["bsm_attack"] = args.bsm_attack
             summary["attack_events"] = len(attack_events)
             summary["attacked_messages"] = sum(
@@ -1169,26 +1201,7 @@ def main(argv=None):
     write_csv(args.csv, rows)
     write_csv(args.message_csv, message_rows)
     print_communication_table(message_rows, args.table_rows)
-    latency_means = [
-        row["latency_mean_ms"] for row in rows if row["latency_mean_ms"] is not None
-    ]
-    if latency_means:
-        print(
-            "summary ticks={ticks} target={target} senders={senders} "
-            "messages_per_sender={mps} avg_mean_ms={avg} worst_tick_mean_ms={worst}".format(
-                ticks=len(rows),
-                target=args.target_id,
-                senders=args.noise_senders,
-                mps=args.messages_per_sender,
-                avg=format_latency(sum(latency_means) / len(latency_means)),
-                worst=format_latency(max(latency_means)),
-            )
-        )
-    else:
-        print(
-            "summary ticks={ticks} target={target} no latency values were returned "
-            "for the target vehicle".format(ticks=len(rows), target=args.target_id)
-        )
+    print(run_summary(args, rows, message_rows))
 
 
 if __name__ == "__main__":

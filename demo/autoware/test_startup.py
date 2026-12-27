@@ -1,9 +1,13 @@
 """Run with python -m unittest discover -s demo/autoware. No ROS or CARLA required."""
+from contextlib import redirect_stdout
+import io
 import math
 from types import SimpleNamespace as NS
 import struct
 import unittest
+from unittest.mock import MagicMock, patch
 
+from demo.autoware import ros_startup
 from demo.autoware.ros_startup import check_lidar, fresh, matches, pose_error
 from demo.autoware.run import map_pose, stopped_at_goal, wait_until_settled
 
@@ -13,7 +17,74 @@ def pose(x, y, degrees):
     return NS(position=NS(x=x, y=y), orientation=NS(x=0, y=0, z=math.sin(angle), w=math.cos(angle)))
 
 
+class IdleAutoware:
+    """Enough ROS for the startup client. Each spin is one 50 ms tick of a parked, localized car."""
+
+    def __init__(self, engage_codes):
+        self.codes = list(engage_codes)
+        self.requested_at, self.callbacks = [], {}
+        self.now, self.routed, self.engaged = 100.0, False, False
+
+    def reply(self, service):
+        code = 0
+        if service.endswith('set_route_points'):
+            self.routed = True
+        elif service.endswith('change_to_autonomous'):
+            self.requested_at.append(self.now)
+            code = self.codes.pop(0)
+            self.engaged = code == 0
+        return NS(done=lambda: True, result=lambda: NS(status=NS(success=code == 0, code=code, message='')))
+
+    def spin_once(self, node, timeout_sec):
+        self.now += 0.05
+        stamp = NS(sec=int(self.now), nanosec=int(self.now % 1 * 1e9))
+        states = {'/api/localization/initialization_state': 3, '/api/routing/state': 2 if self.routed else 1}
+        for topic, callback in self.callbacks.items():
+            if self.routed or topic not in ('/planning/mission_planning/route', '/planning/trajectory'):
+                callback(NS(header=NS(stamp=stamp, frame_id='map'), clock=stamp, state=states.get(topic),
+                            width=1, points=[1], segments=[1], longitudinal_velocity=0.0,
+                            pose=NS(pose=pose(0, 0, 0)), start_pose=pose(0, 0, 0), goal_pose=pose(60, 0, 0),
+                            mode=2 if self.engaged else 1, is_autonomous_mode_available=True,
+                            is_autoware_control_enabled=True, is_in_transition=False))
+
+    def start(self):
+        node = MagicMock()
+        node.create_subscription.side_effect = lambda kind, topic, callback, qos: self.callbacks.update({topic: callback})
+        node.create_client.side_effect = lambda kind, name: NS(
+            srv_name=name, service_is_ready=lambda: True, call_async=lambda request: self.reply(name))
+        modules = {name: MagicMock() for name in (
+            'rclpy.qos', 'autoware_planning_msgs.msg', 'autoware_vehicle_msgs.msg', 'geometry_msgs.msg',
+            'nav_msgs.msg', 'rosgraph_msgs.msg')}
+        modules['rclpy'] = MagicMock(create_node=lambda name: node, spin_once=self.spin_once)
+        modules['sensor_msgs.msg'] = NS(PointCloud2=NS)
+        modules['autoware_adapi_v1_msgs.msg'] = NS(
+            LocalizationInitializationState=NS(INITIALIZING=2, INITIALIZED=3),
+            OperationModeState=NS(STOP=1, AUTONOMOUS=2), RouteState=NS(UNSET=1, SET=2))
+        modules['autoware_adapi_v1_msgs.srv'] = NS(
+            InitializeLocalization=NS(Request=MagicMock, Response=NS(ERROR_UNSAFE=1)),
+            SetRoutePoints=NS(Request=MagicMock),
+            ChangeOperationMode=NS(Request=MagicMock, Response=NS(ERROR_NOT_AVAILABLE=1)))
+        with (patch.dict('sys.modules', modules), patch.object(ros_startup, 'check_lidar', return_value={}),
+              patch.object(ros_startup.select, 'select', return_value=([], [], [])),
+              redirect_stdout(io.StringIO()) as log):
+            ros_startup.main(dict(start=[0, 0, 0, 0], goal=[60, 0, 0, 0], time=100.0, timeout=20))
+        return log.getvalue()
+
+
 class TestStartup(unittest.TestCase):
+    def test_engagement_waits_out_a_diagnostic_dropout(self):
+        stack = IdleAutoware([1, 1, 0])
+        self.assertIn('"event": "engaged"', stack.start())
+        self.assertEqual(len(stack.requested_at), 3)
+        for earlier, later in zip(stack.requested_at, stack.requested_at[1:]):
+            self.assertGreater(later - earlier, 0.49)
+
+    def test_other_engagement_errors_still_end_the_trial(self):
+        stack = IdleAutoware([2, 0])
+        with self.assertRaisesRegex(RuntimeError, r'change_to_autonomous.*\(2\)'):
+            stack.start()
+        self.assertEqual(len(stack.requested_at), 1)
+
     def test_cutoff_is_not_arrival(self):
         samples = [dict(goal_m=0.75, v=0.69, autonomous_confirmed=True)] + [
             dict(goal_m=0.51, v=0.0, autonomous_confirmed=True)] * 39

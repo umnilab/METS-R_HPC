@@ -1,0 +1,68 @@
+# The dashboard starts and stops these containers by name. Use "compose create"
+# to provision them without starting CARLA or a second clock owner.
+name: pcla-town01
+
+x-file: &file
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  bridge:
+    image: ubuntu:22.04
+    container_name: pcla-aw-bridge
+    command: ["sleep", "infinity"]
+    volumes:
+      - <<: *file
+        source: ./runtime/zenoh_carla_bridge
+        target: /tmp/bridge/target/release/zenoh_carla_bridge
+      - <<: *file
+        source: ./runtime/config/zenoh-carla-bridge-conf.json5
+        target: /config/zenoh-carla-bridge-conf.json5
+  ros:
+    # Local snapshot of the provisioned Jazzy workspace, including the PCLA kit.
+    image: pcla-local/ros:town01-jazzy
+    pull_policy: never
+    container_name: pcla-aw-test-ros
+    entrypoint: ["/bin/bash"]
+    command: ["-c", "sleep infinity"]
+    environment:
+      AW_HOST_IP: host.docker.internal
+    gpus: all
+    shm_size: 2gb
+    ulimits:
+      memlock: 34359738368
+    volumes:
+      - <<: *file
+        source: ./runtime/town01/lanelet2_map.osm
+        target: /town01/lanelet2_map.osm
+      - <<: *file
+        source: ./runtime/town01/pointcloud_map.pcd
+        target: /town01/pointcloud_map.pcd
+      - <<: *file
+        source: ./runtime/town01/map_projector_info.yaml
+        target: /town01/map_projector_info.yaml
+      - <<: *file
+        source: ./runtime/map_info.json
+        target: /home/aw/autoware_carla_launch/external/zenoh_autoware_v2x/carla_maps/Town01/map_info.json
+      - <<: *file
+        source: ./runtime/zenoh-bridge-ros2dds
+        target: /home/aw/autoware_carla_launch/external/zenoh-plugin-ros2dds/target/release/zenoh-bridge-ros2dds
+      - <<: *file
+        source: ./runtime/config/zenoh-bridge-ros2dds-conf.json5
+        target: /home/aw/autoware_carla_launch/config/zenoh-bridge-ros2dds-conf.json5
+      - <<: *file
+        source: ./loopback.sh
+        target: /tmp/pcla-loopback.sh
+      - <<: *file
+        source: ./lidar_relay.py
+        target: /tmp/lidar_relay.py
+      - <<: *file
+        source: ./start_ros.sh
+        target: /home/aw/autoware_carla_launch/start_pcla_checked.sh
+
+networks:
+  default:
+    name: pcla-aw-test
+    external: true

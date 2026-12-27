@@ -26,6 +26,19 @@ from demo.scenic_dashboard.support import experiment_runner as scenic_runner
 from demo.scenic_dashboard.tests._module_overrides import override_modules
 
 
+_environment = patch.dict(os.environ)
+
+
+def setUpModule():
+    # The expected defaults and calls assume that no PCLA checkout is configured.
+    _environment.start()
+    os.environ.pop("PCLA_HOME", None)
+
+
+def tearDownModule():
+    _environment.stop()
+
+
 def mock_optimization_installers(stack):
     """Keep fake Scenic modules isolated while checking batch hook cleanup."""
     hooks = []

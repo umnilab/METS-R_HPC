@@ -49,7 +49,7 @@ def check_lidar(cloud):
 
 def main(config):
     import rclpy
-    from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
+    from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy, qos_profile_sensor_data
     from autoware_adapi_v1_msgs.msg import LocalizationInitializationState, OperationModeState, RouteState
     from autoware_adapi_v1_msgs.srv import InitializeLocalization, SetRoutePoints, ChangeOperationMode
     from autoware_planning_msgs.msg import LaneletRoute, Trajectory
@@ -96,7 +96,10 @@ def main(config):
 
     watch('clock', Clock, '/clock')
     watch('speed', VelocityReport, '/vehicle/status/velocity_status')
-    watch('raw', PointCloud2, '/sensing/lidar/top/pointcloud_raw_ex')
+    # Match the relay's reliable Zenoh subscription. A lost UDP fragment can
+    # otherwise stall the raw-scan check while the relay still receives scans.
+    watch('raw', PointCloud2, '/sensing/lidar/top/pointcloud_raw_ex',
+          QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE))
     watch('ndt', PointCloud2, '/localization/util/downsample/pointcloud')
     watch('perception', PointCloud2, '/perception/obstacle_segmentation/range_cropped/pointcloud')
     # The final cloud also needs localization. It may legitimately have no obstacles.
@@ -245,10 +248,17 @@ def main(config):
         wait('matching lanelet route', matching_route)
         log("route", start_error=pose_error(messages['route'].start_pose, start),
             goal_error=pose_error(messages['route'].goal_pose, goal))
-        wait('ready to engage', lambda: matching_route() and localization_ok() and current('obstacles', initialized_at)
-             and current('trajectory', routed_at) and messages['trajectory'].points
-             and messages['mode'].is_autonomous_mode_available)
-        call(engage, ChangeOperationMode.Request())
+        def ready_to_engage():
+            return (matching_route() and localization_ok() and current('obstacles', initialized_at)
+                    and current('trajectory', routed_at) and messages['trajectory'].points
+                    and messages['mode'].is_autonomous_mode_available)
+
+        wait('ready to engage', ready_to_engage)
+        # A diagnostic can drop out for a moment and withdraw the mode before our
+        # request arrives. The car has not moved, so wait until it is offered again.
+        while not call(engage, ChangeOperationMode.Request(), ChangeOperationMode.Response.ERROR_NOT_AVAILABLE):
+            retry_at = now() + 0.5
+            wait('ready to engage', lambda: ready_to_engage() and now() >= retry_at)
         wait('confirmed autonomous mode', lambda: messages['mode'].mode == OperationModeState.AUTONOMOUS
              and messages['mode'].is_autoware_control_enabled and not messages['mode'].is_in_transition)
         log('engaged', **status())

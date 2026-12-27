@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from os import path
@@ -275,8 +276,19 @@ class SimulationLaunchHandle:
         return False
 
 
+# Runs in its own process. Reading returns nothing once the launching process
+# is gone, however it ended. A clean shutdown sends a byte first.
+_CRASH_GUARD = """
+import subprocess, sys
+if not sys.stdin.buffer.read(1):
+    subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+"""
+
+
 class SimulationLaunchGroup(list):
     """Sequence of launch handles with group-scoped cleanup."""
+
+    _crash_guard = None
 
     @property
     def container_ids(self):
@@ -315,7 +327,27 @@ class SimulationLaunchGroup(list):
             )
             error.failures = failures
             raise error from failures[0][1]
+        guard, self._crash_guard = self._crash_guard, None
+        if guard is not None:
+            guard.communicate(b".")
         return results
+
+    def stop_on_crash(self):
+        """Also stop the containers if this process ends without ``cleanup()``.
+
+        A native abort skips ``finally`` blocks and exit handlers. CARLA's
+        client library aborts Python when it loses its server, for example.
+        A small helper process waits for that and then stops the containers.
+        """
+        if self._crash_guard is None and self.container_ids:
+            # Ctrl+C is for this process, which then cleans up by itself.
+            options = {"start_new_session": True} if os.name != "nt" else {
+                "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+            self._crash_guard = subprocess.Popen(
+                [sys.executable, "-I", "-c", _CRASH_GUARD,
+                 self[0].docker_executable, "stop", *self.container_ids],
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+        return self
 
     terminate = cleanup
     close = cleanup

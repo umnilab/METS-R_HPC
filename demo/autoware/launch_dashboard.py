@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+import re
 import socket
 import subprocess
 import time
@@ -16,16 +17,25 @@ BRIDGE_COMMAND = """
 exec > /tmp/dashboard-bridge.log 2>&1
 host=$(getent ahostsv4 host.docker.internal | head -1 | cut -d' ' -f1)
 test -n "$host" || exit 1
-# The native bridge can abort on a wheel query racing CARLA actor teardown.
-# Restart only this specific failure, after the previous tick owner has exited.
-for attempt in 1 2 3; do
-  echo "Bridge launch $attempt"
-  /tmp/bridge/target/release/zenoh_carla_bridge --mode ros2 \
+# The native bridge can abort on a wheel or physics query racing CARLA actor teardown.
+# Restart only this specific failure, after the previous tick owner has exited. Every
+# removed car can cause it, so give up only after three aborts in quick succession.
+# The slowdown gives CARLA time to answer the bridge between ticks. Without it the bridge
+# skips ticks, and Autoware brakes whenever it misses speed reports.
+launch=0
+quick=0
+while test "$quick" -lt 3; do
+  launch=$((launch + 1))
+  started=$SECONDS
+  echo "Bridge launch $launch"
+  /tmp/bridge/target/release/zenoh_carla_bridge --mode ros2 --slowdown 2 \
     --zenoh-listen tcp/0.0.0.0:7447 --zenoh-config /config/zenoh-carla-bridge-conf.json5 \
     --carla-address "$host" && exit 0
   status=$?
   test "$status" = 134 || exit "$status"
-  tail -n 3 /tmp/dashboard-bridge.log | grep -q 'get_wheel_steer_angle: Actor could not be found' || exit "$status"
+  tail -n 3 /tmp/dashboard-bridge.log |
+    grep -qE '(get_wheel_steer_angle|get_physics_control): Actor could not be found' || exit "$status"
+  if test $((SECONDS - started)) -lt 10; then quick=$((quick + 1)); else quick=0; fi
   sleep 1
 done
 exit 1
@@ -37,6 +47,24 @@ exec bash ./start_pcla_checked.sh > /tmp/dashboard-ros.log 2>&1"""
 def docker(*args):
     return subprocess.run(["docker", *args], check=True, stdout=subprocess.PIPE,
                           text=True, timeout=45).stdout.strip()
+
+
+def check_mounts(name):
+    """Name missing files now. Docker only fails after CARLA starts, without naming them."""
+    sources = docker("inspect", "--type", "container", "--format",
+                     '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}', name)
+    # Docker Desktop can report Windows drives in native, VM or WSL form.
+    missing = []
+    for source in sources.splitlines():
+        native = source.replace("\\", "/")
+        drive = re.fullmatch(r"/(?:mnt|run/desktop/mnt/host|host_mnt)/([a-zA-Z])/(.+)", native)
+        if drive:
+            native = f"{drive[1].upper()}:/{drive[2]}"
+        if re.match(r"^[a-zA-Z]:/", native) and not Path(native).exists():
+            missing.append(native)
+    if missing:
+        raise RuntimeError(f"{name} cannot start without these files, which it mounts: "
+                           f"{', '.join(missing)}. Restore them or recreate the container.")
 
 
 def check_stack():
@@ -53,6 +81,7 @@ def check_stack():
         if state not in ("exited pcla-aw-test", "created pcla-aw-test"):
             raise RuntimeError(f"Expected a stopped {name} on pcla-aw-test, found {state}. "
                                "Use the ordinary dashboard for an already running stack.")
+        check_mounts(name)
 
 
 def stop_server(process):
@@ -77,9 +106,21 @@ def town01(carla, process):
                 raise
             time.sleep(1)
     print("Connecting to CARLA...", flush=True)
-    client = carla.Client("127.0.0.1", 2000)
+    # The port opens well before the first map has loaded, which can take
+    # longer than a minute. Keep asking while the server is alive.
+    deadline = time.monotonic() + 180
+    while True:
+        client = carla.Client("127.0.0.1", 2000)
+        client.set_timeout(20)
+        try:
+            world = client.get_world()
+            break
+        except RuntimeError:
+            if process.poll() is not None:
+                raise RuntimeError(f"CARLA exited with code {process.returncode}") from None
+            if time.monotonic() >= deadline:
+                raise
     client.set_timeout(60)
-    world = client.get_world()
     if world.get_map().name.split("/")[-1] != "Town01":
         world = client.load_world("Town01")
     return client, world

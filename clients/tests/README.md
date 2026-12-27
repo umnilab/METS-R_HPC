@@ -30,6 +30,23 @@ be used, and snapshot restoration. The test also
 receives and decodes a real v9 visualization WebSocket frame through its final
 byte and checks populated simulator trajectory chunks and manifest metadata.
 
+## December 27, 2026 verification
+
+Code was compared against upstream commit
+[`80bffa2`](https://github.com/umnilab/METS-R_SIM/commit/80bffa2d93958c68fc6d9fa3ecf0a849a59d4418),
+which reorganizes the simulator without changing its messages. Two scripted runs
+gave identical replies on this image and the one below, so the client needed no
+change: Town05 with private cars, taxis, trip requests, charging and facility
+removals (634 replies over 605 ticks), and New York with taxis and buses
+(50 replies over 1,200 ticks). Offline results: **677 passed, 40 skipped**
+across the four suites above, without CARLA and Scenic.
+
+The live check **passed** against `ghcr.io/umnilab/mets-r_sim:java25`, digest:
+
+```text
+sha256:40d1afdba11dca18161bbbb098017092e2676673250542df7e17e4525ab20f83
+```
+
 ## December 26, 2026 verification
 
 Code was compared against upstream commit
