@@ -255,7 +255,10 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                     self.state = "failed"
                     raise RuntimeError(
                         f"Could not connect to METS-R SIM at {self.uri} "
-                        f"after {elapsed:.1f} seconds and {failed_attempts} attempts"
+                        f"after {elapsed:.1f} seconds and {failed_attempts} attempts. "
+                        "A large network can take longer to load; pass a larger "
+                        "max_connection_wait (seconds) to keep trying. "
+                        "timeout only limits requests."
                     ) from exc
 
                 sleep_seconds = min(connection_retry_interval, max_connection_wait - elapsed)

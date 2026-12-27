@@ -22,6 +22,20 @@ Omit both filters to list every public method. Categories are `query`,
 without its `query_` or `control_` prefix. Each entry includes the
 defining `module` as well as the name, signature, description and filters.
 
+## Connect to a large network
+
+The client keeps trying to connect for 50 seconds while the simulator loads
+its network. New York City can take longer, especially when several
+simulators start together. Raise `max_connection_wait` for such networks.
+`timeout` only limits the requests that follow. Both are in seconds.
+
+```python
+client = METSRClient(
+    host=config.metsr_host, port=config.ports[0], sim_folder=sim_dirs[0],
+    timeout=300, max_connection_wait=300,
+)
+```
+
 ## Inspect and change a run
 
 In a notebook with an open `client`, compare the tick before and after an

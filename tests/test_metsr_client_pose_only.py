@@ -64,21 +64,17 @@ def test_pose_only_batch_broadcast_and_mixed_legacy_records(flags, expected):
         assert records[1]["laneIndex"] == 2
 
 
-def test_false_pose_only_preserves_legacy_alias_payload_exactly():
+def test_false_pose_only_preserves_legacy_payload_exactly():
     client, sent = capture_client()
-    arguments = dict(vehID=7, x=1, y=2, bearing=90, observedRoadID="-51", observedLaneID=2)
+    arguments = dict(vehID=7, x=1, y=2, bearing=90, segment_id="-51", lane_index=2)
     client.teleport_cosim_vehicle(**arguments)
     client.teleport_cosim_vehicle(**arguments, pose_only=False)
     assert sent[0] == sent[1]
     assert "poseOnly" not in sent[1][0]["data"][0]
 
 
-@pytest.mark.parametrize("selector", [
-    "segment_id", "segmentID", "road_id", "roadID", "observed_road_id", "observedRoadID",
-    "lane_index", "laneIndex", "observed_lane_id", "observedLaneID",
-    "connector_path_id", "connectorPathID",
-])
-def test_pose_only_rejects_every_mapping_selector_alias_before_sending(selector):
+@pytest.mark.parametrize("selector", ["segment_id", "lane_index", "connector_path_id"])
+def test_pose_only_rejects_every_mapping_selector_before_sending(selector):
     client, sent = capture_client()
     with pytest.raises(ValueError, match="pose_only cannot be combined"):
         client.teleport_cosim_vehicle(7, 1, 2, 90, pose_only=True, **{selector: 1})

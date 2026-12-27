@@ -6,9 +6,12 @@ import socket
 import sys
 import threading
 import unittest
+import warnings
 from unittest.mock import Mock, patch
 
-from clients.VeinsClient import VeinsClient, VeinsConnectionError, VeinsProtocolError
+from clients.VeinsClient import (
+    VeinsClient, VeinsConnectionError, VeinsProtocolError, build_mobility_records,
+)
 
 
 class VeinsRequestTests(unittest.TestCase):
@@ -216,6 +219,28 @@ class DemoInputTests(unittest.TestCase):
 
         self.assertIs(get_arguments([]).metsr_transform_coords, True)
         self.assertIs(get_arguments(["--no-metsr_transform_coords"]).metsr_transform_coords, False)
+
+    def test_vehicles_without_an_identifier_are_skipped_with_a_warning(self):
+        named = {"vehicleId": 7, "x": 1.0, "y": 2.0}
+        with self.assertWarnsRegex(UserWarning, "Skipped 1 of 2 vehicle records"):
+            records = build_mobility_records([named, {"ID": 8, "x": 1.0, "y": 2.0}])
+        self.assertEqual([record["vehicle_id"] for record in records], [7])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(len(build_mobility_records([named, {"vehicle_id": 8}])), 2)
+
+    def test_closing_summary_describes_the_scenario_which_ran(self):
+        from demo.v2x_veins_example import get_arguments, run_summary
+
+        rows = [{"vehicles": 4, "tx_noise_messages": 4, "latency_mean_ms": value} for value in (2.0, None)]
+        links = [{"delivered": index < 20} for index in range(24)]
+        self.assertEqual(
+            run_summary(get_arguments([]), rows, links),
+            "summary ticks=2 vehicles=4 messages=8 delivered=20/24 avg_mean_ms=2.000 worst_tick_mean_ms=2.000")
+        self.assertIn("no latency values were returned for any vehicle",
+                      run_summary(get_arguments([]), rows[1:], []))
+        self.assertIn("target=1 senders=40 messages_per_sender=5",
+                      run_summary(get_arguments(["--scenario", "noise"]), rows, links))
 
 
 if __name__ == "__main__":

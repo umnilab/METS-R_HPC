@@ -1,4 +1,5 @@
 """LBC must never run a random planner or substitute incompatible WOR weights."""
+import importlib.util
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -6,6 +7,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from scenic_integration.lbc_setup import load_lbc_checkpoint, resolve_lbc_checkpoint
+
+
+needs_yaml = unittest.skipUnless(importlib.util.find_spec("yaml"), "Requires PyYAML")
 
 
 class LBCSetupTests(unittest.TestCase):
@@ -18,22 +22,26 @@ class LBCSetupTests(unittest.TestCase):
         self.checkpoint.parent.mkdir(parents=True)
         self.checkpoint.write_bytes(b"test checkpoint")
 
+    @needs_yaml
     def test_existing_wor_config_cannot_silently_run_lbc(self):
         self.config.write_text("main_model_dir: wor_pretrained/main_model.th\n", encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "does not provide rgb_model_dir"):
             resolve_lbc_checkpoint(self.config, self.root)
 
+    @needs_yaml
     def test_explicit_paths_resolve_using_installed_asset_convention(self):
         for value in ("lbc_pretrained/rgb.th", "pcla_agents/lbc_pretrained/rgb.th", self.checkpoint.as_posix()):
             with self.subTest(value=value):
                 self.config.write_text(f"rgb_model_dir: '{value}'\n", encoding="utf-8")
                 self.assertEqual(resolve_lbc_checkpoint(self.config, self.root), self.checkpoint.resolve())
 
+    @needs_yaml
     def test_missing_checkpoint_is_an_error_even_when_other_weights_exist(self):
         self.config.write_text("rgb_model_dir: lbc_pretrained/missing.th\n", encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "does not exist"):
             resolve_lbc_checkpoint(self.config, self.root)
 
+    @needs_yaml
     def test_missing_or_invalid_configuration_is_clear(self):
         with self.assertRaisesRegex(RuntimeError, "Cannot read LBC configuration"):
             resolve_lbc_checkpoint(self.config, self.root)

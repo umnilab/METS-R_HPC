@@ -19,4 +19,5 @@ The METS-R Scenic dashboard, its assets, examples, and tests live in
 [`demo/scenic_dashboard/`](scenic_dashboard/README.md). Its simulation adapters
 are included in `scenic_dashboard/support/`. Shared dashboard utilities and the
 Scenic runtime remain available in their existing locations. Other examples, including the
-[security teaching suite](security_demos/README.md), remain in `demo/`.
+[security](security_examples.ipynb) and [Simu5G security](security_sim5g_v2x_examples.ipynb)
+notebooks, remain in `demo/`.

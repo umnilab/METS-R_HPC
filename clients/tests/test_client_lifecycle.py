@@ -170,7 +170,8 @@ class ClientLifecycleTests(unittest.TestCase):
     def test_connection_failure_stops_without_registration_or_handshake(self):
         self.connect.side_effect = OSError("connection refused")
         client = METSRClient.__new__(METSRClient)
-        with self.assertRaisesRegex(RuntimeError, "Could not connect to METS-R SIM"):
+        with self.assertRaisesRegex(
+                RuntimeError, "Could not connect to METS-R SIM.*larger max_connection_wait"):
             METSRClient.__init__(client, "localhost", 4000, max_connection_wait=0)
         self.assertEqual(client.state, "failed")
         self.assertIsNone(getattr(client, "ws", None))

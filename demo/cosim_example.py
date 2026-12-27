@@ -101,8 +101,8 @@ def get_arguments(argv):
     parser.add_argument(
         "--viz_port",
         type=int,
-        default=8000,
-        help="port for the trajectory file visualization server",
+        default=8001,
+        help="port for the trajectory file visualization server; the CARLA Traffic Manager uses 8000",
     )
     parser.add_argument("-v", "--verbose", action="store_true", default=False, help="verbose mode")
     args = parser.parse_args(argv)
@@ -467,34 +467,35 @@ def shutdown_metsr(metsr, timeout=3):
 
 
 def run_cosimulation(config, carla_client, carla_tm):
-    metsr = open_metsr_client(config)
-    metsr.start_offline_viz(server_port=getattr(config, "viz_port", 8000), wait_seconds=60)
-    configure_metsr_cosim_roads(metsr, getattr(config, "metsr_road", []))
-    route_graph = query_road_adjacency(
-        metsr,
-        getattr(config, "all_metsr_roads", None) or getattr(config, "metsr_road", []),
-    )
-    vehicle_destinations = seed_vehicle_on_each_cosim_road(
-        metsr,
-        getattr(config, "metsr_road", []),
-        route_graph,
-        vehicles_per_road=getattr(config, "vehicles_per_road", 1),
-        vehicle_length=blueprint_geometry(carla_client.get_world()).length,
-        start_vid=getattr(config, "start_vid", 0),
-        min_hops=getattr(config, "reroute_min_hops", 8),
-        verbose=getattr(config, "verbose", False),
-    )
-    reroute_counts = {}
-    release_ready_cosim_vehicles_from_queue(metsr, verbose=getattr(config, "verbose", False))
-
-    world = carla_client.get_world()
-    set_overlook_camera(world)
+    metsr = None
     state = CarlaCosimState()
-    physical_roads = set(route_graph)
-    sim_minutes = 10
-    total_ticks = int(sim_minutes * 60 / config.sim_step_size)
-
     try:
+        metsr = open_metsr_client(config)
+        metsr.start_offline_viz(server_port=getattr(config, "viz_port", 8001), wait_seconds=60)
+        configure_metsr_cosim_roads(metsr, getattr(config, "metsr_road", []))
+        route_graph = query_road_adjacency(
+            metsr,
+            getattr(config, "all_metsr_roads", None) or getattr(config, "metsr_road", []),
+        )
+        vehicle_destinations = seed_vehicle_on_each_cosim_road(
+            metsr,
+            getattr(config, "metsr_road", []),
+            route_graph,
+            vehicles_per_road=getattr(config, "vehicles_per_road", 1),
+            vehicle_length=blueprint_geometry(carla_client.get_world()).length,
+            start_vid=getattr(config, "start_vid", 0),
+            min_hops=getattr(config, "reroute_min_hops", 8),
+            verbose=getattr(config, "verbose", False),
+        )
+        reroute_counts = {}
+        release_ready_cosim_vehicles_from_queue(metsr, verbose=getattr(config, "verbose", False))
+
+        world = carla_client.get_world()
+        set_overlook_camera(world)
+        physical_roads = set(route_graph)
+        sim_minutes = 10
+        total_ticks = int(sim_minutes * 60 / config.sim_step_size)
+
         for tick in range(total_ticks):
             print("Tick:", tick)
             step_result = step_carla_metsr_cosim(
@@ -551,5 +552,7 @@ if __name__ == "__main__":
 
     carla_client, carla_tm = open_carla(config)
 
-    run_simulation_in_docker(config)
-    run_cosimulation(config, carla_client, carla_tm)
+    with run_simulation_in_docker(config) as containers:
+        # CARLA's client library aborts Python when the server goes away.
+        containers.stop_on_crash()
+        run_cosimulation(config, carla_client, carla_tm)

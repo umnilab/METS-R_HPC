@@ -14,6 +14,7 @@ import signal
 import socket
 import subprocess
 import time
+import warnings
 from collections.abc import Mapping, Sequence
 
 from clients.J2735Codec import (
@@ -49,7 +50,10 @@ class VeinsProtocolError(RuntimeError):
 
 
 def build_mobility_records(vehicle_records, private_veh=False, sensor_type=None):
-    """Convert canonical or normalized vehicle states to bridge mobility records."""
+    """Convert canonical or normalized vehicle states to bridge mobility records.
+
+    Records without ``vehicleId`` or ``vehicle_id`` are skipped with a warning.
+    """
     if vehicle_records is None:
         vehicles = []
     elif isinstance(vehicle_records, (list, tuple)):
@@ -62,6 +66,7 @@ def build_mobility_records(vehicle_records, private_veh=False, sensor_type=None)
         private_flags = [private_veh] * len(vehicles)
 
     records = []
+    unnamed = 0
     for index, vehicle in enumerate(vehicles):
         if not isinstance(vehicle, Mapping):
             continue
@@ -70,6 +75,7 @@ def build_mobility_records(vehicle_records, private_veh=False, sensor_type=None)
             vehicle, "vehicleId", "vehicle_id"
         )
         if vehicle_id is None:
+            unnamed += 1
             continue
         records.append(
             _clean_record(
@@ -108,6 +114,12 @@ def build_mobility_records(vehicle_records, private_veh=False, sensor_type=None)
                     "state": vehicle.get("state"),
                 }
             )
+        )
+    if unnamed:
+        warnings.warn(
+            f"Skipped {unnamed} of {len(vehicles)} vehicle records without 'vehicleId' or "
+            "'vehicle_id'. The bridge cannot deliver messages to or from these vehicles.",
+            stacklevel=2,
         )
     return records
 
