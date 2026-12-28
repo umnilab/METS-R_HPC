@@ -1,6 +1,6 @@
 """Query APIs for roads."""
 
-from models._api_utils import _batch_field_values
+from models._api_utils import _query_by_id, _batch_field_values
 from utils.primitives import _as_list
 
 
@@ -62,16 +62,7 @@ class QueryRoadsMixin:
         id : str | list[str] | None
             Physical road or connector ID(s). Pass ``None`` for the full index.
         """
-        my_msg = {"messageType": "road"}
-        if id is not None:
-            my_msg['data'] = []
-            if not isinstance(id, list):
-                id = [id]
-            for i in id:
-                my_msg['data'].append(i)
-        res = self.send_receive_msg(my_msg, ignore_heartbeats=True)
-        assert res["messageType"] == "road", res["messageType"]
-        return res
+        return _query_by_id(self, "road", id)
 
     def query_traffic_state(self, id, start_length = 0, end_length = 0):
         """Query live vehicle count, density, and speed on physical roads.
@@ -266,13 +257,4 @@ class QueryRoadsMixin:
             Physical road or connector ID(s). Pass ``None`` to get the full
             queryable facility index.
         """
-        msg = {"messageType": "edgeWeight"}
-        if roadID is not None:
-            msg["data"] = []
-            if not isinstance(roadID, list):
-                roadID = [roadID]
-            for i in roadID:
-                msg["data"].append(i)
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "edgeWeight", res["messageType"]
-        return res
+        return _query_by_id(self, "edgeWeight", roadID)

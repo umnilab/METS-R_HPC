@@ -1,4 +1,17 @@
-"""Register experiment cleanup before the simulator destroys parent actors."""
+"""Restore experiment hooks and release resources before actor teardown."""
+
+
+_MISSING = object()
+
+
+def _restore_member(owner, name, own_value, wrapper):
+    """Remove our wrapper only if another hook has not replaced it."""
+    if getattr(owner, name, None) is wrapper:
+        # Deleting an instance override exposes the inherited method again.
+        if own_value is _MISSING:
+            delattr(owner, name)
+        else:
+            setattr(owner, name, own_value)
 
 
 def register_pre_actor_teardown(simulation, callback):

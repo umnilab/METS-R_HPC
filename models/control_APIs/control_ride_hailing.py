@@ -1,7 +1,7 @@
-"""Control APIs for taxi."""
+"""Control APIs for ride hailing."""
 
 from models._api_utils import (
-    _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
+    _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters, _zone_request_records,
     _set_vehicle_pos_refs,
 )
 from utils.primitives import (
@@ -13,9 +13,91 @@ from utils.primitives import (
 
 
 class ControlTaxiMixin:
-    """Control APIs for taxi."""
+    """Manage taxis, passenger requests, dispatch, and parking."""
 
-    # Match available taxi(s) to existing pending request(s).
+    def add_taxi(self, zoneID, num, length = None, *,
+            vehicle_mass=None, battery_capacity=None, initial_soc=None,
+            meters_per_kwh=None, energy_parameters=None):
+        """Spawn parked e-taxis, optionally with a custom length in meters.
+
+        ``length`` may be a scalar or one value per zone. When omitted, the
+        simulator uses ``DEFAULT_VEHICLE_LENGTH``. Each successful record
+        returns the applied ``vehicleLength`` together with the spawned ``vehicleIds``.
+        Optional creation-only parameters accept scalars or per-record lists:
+        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
+        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
+        """
+        msg = {"messageType": "addTaxi", "data": []}
+        zone_ids = _as_list(zoneID)
+        counts = _batch_field_values(num, len(zone_ids), "num", batch_name="zoneId")
+        lengths = _optional_vehicle_lengths(length, len(zone_ids), "zoneId")
+        for zone_id, count, vehicle_length in zip(zone_ids, counts, lengths):
+            record = {"zoneId": zone_id, "vehicleCount": count}
+            if vehicle_length is not None:
+                record["vehicleLength"] = vehicle_length
+            msg["data"].append(record)
+        parameters = _optional_vehicle_parameters(len(zone_ids), "zone_ids",
+            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
+            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
+            energy_parameters=energy_parameters)
+        for record, values in zip(msg["data"], parameters):
+            record.update(values)
+
+        res = self.send_receive_msg(msg, ignore_heartbeats=True)
+        assert res["messageType"] == "addTaxi", res["messageType"]
+        assert res["status"] in {"ok", "partial"}, res["status"]
+        return res
+
+    # Both zone and road requests enter the pending queue. Dispatch uses the
+    # resulting request IDs to assign an available taxi.
+    def add_taxi_requests(self, zoneID, dest, num, max_waiting_time = None):
+        """Add one or more pending taxi requests.
+
+        ``max_waiting_time`` is optional and uses simulation ticks. It maps to
+        the API field ``maxWaitTicks``. When it is positive, the simulator
+        overrides the request's default waiting tolerance; omitted, ``None``,
+        or non-positive values keep the simulator default.
+        """
+        msg = {
+            "messageType": "addTaxiRequests",
+            "data": _zone_request_records(zoneID, dest, num, max_waiting_time),
+        }
+        res = self.send_receive_msg(msg, ignore_heartbeats=True)
+        assert res["messageType"] == "addTaxiRequests", res["messageType"]
+        assert res["status"] in {"ok", "partial"}, res["status"]
+        return res
+
+    def add_taxi_requests_between_roads(self, orig, dest, num, max_waiting_time = None):
+        """Create taxi requests between origin and destination roads.
+
+        ``max_waiting_time`` is an optional waiting limit in simulation ticks,
+        with the same meaning as in :meth:`add_taxi_requests`.
+        """
+        msg = {
+                "messageType": "addTaxiReqBwRoads",
+                "data": []
+                }
+        if not isinstance(orig, list):
+            orig = [orig]
+        if not isinstance(dest, list):
+            dest = [dest] * len(orig)
+        if not isinstance(num, list):
+            num = [num] * len(orig)
+
+        max_waits = _batch_field_values(max_waiting_time, len(orig), "max_waiting_time", "orig")
+        assert len(orig) == len(dest) == len(num), \
+            "orig, dest, and num must have the same length"
+
+        for orig, dest, num, max_wait in zip(orig, dest, num, max_waits):
+            record = {"originRoadId": orig, "destinationRoadId": dest, "passengerCount": num}
+            if max_wait is not None:
+                record["maxWaitTicks"] = max_wait
+            msg["data"].append(record)
+        res = self.send_receive_msg(msg, ignore_heartbeats=True)
+        assert res["messageType"] == "addTaxiReqBwRoads", res["messageType"]
+        assert res["status"] in {"ok", "partial"}, res["status"]
+        return res
+
     def dispatch_taxi(
             self,
             vehID,
@@ -229,107 +311,5 @@ class ControlTaxiMixin:
             msg["data"].append(record)
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "goParking", res["messageType"]
-        assert res["status"] in {"ok", "partial"}, res["status"]
-        return res
-
-    def add_taxi_requests(self, zoneID, dest, num, max_waiting_time = None):
-        """Add one or more pending taxi requests.
-
-        ``max_waiting_time`` is optional and uses simulation ticks. It maps to
-        the API field ``maxWaitTicks``. When it is positive, the simulator
-        overrides the request's default waiting tolerance; omitted, ``None``,
-        or non-positive values keep the simulator default.
-        """
-        msg = {
-                "messageType": "addTaxiRequests",
-                "data": []
-                }
-        if not isinstance(zoneID, list):
-            zoneID = [zoneID]
-        if not isinstance(dest, list):
-            dest = [dest] * len(zoneID)
-        if not isinstance(num, list):
-            num = [num] * len(zoneID)
-        if max_waiting_time is None:
-            max_waiting_time = [None] * len(zoneID)
-        elif not isinstance(max_waiting_time, list):
-            max_waiting_time = [max_waiting_time] * len(zoneID)
-        assert len(zoneID) == len(dest) == len(num) == len(max_waiting_time), \
-            "zoneID, dest, num, and max_waiting_time must have the same length"
-
-        for zoneID, dest, num, max_wait in zip(zoneID, dest, num, max_waiting_time):
-            record = {"originZoneId": zoneID, "destinationZoneId": dest, "passengerCount": num}
-            if max_wait is not None:
-                record["maxWaitTicks"] = max_wait
-            msg["data"].append(record)
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "addTaxiRequests", res["messageType"]
-        assert res["status"] in {"ok", "partial"}, res["status"]
-        return res
-
-    def add_taxi_requests_between_roads(self, orig, dest, num, max_waiting_time = None):
-        """Create taxi requests between origin and destination roads.
-
-        ``max_waiting_time`` is an optional waiting limit in simulation ticks,
-        with the same meaning as in :meth:`add_taxi_requests`.
-        """
-        msg = {
-                "messageType": "addTaxiReqBwRoads",
-                "data": []
-                }
-        if not isinstance(orig, list):
-            orig = [orig]
-        if not isinstance(dest, list):
-            dest = [dest] * len(orig)
-        if not isinstance(num, list):
-            num = [num] * len(orig)
-
-        max_waits = _batch_field_values(max_waiting_time, len(orig), "max_waiting_time", "orig")
-        assert len(orig) == len(dest) == len(num), \
-            "orig, dest, and num must have the same length"
-
-        for orig, dest, num, max_wait in zip(orig, dest, num, max_waits):
-            record = {"originRoadId": orig, "destinationRoadId": dest, "passengerCount": num}
-            if max_wait is not None:
-                record["maxWaitTicks"] = max_wait
-            msg["data"].append(record)
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "addTaxiReqBwRoads", res["messageType"]
-        assert res["status"] in {"ok", "partial"}, res["status"]
-        return res
-
-    # Spawn e-taxis parked at given zone(s).
-    # zoneID: zone ID or list of zone IDs; num: number of taxis to spawn per zone.
-    # Returns spawned vehicle IDs grouped by zone.
-    def add_taxi(self, zoneID, num, length = None, *,
-            vehicle_mass=None, battery_capacity=None, initial_soc=None,
-            meters_per_kwh=None, energy_parameters=None):
-        """Spawn parked e-taxis, optionally with a custom length in meters.
-
-        ``length`` may be a scalar or one value per zone. When omitted, the
-        simulator uses ``DEFAULT_VEHICLE_LENGTH``. Each successful record
-        returns the applied ``vehicleLength`` together with the spawned ``vehicleIds``.
-        Optional creation-only parameters accept scalars or per-record lists:
-        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
-        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
-        """
-        msg = {"messageType": "addTaxi", "data": []}
-        zone_ids = _as_list(zoneID)
-        counts = _batch_field_values(num, len(zone_ids), "num", batch_name="zoneId")
-        lengths = _optional_vehicle_lengths(length, len(zone_ids), "zoneId")
-        for zone_id, count, vehicle_length in zip(zone_ids, counts, lengths):
-            record = {"zoneId": zone_id, "vehicleCount": count}
-            if vehicle_length is not None:
-                record["vehicleLength"] = vehicle_length
-            msg["data"].append(record)
-        parameters = _optional_vehicle_parameters(len(zone_ids), "zone_ids",
-            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
-            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
-            energy_parameters=energy_parameters)
-        for record, values in zip(msg["data"], parameters):
-            record.update(values)
-
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "addTaxi", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res

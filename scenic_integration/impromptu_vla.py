@@ -347,20 +347,25 @@ class ImpromptuAgent:
         self.sensor_interface = sensor_interface
         self._carla = carla_module
         self._game_time = game_time
-        self._pid_factory = pid_factory
-        self._pid = None
+
         self._input_mode = input_mode()
         self._history = deque(maxlen=7 if self._input_mode == "released_front_positions" else 6)
         self._route = []
         self._route_cursor = 0
+
+        self._pid_factory = pid_factory
+        self._pid = None
         self._trajectory = None
         self._prediction_time = None
         self._last_time = None
         self.last_prediction = None
+
+        # Retain the raw reply for diagnostics even if trajectory validation fails.
         self._audit_path = None
         self._last_response = None
         self._last_prompt = None
         self._last_generation = None
+
         self._startup_sensor_wait = None
         self._startup_settling_count = 0
         self._startup_settling_last_frame = None
@@ -369,6 +374,7 @@ class ImpromptuAgent:
         self._stationary_since = None
         self._stationary_warning_sent = False
         self._closed = False
+
         self._acceleration_mode = acceleration_mode()
         self._navigation_mode = navigation_mode()
         self._startup_mode = startup_mode()
@@ -389,6 +395,12 @@ class ImpromptuAgent:
                 "input_reference": ("released nuscenes_train.json: single inline front image and pose history; "
                                     "checkpoint training provenance and CARLA camera equivalence unverified"
                                     if released else "CARLA three-view bridge with motion and navigation text")}
+
+    def _startup_calibration(self):
+        result = {"startup_profile": self._startup_mode}
+        if self._startup_mode == "settled":
+            result["startup_settling_thresholds"] = _startup_settling_thresholds()
+        return result
 
     @property
     def latest_generated_text(self):
@@ -499,12 +511,6 @@ class ImpromptuAgent:
                   "acceleration_left_mps2": state.acceleration_left}
         if state.acceleration_input is not None:
             result["acceleration_input"] = state.acceleration_input
-        return result
-
-    def _startup_calibration(self):
-        result = {"startup_profile": self._startup_mode}
-        if self._startup_mode == "settled":
-            result["startup_settling_thresholds"] = _startup_settling_thresholds()
         return result
 
     def _startup_record(self):

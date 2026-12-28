@@ -1,6 +1,6 @@
 """Query APIs for zones."""
 
-
+from models._api_utils import _query_by_id
 
 
 class QueryZonesMixin:
@@ -42,13 +42,4 @@ class QueryZonesMixin:
         id : int | list[int] | None
             Zone ID(s) to query. Pass ``None`` to get the full zone ID list.
         """
-        my_msg = {"messageType": "zone"}
-        if id is not None:
-            my_msg['data'] = []
-            if not isinstance(id, list):
-                id = [id]
-            for i in id:
-                my_msg['data'].append(i)
-        res = self.send_receive_msg(my_msg, ignore_heartbeats=True)
-        assert res["messageType"] == "zone", res["messageType"]
-        return res
+        return _query_by_id(self, "zone", id)

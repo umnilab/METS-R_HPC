@@ -7,22 +7,14 @@ from pathlib import Path
 import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from scenic_integration.sensors import camera_direction
 from utils.cosim_support import TRACRDashboard, blank_png
 from utils.util import METS_R_VIS_PRIVATE_VEHICLE_TYPE, stop_visualization_server
 
 
 def _camera_label(spec: Mapping[str, Any], index: int) -> str:
     yaw = float(spec.get("yaw", 0.0) or 0.0)
-    if abs(abs(yaw) - 180.0) <= 30.0:
-        direction = "Rear"
-    elif abs(yaw) > 90.0:
-        direction = "Rear left" if yaw < 0 else "Rear right"
-    elif yaw < -8.0:
-        direction = "Front left"
-    elif yaw > 8.0:
-        direction = "Front right"
-    else:
-        direction = "Front center"
+    direction = camera_direction(yaw)
     return f"PCLA {direction} · {spec.get('id', f'camera_{index + 1}')} · yaw {yaw:g}°"
 
 

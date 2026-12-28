@@ -26,15 +26,19 @@ class ScenarioRuntime:
         self.safety = safety
         self.security = security
         self.config = config
+
         self.onset = None
         self.active = False
         self.closed = False
-        self._sensor_restore = None
+
+        # Keep the original sensor hook and light state until the effect is removed.
         self._bound_pcla = None
+        self._sensor_restore = None
         self.stop_sign_tap = None
         self.stop_candidate = None
         self._light = None
         self._light_state = None
+
         # Some Scenic forks restore object proxies before behavior finalizers.
         # Also close effects before actor teardown, including inference failures.
         self._release_teardown = register_pre_actor_teardown(simulation, self.close)
@@ -208,12 +212,6 @@ class ScenarioRuntime:
         self._light.set_state(getattr(carla.TrafficLightState, light_config["state"]))
         self.stats["traffic_light_frames_modified"] += 1
 
-    def _restore_light(self) -> None:
-        if self._light is not None:
-            self._light.set_state(self._light_state)
-            self._light = None
-            self._light_state = None
-
     def modify_control(self, action: Any) -> Any:
         """Return an altered copy during command attacks; otherwise return the input."""
         if self.security != "adversarial_driving" or not self.active:
@@ -279,6 +277,12 @@ class ScenarioRuntime:
             result["sensor_frames_modified"] = stop["frames_patched"]
             result["stop_sign"] = stop
         return result
+
+    def _restore_light(self) -> None:
+        if self._light is not None:
+            self._light.set_state(self._light_state)
+            self._light = None
+            self._light_state = None
 
     def close(self) -> None:
         """Restore owned sensor/light hooks once, even when restoration raises."""

@@ -14,14 +14,13 @@ from utils.primitives import _is_sequence
 
 
 _VIZ_STREAM_MAGIC = b"MRTB"
-
-
 _VIZ_STREAM_VERSION = 9
-
-
 _VIZ_STREAM_DEFAULT_COORD_SCALE = 100000
+_INT32_MIN = -(2 ** 31)
+_INT32_MAX = 2 ** 31 - 1
 
-
+# The decoder reads groups in this order. Numeric vehicle type IDs are
+# independent of the position of each group in the frame.
 _VIZ_STREAM_FRAME_GROUPS = [
     "vehicle",
     "ev_private",
@@ -35,7 +34,6 @@ _VIZ_STREAM_FRAME_GROUPS = [
     "chargingStation",
 ]
 
-
 _VIZ_STREAM_VEHICLE_FRAME_GROUPS = [
     "vehicle",
     "ev_private",
@@ -46,7 +44,6 @@ _VIZ_STREAM_VEHICLE_FRAME_GROUPS = [
     "bus",
 ]
 
-
 _VIZ_STREAM_VEHICLE_TYPES = {
     "vehicle": 0,
     "ev_private": 1,
@@ -56,12 +53,6 @@ _VIZ_STREAM_VEHICLE_TYPES = {
     "bus": 5,
     "ev_attack": 6,
 }
-
-
-_INT32_MIN = -(2 ** 31)
-
-
-_INT32_MAX = 2 ** 31 - 1
 
 
 def _viz_float(value, default=0.0):
@@ -394,6 +385,7 @@ def _viz_sparse_group_bytes(records, encode_record, removed_ids=None):
         if encoded is not None:
             encoded_records.append(encoded)
 
+    # Encoders skip records with missing coordinates. The count must match the payload.
     data = bytearray()
     data.extend(_viz_pack_int(len(encoded_records)))
     for encoded in encoded_records:
@@ -480,6 +472,8 @@ def _viz_chunk(records, tick, coord_scale, initial_x, initial_y, tick_interval,
     for payload in link_payloads:
         data.extend(payload)
 
+    # Zones and stations are sparse updates. Each group also carries removals
+    # so the viewer can distinguish a deleted item from an unchanged one.
     zone_data, zone_count, _ = _viz_sparse_group_bytes(
         zone_records,
         lambda record: _viz_zone_record_bytes(record, coord_scale, initial_x, initial_y),

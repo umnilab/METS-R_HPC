@@ -19,10 +19,6 @@ from .trajectories import latest_trajectory_output_dir_from_config, _trajectory_
 class CORSRequestHandler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
-    def __init__(self, *args, directory=None, **kwargs):
-            self.custom_directory = directory
-            super().__init__(*args, directory=directory, **kwargs)
-
     def end_headers(self):
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
@@ -32,7 +28,7 @@ class CORSRequestHandler(SimpleHTTPRequestHandler):
             self.send_header('Pragma', 'no-cache')
             self.send_header('Expires', '0')
         super().end_headers()
-    
+
     def do_OPTIONS(self):
         self.send_response(200, "ok")
         self.end_headers()
@@ -61,7 +57,7 @@ def start_cors_http_server(directory, stop_event, port=8000):
             httpd.serve_forever(poll_interval=0.2)
         finally:
             httpd.server_close()
-    
+
     server_thread = threading.Thread(target=run_server, daemon=True)
     server_thread.httpd = httpd
     server_thread.start()
@@ -69,22 +65,14 @@ def start_cors_http_server(directory, stop_event, port=8000):
 
 
 def run_visualization_server(data_folder, server_port = 8000):
-    # store the current work directory
-    # workdir = os.getcwd()
-    # Ensure the data folder exists
     if not os.path.exists(data_folder):
         os.makedirs(data_folder)
         print(f"Created data folder: {data_folder}")
-    
-    # Start the HTTP server in a separate thread
-    # os.chdir(data_folder)  # Change to the specified directory
-    stop_event = Event() 
+
+    stop_event = Event()
     server_thread = start_cors_http_server(data_folder, stop_event, server_port)
     _register_visualization_server(stop_event, server_thread, port=server_port, directory=data_folder)
     print(f"Serving {data_folder} with CORS enabled on port {server_port}...")
-
-    # recovery the work directory
-    # os.chdir(workdir)
 
     return stop_event, server_thread
 
@@ -95,9 +83,8 @@ def stop_visualization_server(stop_event, server_thread, port=8000, join_timeout
     httpd = getattr(server_thread, "httpd", None)
     if httpd is not None:
         httpd.shutdown()
-
-    # Send dummy request to unblock handle_request()
-    if httpd is None:
+    else:
+        # Older server threads need a request to wake their blocking accept loop.
         try:
             with socket.create_connection(("localhost", port), timeout=1) as sock:
                 sock.sendall(b"HEAD / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
@@ -109,11 +96,10 @@ def stop_visualization_server(stop_event, server_thread, port=8000, join_timeout
         return
     server_thread.join(timeout=join_timeout)
     _unregister_visualization_server(server_thread=server_thread, stop_event=stop_event)
-    if server_thread.is_alive():
-        if verbose:
+    if verbose:
+        if server_thread.is_alive():
             print(f"Visualization server thread did not stop within {join_timeout:.1f} seconds.")
-    else:
-        if verbose:
+        else:
             print("Visualization server stopped.")
 
 

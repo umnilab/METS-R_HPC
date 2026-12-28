@@ -143,6 +143,27 @@ def duckie_to_metsr_coords(
       return x_out, y_out, z_out
 
 
+def connect_duckietown_websocket(host="localhost", port=None, websocket_uri=None, **kwargs):
+      from websockets.sync.client import connect
+
+      uri = websocket_uri
+      if uri is None:
+            if port is None:
+                  raise ValueError("port or websocket_uri is required")
+            uri = f"ws://{host}:{int(port)}"
+      return connect(uri, **kwargs)
+
+
+def send_duckietown_message(ws, msg):
+      ws.send(json.dumps(msg))
+      return msg
+
+
+def receive_duckietown_message(ws, timeout=None):
+      raw_msg = ws.recv(timeout=timeout)
+      return json.loads(str(raw_msg))
+
+
 def build_duckie_control_message(
       robot_id,
       v=None,
@@ -184,25 +205,62 @@ def build_stop_duckie_message(robot_id, topic=None, command_id=None):
       )
 
 
-def connect_duckietown_websocket(host="localhost", port=None, websocket_uri=None, **kwargs):
-      from websockets.sync.client import connect
+def build_led_pattern(colors, color_mask=None, frequency=0.0, frequency_mask=None, frame_id=""):
+      colors = as_list(colors)
+      color_mask = color_mask if color_mask is not None else [1] * len(colors)
+      frequency_mask = frequency_mask if frequency_mask is not None else [0] * len(colors)
+      return {
+            "header": {
+                  "seq": 0,
+                  "stamp": {"secs": 0, "nsecs": 0},
+                  "frame_id": frame_id,
+            },
+            "color_list": colors,
+            "color_mask": color_mask,
+            "frequency": frequency,
+            "frequency_mask": frequency_mask,
+      }
 
-      uri = websocket_uri
-      if uri is None:
-            if port is None:
-                  raise ValueError("port or websocket_uri is required")
-            uri = f"ws://{host}:{int(port)}"
-      return connect(uri, **kwargs)
+
+def build_service_call(service, args, call_id=None):
+      return {
+            "op": "call_service",
+            "service": service,
+            "args": args,
+            "id": call_id or f"duckie-call-{int(time.time() * 1000)}",
+      }
 
 
-def send_duckietown_message(ws, msg):
-      ws.send(json.dumps(msg))
-      return msg
+def build_traffic_light_message(
+      traffic_light_id,
+      colors,
+      call_id=None,
+      color_mask=None,
+      frequency=0.0,
+      frequency_mask=None,
+):
+      pattern = build_led_pattern(
+            colors=colors,
+            color_mask=color_mask,
+            frequency=frequency,
+            frequency_mask=frequency_mask,
+      )
+      return build_service_call(
+            service=f"/{traffic_light_id}/led_emitter_node/set_custom_pattern",
+            args={"pattern": pattern},
+            call_id=call_id,
+      )
 
 
-def receive_duckietown_message(ws, timeout=None):
-      raw_msg = ws.recv(timeout=timeout)
-      return json.loads(str(raw_msg))
+def build_solid_traffic_light_message(traffic_light_id, color, call_id=None):
+      return build_traffic_light_message(
+            traffic_light_id=traffic_light_id,
+            colors=[color] * 5,
+            color_mask=[1, 1, 1, 1, 1],
+            frequency=0.0,
+            frequency_mask=[0, 0, 0, 0, 0],
+            call_id=call_id or f"solid-{color}-{int(time.time() * 1000)}",
+      )
 
 
 def build_imu_message(linear_acceleration, angular_velocity, orientation, robot_id=None, timestamp=None):
@@ -410,6 +468,7 @@ def vehicle_state_from_apriltag(
       }
 
 
+# Keep a shared arrival history as well as a bounded history for each message type.
 def create_duckietown_message_store(message_history=500, per_type_history=100):
       return {
             "messages": deque(maxlen=int(message_history)),
@@ -687,61 +746,3 @@ def stop_duckietown_process(process, timeout=5):
                   process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                   process.kill()
-
-
-def build_led_pattern(colors, color_mask=None, frequency=0.0, frequency_mask=None, frame_id=""):
-      colors = as_list(colors)
-      color_mask = color_mask if color_mask is not None else [1] * len(colors)
-      frequency_mask = frequency_mask if frequency_mask is not None else [0] * len(colors)
-      return {
-            "header": {
-                  "seq": 0,
-                  "stamp": {"secs": 0, "nsecs": 0},
-                  "frame_id": frame_id,
-            },
-            "color_list": colors,
-            "color_mask": color_mask,
-            "frequency": frequency,
-            "frequency_mask": frequency_mask,
-      }
-
-
-def build_service_call(service, args, call_id=None):
-      return {
-            "op": "call_service",
-            "service": service,
-            "args": args,
-            "id": call_id or f"duckie-call-{int(time.time() * 1000)}",
-      }
-
-
-def build_traffic_light_message(
-      traffic_light_id,
-      colors,
-      call_id=None,
-      color_mask=None,
-      frequency=0.0,
-      frequency_mask=None,
-):
-      pattern = build_led_pattern(
-            colors=colors,
-            color_mask=color_mask,
-            frequency=frequency,
-            frequency_mask=frequency_mask,
-      )
-      return build_service_call(
-            service=f"/{traffic_light_id}/led_emitter_node/set_custom_pattern",
-            args={"pattern": pattern},
-            call_id=call_id,
-      )
-
-
-def build_solid_traffic_light_message(traffic_light_id, color, call_id=None):
-      return build_traffic_light_message(
-            traffic_light_id=traffic_light_id,
-            colors=[color] * 5,
-            color_mask=[1, 1, 1, 1, 1],
-            frequency=0.0,
-            frequency_mask=[0, 0, 0, 0, 0],
-            call_id=call_id or f"solid-{color}-{int(time.time() * 1000)}",
-      )

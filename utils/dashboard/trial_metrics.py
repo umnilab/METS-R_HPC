@@ -9,15 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import math
 
-from utils.dashboard.fleet import _identity, _response, query_network_records
-
-
-def _number(value, label, *, integer=False):
-    if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or value < 0
-            or (integer and int(value) != value)):
-        raise ValueError(f"Missing or invalid {label}")
-    return int(value) if integer else float(value)
+from utils.dashboard.fleet import _identity, _nonnegative, _response, query_network_records
 
 
 def snapshot_from_records(records):
@@ -36,7 +28,7 @@ def snapshot_from_records(records):
         identity = (private, _identity(record.get("vehicleId"), "vehicle state identity"))
         if identity in vehicles:
             raise ValueError("Duplicate vehicle in full-network snapshot")
-        vehicles[identity] = _number(record.get("speed"), "vehicle speed")
+        vehicles[identity] = _nonnegative(record.get("speed"), "vehicle speed")
     return dict(vehicles=vehicles, vehicle_count=len(vehicles))
 
 
@@ -55,8 +47,8 @@ def _snapshot_vehicles(snapshot):
         identity = (key[0], _identity(key[1], "snapshot vehicle identity"))
         if identity in result:
             raise ValueError("Duplicate normalized vehicle identity in snapshot")
-        result[identity] = _number(speed, "vehicle speed")
-    if "vehicle_count" in snapshot and _number(snapshot["vehicle_count"], "vehicle count", integer=True) != len(result):
+        result[identity] = _nonnegative(speed, "vehicle speed")
+    if "vehicle_count" in snapshot and _nonnegative(snapshot["vehicle_count"], "vehicle count", integer=True) != len(result):
         raise ValueError("Vehicle count does not match the full-network snapshot")
     return result
 
@@ -84,7 +76,7 @@ def _arrival_counters(client):
                 raise ValueError("Unexpected or duplicate zone arrival record")
             seen.add(identity)
             for key in ("arrivedPrivateEV", "arrivedPrivateGV"):
-                counters[(identity, key)] = _number(row.get(key), key + " counter", integer=True)
+                counters[(identity, key)] = _nonnegative(row.get(key), key + " counter", integer=True)
         if seen != expected:
             raise ValueError("Incomplete zone arrival counters")
     return counters
@@ -124,7 +116,7 @@ class TrialMetrics:
     snapshot nor error means no network observation, not an empty fleet.
     """
     def __init__(self, free_flow_speed_mps=13.4):
-        self.free_flow_speed_mps = _number(free_flow_speed_mps, "free-flow speed")
+        self.free_flow_speed_mps = _nonnegative(free_flow_speed_mps, "free-flow speed")
         if self.free_flow_speed_mps <= 0:
             raise ValueError("Free-flow speed must be positive")
         self._start = self._time = self._network_time = None
@@ -149,7 +141,7 @@ class TrialMetrics:
     def begin(self, client, time_s=0, snapshot=None, network_error=None):
         if self._start is not None:
             raise RuntimeError("TrialMetrics has already begun")
-        self._start = self._time = self._network_time = _number(time_s, "simulation time")
+        self._start = self._time = self._network_time = _nonnegative(time_s, "simulation time")
         try:
             if network_error is not None:
                 raise ValueError(str(network_error))
@@ -167,7 +159,7 @@ class TrialMetrics:
     def observe(self, time_s, ego_speed_mps, network_snapshot=None, network_error=None):
         if self._start is None:
             raise RuntimeError("Call begin before observing a trial")
-        now = _number(time_s, "simulation time")
+        now = _nonnegative(time_s, "simulation time")
         if now < self._time:
             raise ValueError("Simulation observation time moved backwards")
         if network_snapshot is not None and network_error is not None:
@@ -175,7 +167,7 @@ class TrialMetrics:
         ego_dt = now - self._time
         if ego_dt > 0:
             try:
-                self._ego.add(_number(ego_speed_mps, "ego speed"), ego_dt)
+                self._ego.add(_nonnegative(ego_speed_mps, "ego speed"), ego_dt)
             except ValueError as exc:
                 self._ego_missing += ego_dt
                 self._error("ego_speed", exc)

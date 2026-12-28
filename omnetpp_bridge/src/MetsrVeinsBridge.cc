@@ -59,6 +59,8 @@ using metsr::veinsbridge::SIMU5G_REPORT_GATE;
 using metsr::veinsbridge::VEINS_BRIDGE_GATE;
 using metsr::veinsbridge::VEINS_REPORT_GATE;
 
+// The socket thread queues one request and waits on cv. The simulation thread
+// accumulates deliveries and publishes the final response under mutex.
 struct SyncWork {
     int requestId = 0;
     int tick = 0;
@@ -631,6 +633,8 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
   private:
     std::string bridgeHost;
     int bridgePort = 9099;
+
+    // Parameters of the abstract radio model.
     double baseLatencyMs = 8.0;
     double perMessageLatencyMs = 0.35;
     double perPayloadByteLatencyUs = 0.04;
@@ -641,6 +645,7 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
     double communicationRangeM = 1000.0;
     double distanceLatencyUsPerM = 2.0;
     double distanceLossAtRange = 0.05;
+
     int pollIntervalMs = 10;
     double defaultTickDurationS = 0.1;
     std::string bridgeBackend = "abstract_omnetpp";
@@ -648,6 +653,7 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
     std::string networkModel = DEFAULT_NETWORK_MODEL;
     std::string backendNote;
     std::string radioAccess = "cv2x";
+
     double simu5gReceiveTimeoutMs = 1000.0;
     std::string simu5gVehicleModuleName = "car";
     std::string simu5gMobilityModuleName = "mobility";
@@ -655,6 +661,7 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
     int simu5gLocalPort = 4400;
     int simu5gDestPort = 4400;
     bool simu5gUpdateMobility = true;
+
     double veinsReceiveTimeoutMs = 1000.0;
     std::string veinsVehicleModuleType = "MetsrVeinsVehicle";
     double veinsCoordinateOffsetX = 10000.0;
@@ -669,8 +676,12 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
     int serverFd = -1;
     int activeClientFd = -1;
     std::mutex socketMutex;
+
+    // The pending queue transfers work from the socket thread to OMNeT++.
     std::mutex pendingMutex;
     std::deque<std::shared_ptr<SyncWork>> pendingSyncRequests;
+
+    // Only the simulation thread tracks in-flight transmissions and tick boundaries.
     std::map<std::string, Simu5gPendingDelivery> pendingSimu5gDeliveries;
     std::map<std::string, Simu5gPc5PendingTransmission> pendingSimu5gPc5Transmissions;
     std::map<int, int> simu5gVehicleIndexById;
@@ -695,21 +706,37 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
     void serverLoop();
     void handleConnection(int clientFd);
     json handleRequest(const json& request);
+    void closeServerSocket();
+    void addBridgeMetadata(json& record, bool includeNote = false) const;
     json submitSyncTick(const json& request);
+
     void drainPendingSyncRequests();
     void releaseUnfinishedRequests();
     void startSyncWork(const std::shared_ptr<SyncWork>& work);
     void handleSyncTickBoundary(omnetpp::cMessage* message);
     void expireSyncWorkDeliveries(const std::shared_ptr<SyncWork>& work);
+    double boundedReceiveTimeoutS(
+        const std::shared_ptr<SyncWork>& work,
+        double configuredTimeoutMs) const;
+    void completeSyncWork(
+        const std::shared_ptr<SyncWork>& work,
+        const std::string& status = "ok",
+        const std::string& message = "");
     void recordAttackEvents(const std::shared_ptr<SyncWork>& work);
+
     bool runActiveBackend(
         const std::shared_ptr<SyncWork>& work,
         const json& vehicles,
         const json& messages);
+
     void runAbstractEventBackend(
         const std::shared_ptr<SyncWork>& work,
         const json& vehicles,
         const json& messages);
+    void handlePacketDelivery(omnetpp::cMessage* message);
+    double scheduledLatencyMs(int receiverLoad, int queuePosition, int payloadBytes, double distanceM);
+    double packetErrorRate(int receiverLoad, double distanceM) const;
+
     bool runSimu5gCellularUuBackend(
         const std::shared_ptr<SyncWork>& work,
         const json& vehicles,
@@ -734,6 +761,14 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
         Simu5gPc5PendingTransmission& pending,
         int receiverIndex,
         const std::string& dropReason);
+    omnetpp::cModule* simu5gVehicleModule(int vehicleIndex) const;
+    int ensureSimu5gVehicleIndex(int vehicleId);
+    void handleSimu5gReport(omnetpp::cMessage* message);
+    void handleSimu5gTimeout(omnetpp::cMessage* message);
+    void markSimu5gDrop(
+        const Simu5gPendingDelivery& delivery,
+        const std::string& dropReason);
+
     bool runVeins80211pBackend(
         const std::shared_ptr<SyncWork>& work,
         const json& vehicles,
@@ -750,25 +785,6 @@ class MetsrVeinsBridge : public omnetpp::cSimpleModule {
         VeinsPendingTransmission& pending,
         int receiverId,
         const std::string& dropReason);
-    omnetpp::cModule* simu5gVehicleModule(int vehicleIndex) const;
-    int ensureSimu5gVehicleIndex(int vehicleId);
-    void handleSimu5gReport(omnetpp::cMessage* message);
-    void handleSimu5gTimeout(omnetpp::cMessage* message);
-    void markSimu5gDrop(
-        const Simu5gPendingDelivery& delivery,
-        const std::string& dropReason);
-    void handlePacketDelivery(omnetpp::cMessage* message);
-    void completeSyncWork(
-        const std::shared_ptr<SyncWork>& work,
-        const std::string& status = "ok",
-        const std::string& message = "");
-    void closeServerSocket();
-    void addBridgeMetadata(json& record, bool includeNote = false) const;
-    double scheduledLatencyMs(int receiverLoad, int queuePosition, int payloadBytes, double distanceM);
-    double packetErrorRate(int receiverLoad, double distanceM) const;
-    double boundedReceiveTimeoutS(
-        const std::shared_ptr<SyncWork>& work,
-        double configuredTimeoutMs) const;
 };
 
 Define_Module(MetsrVeinsBridge);
@@ -3005,6 +3021,78 @@ void MetsrVeinsBridge::handleSyncTickBoundary(omnetpp::cMessage* message)
     completeSyncWork(work);
 }
 
+void MetsrVeinsBridge::completeSyncWork(
+    const std::shared_ptr<SyncWork>& work,
+    const std::string& status,
+    const std::string& message)
+{
+    {
+        std::lock_guard<std::mutex> lock(work->mutex);
+        if (work->done) {
+            return;
+        }
+    }
+    if (work->timeoutEvent != nullptr) {
+        auto* holder = static_cast<SyncWorkHolder*>(work->timeoutEvent->getContextPointer());
+        delete holder;
+        work->timeoutEvent->setContextPointer(nullptr);
+        cancelAndDelete(work->timeoutEvent);
+        work->timeoutEvent = nullptr;
+    }
+    // Even if every packet arrived early, a successful sync_tick must advance
+    // simulation time to the requested boundary before waking the client.
+    if (status == "ok" &&
+        work->boundaryEvent != nullptr &&
+        omnetpp::simTime() < work->tickEndTime) {
+        work->completionPending = true;
+        return;
+    }
+    if (work->boundaryEvent != nullptr) {
+        auto* holder = static_cast<SyncWorkHolder*>(
+            work->boundaryEvent->getContextPointer());
+        delete holder;
+        work->boundaryEvent->setContextPointer(nullptr);
+        cancelAndDelete(work->boundaryEvent);
+        work->boundaryEvent = nullptr;
+    }
+    work->completionPending = false;
+    activeSyncWorkSet.erase(work);
+    activeSyncWorks = std::max(0, activeSyncWorks - 1);
+    if (running &&
+        activeSyncWorks == 0 &&
+        keepAlive != nullptr &&
+        keepAlive->isScheduled() &&
+        keepAlive->getArrivalTime() > omnetpp::simTime()) {
+        cancelEvent(keepAlive);
+        scheduleAt(omnetpp::simTime(), keepAlive);
+    }
+    json data = {
+        {"received_bsms", work->received},
+        {"link_metrics", work->metrics},
+        {"attack_events", work->attackEvents},
+        {"duration_s", work->durationS},
+        {"tick_start_time_s", work->tickStartTime.dbl()},
+        {"tick_end_time_s", work->tickEndTime.dbl()},
+    };
+    addBridgeMetadata(data, true);
+    json response = {
+        {"type", "sync_tick_result"},
+        {"request_id", work->requestId},
+        {"status", status},
+        {"data", data},
+    };
+    if (!message.empty()) {
+        response["message"] = message;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(work->mutex);
+        work->response = response;
+        work->done = true;
+    }
+    work->cv.notify_all();
+}
+
 void MetsrVeinsBridge::runAbstractEventBackend(
     const std::shared_ptr<SyncWork>& work,
     const json& vehicles,
@@ -3207,76 +3295,6 @@ void MetsrVeinsBridge::handlePacketDelivery(omnetpp::cMessage* message)
     if (work->outstandingDeliveries == 0) {
         completeSyncWork(work);
     }
-}
-
-void MetsrVeinsBridge::completeSyncWork(
-    const std::shared_ptr<SyncWork>& work,
-    const std::string& status,
-    const std::string& message)
-{
-    {
-        std::lock_guard<std::mutex> lock(work->mutex);
-        if (work->done) {
-            return;
-        }
-    }
-    if (work->timeoutEvent != nullptr) {
-        auto* holder = static_cast<SyncWorkHolder*>(work->timeoutEvent->getContextPointer());
-        delete holder;
-        work->timeoutEvent->setContextPointer(nullptr);
-        cancelAndDelete(work->timeoutEvent);
-        work->timeoutEvent = nullptr;
-    }
-    if (status == "ok" &&
-        work->boundaryEvent != nullptr &&
-        omnetpp::simTime() < work->tickEndTime) {
-        work->completionPending = true;
-        return;
-    }
-    if (work->boundaryEvent != nullptr) {
-        auto* holder = static_cast<SyncWorkHolder*>(
-            work->boundaryEvent->getContextPointer());
-        delete holder;
-        work->boundaryEvent->setContextPointer(nullptr);
-        cancelAndDelete(work->boundaryEvent);
-        work->boundaryEvent = nullptr;
-    }
-    work->completionPending = false;
-    activeSyncWorkSet.erase(work);
-    activeSyncWorks = std::max(0, activeSyncWorks - 1);
-    if (running &&
-        activeSyncWorks == 0 &&
-        keepAlive != nullptr &&
-        keepAlive->isScheduled() &&
-        keepAlive->getArrivalTime() > omnetpp::simTime()) {
-        cancelEvent(keepAlive);
-        scheduleAt(omnetpp::simTime(), keepAlive);
-    }
-    json data = {
-        {"received_bsms", work->received},
-        {"link_metrics", work->metrics},
-        {"attack_events", work->attackEvents},
-        {"duration_s", work->durationS},
-        {"tick_start_time_s", work->tickStartTime.dbl()},
-        {"tick_end_time_s", work->tickEndTime.dbl()},
-    };
-    addBridgeMetadata(data, true);
-    json response = {
-        {"type", "sync_tick_result"},
-        {"request_id", work->requestId},
-        {"status", status},
-        {"data", data},
-    };
-    if (!message.empty()) {
-        response["message"] = message;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(work->mutex);
-        work->response = response;
-        work->done = true;
-    }
-    work->cv.notify_all();
 }
 
 double MetsrVeinsBridge::scheduledLatencyMs(

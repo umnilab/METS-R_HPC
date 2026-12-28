@@ -104,6 +104,7 @@ class V2XCollector:
         self.options.setdefault("neighbor_count", 8)
         self.options.setdefault("radius_m", 300.0)
         self.options.setdefault("continuous", True)
+
         self.on_update = on_update
         self.on_command_update = None
         self.live_enabled = True
@@ -111,6 +112,12 @@ class V2XCollector:
         self._queued_commands = deque()
         self._command_acks = {}
         self._commands = deque(maxlen=20)
+
+        # Each trial owns a new log and fresh display counters.
+        self._stream = None
+        self._path = None
+        self._run_time_s = 0.0
+        self._totals = {}
         self._events = deque(maxlen=100)
         self._latencies = deque(maxlen=10000)
         self._state, self._error, self._waiting_reason = "waiting", "", "Waiting for a simulation run"
@@ -123,6 +130,16 @@ class V2XCollector:
         self._live_counts = dict(pair_requests=0, received=0, dropped=0, pending=0)
         self._transmissions = 0
         self._transmissions_known = True
+
+        # An external bridge keeps its clock and vehicle identities between trials.
+        # start_run resets these fields only when it launches a fresh process.
+        self._tick = 0
+        self._network_time_s = 0.0
+        self._clock_known = False
+        self._bridge_ids = {}
+        self._submitted_ids = set()
+        self.backend = None
+
         managed = managed_bridge_requested(self.options, injected_client=client is not None)
         self._managed_process = (process_factory or ManagedBridgeProcess)(self.options) if managed else None
         self.client = client if managed else client or VeinsClient(
@@ -131,16 +148,7 @@ class V2XCollector:
             auto_launch=False,
         )
         self.build_bsm_records, self.build_mobility_records = build_bsm_records, build_mobility_records
-        self._stream = None
-        self._path = None
-        self._tick = 0
-        self._network_time_s = 0.0
-        self._clock_known = False
-        self._run_time_s = 0.0
-        self._totals = {}
-        self._bridge_ids = {}
-        self._submitted_ids = set()
-        self.backend = None
+
         try:
             if self._managed_process is not None:
                 return  # A real owned process is launched only once the trial log path is known.
@@ -222,6 +230,32 @@ class V2XCollector:
                          options=self.options))
         self._notify()
 
+    def finish_run(self):
+        if self._stream is not None:
+            try:
+                with self._command_lock:
+                    while self._queued_commands:
+                        self._command_status(self._queued_commands.popleft(), "rejected",
+                                             "Run ended before the command could be sent")
+                if self._state != "error":
+                    self._state = "finished"
+                if self._managed_process is not None:
+                    self._managed_process.stop()
+                self._write(dict(type="run_end", **self.summary()))
+            finally:
+                self._stream.close()
+                self._stream = None
+                self._notify()
+
+    def close(self):
+        try:
+            self.finish_run()
+        finally:
+            if self._managed_process is not None:
+                self._managed_process.stop()
+            elif self.client is not None:
+                self.client.close()
+
     def _write(self, record):
         self._stream.write(json.dumps(record, default=str, allow_nan=False) + "\n")
         self._stream.flush()
@@ -283,6 +317,17 @@ class V2XCollector:
             payload_kind="BSM semantic payload", **self.metadata,
             network_state=self._network_state(), bridge_process=self._process_summary(),
         ))
+
+    def summary(self):
+        return dict(path=None if self._path is None else str(self._path), backend=self.backend,
+                    selected_backend=self.selector, requested_backend_implementation=self.expected_backend,
+                    **self.metadata,
+                    network_state=self._network_state(), bridge_time_s=self._network_time_s,
+                    bridge_process=self._process_summary(),
+                    bridge_clock_source="sidecar" if self._clock_known else "batch_elapsed_fallback",
+                    distinct_bridge_vehicles=len(self._submitted_ids),
+                    counters=self._counter_snapshot(),
+                    **self._totals)
 
     def _command_status(self, command, status, message):
         identity = command.get("command_id", "invalid")
@@ -658,42 +703,3 @@ class V2XCollector:
                              vehicles=vehicles, transmitted_bsms=messages))
             self._notify()
             raise RuntimeError(f"V2X collection failed: {exc}") from exc
-
-    def summary(self):
-        return dict(path=None if self._path is None else str(self._path), backend=self.backend,
-                    selected_backend=self.selector, requested_backend_implementation=self.expected_backend,
-                    **self.metadata,
-                    network_state=self._network_state(), bridge_time_s=self._network_time_s,
-                    bridge_process=self._process_summary(),
-                    bridge_clock_source="sidecar" if self._clock_known else "batch_elapsed_fallback",
-                    distinct_bridge_vehicles=len(self._submitted_ids),
-                    counters=self._counter_snapshot(),
-                    **self._totals)
-
-    def finish_run(self):
-        if self._stream is not None:
-            try:
-                with self._command_lock:
-                    while self._queued_commands:
-                        self._command_status(self._queued_commands.popleft(), "rejected",
-                                             "Run ended before the command could be sent")
-                if self._state != "error":
-                    self._state = "finished"
-                if self._managed_process is not None:
-                    self._managed_process.stop()
-                self._write(dict(type="run_end", **self.summary()))
-            finally:
-                self._stream.close()
-                self._stream = None
-                self._notify()
-
-    def close(self):
-        try:
-            self.finish_run()
-        finally:
-            if self._managed_process is not None:
-                self._managed_process.stop()
-            elif self.client is not None:
-                self.client.close()
-
-

@@ -1,4 +1,5 @@
 """Run configuration loading, shared option lookup, and port allocation."""
+
 import json
 import os
 import socket
@@ -7,6 +8,80 @@ import time
 from collections.abc import Mapping
 from contextlib import ExitStack, closing
 from types import SimpleNamespace
+
+
+# The producer and consumer share the same default broker and topic names.
+DEFAULT_KAFKA_BOOTSTRAP_SERVERS = "localhost:29092"
+DEFAULT_KAFKA_TOPICS = (
+    "link_tt",
+    "link_energy",
+    "bsm",
+    "v2x_tx_bsm",
+    "v2x_rx_bsm",
+    "v2x_link_metrics",
+    "v2x_attack_events",
+)
+
+
+def read_run_config(fname):
+    """Load inherited JSON into a namespace and validate the per-run seed count."""
+    merged = _load_raw_config(fname)
+    config = SimpleNamespace(**merged)
+
+    if len(config.random_seeds) != config.num_simulations:
+        print("ERROR, please specify random seeds for all simulation instances")
+        sys.exit(-1)
+
+    return config
+
+
+def _load_raw_config(fname):
+    """Recursively load a config JSON, merging parent_config fields first."""
+    fname = os.path.abspath(fname)
+    with open(fname, "r") as source:
+        raw = json.load(source)
+
+    if "parent_config" in raw:
+        parent_path = os.path.abspath(
+            os.path.join(os.path.dirname(fname), raw["parent_config"])
+        )
+        parent_raw = _load_raw_config(parent_path)
+        child_fields = {key: value for key, value in raw.items() if key != "parent_config"}
+        # Overrides replace whole fields, including lists such as random_seeds.
+        return {**parent_raw, **child_fields}
+
+    return raw
+
+
+def _normalize_config_json_path(config_json):
+    """Resolve an optional configuration path to its absolute filesystem path."""
+    if config_json is None:
+        return None
+    return os.path.abspath(os.fspath(config_json))
+
+
+def _config_signature_from_path(config_json):
+    """Serialize inherited configuration values for restart comparisons."""
+    if config_json is None:
+        return None
+    raw_config = _load_raw_config(config_json)
+    return json.dumps(raw_config, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _read_property_values(properties_path):
+    """Read uncommented key=value properties; a missing/unreadable file is empty."""
+    values = {}
+    try:
+        with open(properties_path, "r") as properties_file:
+            for raw_line in properties_file:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.strip()
+    except OSError:
+        pass
+    return values
 
 
 def config_value(config, name, default=None):
@@ -82,93 +157,6 @@ def _instance_value(value, index):
     return value
 
 
-def find_free_ports(options, num_simulations, max_attempts=20):
-    """Store distinct free TCP ports on the options namespace before launch."""
-    for attempt in range(1, max_attempts + 1):
-        candidates = []
-        # Hold every probe open so that two simulations cannot get one port.
-        with ExitStack() as probes:
-            for _ in range(num_simulations):
-                probe = probes.enter_context(
-                    closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
-                )
-                probe.bind(("localhost", 0))
-                candidates.append(probe.getsockname()[1])
-        try:
-            # A port can be free on localhost but taken on another interface.
-            for port in candidates:
-                with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as probe:
-                    probe.bind(("", port))
-        except OSError:
-            if attempt == max_attempts:
-                raise
-            print("A selected port is already in use; choosing new ports")
-            continue
-        options.ports = candidates
-        break
-    time.sleep(1)
-
-
-def _load_raw_config(fname):
-    """Recursively load a config JSON, merging parent_config fields first."""
-    fname = os.path.abspath(fname)
-    with open(fname, "r") as source:
-        raw = json.load(source)
-
-    if "parent_config" in raw:
-        parent_path = os.path.abspath(
-            os.path.join(os.path.dirname(fname), raw["parent_config"])
-        )
-        parent_raw = _load_raw_config(parent_path)
-        child_fields = {key: value for key, value in raw.items() if key != "parent_config"}
-        return {**parent_raw, **child_fields}
-
-    return raw
-
-
-def read_run_config(fname):
-    """Load inherited JSON into a namespace and validate the per-run seed count."""
-    merged = _load_raw_config(fname)
-    config = SimpleNamespace(**merged)
-
-    if len(config.random_seeds) != config.num_simulations:
-        print("ERROR, please specify random seeds for all simulation instances")
-        sys.exit(-1)
-
-    return config
-
-
-def _read_property_values(properties_path):
-    """Read uncommented key=value properties; a missing/unreadable file is empty."""
-    values = {}
-    try:
-        with open(properties_path, "r") as properties_file:
-            for raw_line in properties_file:
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, value = line.split("=", 1)
-                values[key.strip()] = value.strip()
-    except OSError:
-        pass
-    return values
-
-
-def _normalize_config_json_path(config_json):
-    """Resolve an optional configuration path to its absolute filesystem path."""
-    if config_json is None:
-        return None
-    return os.path.abspath(os.fspath(config_json))
-
-
-def _config_signature_from_path(config_json):
-    """Serialize inherited configuration values for restart comparisons."""
-    if config_json is None:
-        return None
-    raw_config = _load_raw_config(config_json)
-    return json.dumps(raw_config, sort_keys=True, separators=(",", ":"), default=str)
-
-
 def _port_from_config(config, sim_index=0, default=None):
     """Select the configured port for one simulation, accepting scalar ports."""
     if config is None:
@@ -198,3 +186,30 @@ def _sim_folder_from_config(config, sim_dirs=None, sim_index=0, default=None):
     if sim_folder:
         return sim_folder
     return default
+
+
+def find_free_ports(options, num_simulations, max_attempts=20):
+    """Store distinct free TCP ports on the options namespace before launch."""
+    for attempt in range(1, max_attempts + 1):
+        candidates = []
+        # Hold every probe open so that two simulations cannot get one port.
+        with ExitStack() as probes:
+            for _ in range(num_simulations):
+                probe = probes.enter_context(
+                    closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+                )
+                probe.bind(("localhost", 0))
+                candidates.append(probe.getsockname()[1])
+        try:
+            # A port can be free on localhost but taken on another interface.
+            for port in candidates:
+                with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as probe:
+                    probe.bind(("", port))
+        except OSError:
+            if attempt == max_attempts:
+                raise
+            print("A selected port is already in use; choosing new ports")
+            continue
+        options.ports = candidates
+        break
+    time.sleep(1)

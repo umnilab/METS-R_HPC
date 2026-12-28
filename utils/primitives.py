@@ -8,6 +8,23 @@ import time
 from contextlib import closing
 
 
+# Configuration files and API calls can use aliases for the same numeric sensor IDs.
+VEHICLE_SENSOR_DSRC = 0
+VEHICLE_SENSOR_CV2X = 1
+VEHICLE_SENSOR_MOBILE_DEVICE = 2
+VEHICLE_SENSOR_TYPES = {
+    "dsrc": VEHICLE_SENSOR_DSRC,
+    "80211p": VEHICLE_SENSOR_DSRC,
+    "cv2x": VEHICLE_SENSOR_CV2X,
+    "c-v2x": VEHICLE_SENSOR_CV2X,
+    "c_v2x": VEHICLE_SENSOR_CV2X,
+    "mobile": VEHICLE_SENSOR_MOBILE_DEVICE,
+    "mobiledevice": VEHICLE_SENSOR_MOBILE_DEVICE,
+    "mobile_device": VEHICLE_SENSOR_MOBILE_DEVICE,
+    "mobile-device": VEHICLE_SENSOR_MOBILE_DEVICE,
+}
+
+
 def check_socket(host, port):
     """Probe a TCP endpoint, retaining the historical one-second polling delay."""
     with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as sock:
@@ -45,26 +62,13 @@ def _broadcast(value, length):
     return [value] * length
 
 
-VEHICLE_SENSOR_DSRC = 0
-
-
-VEHICLE_SENSOR_CV2X = 1
-
-
-VEHICLE_SENSOR_MOBILE_DEVICE = 2
-
-
-VEHICLE_SENSOR_TYPES = {
-    "dsrc": VEHICLE_SENSOR_DSRC,
-    "80211p": VEHICLE_SENSOR_DSRC,
-    "cv2x": VEHICLE_SENSOR_CV2X,
-    "c-v2x": VEHICLE_SENSOR_CV2X,
-    "c_v2x": VEHICLE_SENSOR_CV2X,
-    "mobile": VEHICLE_SENSOR_MOBILE_DEVICE,
-    "mobiledevice": VEHICLE_SENSOR_MOBILE_DEVICE,
-    "mobile_device": VEHICLE_SENSOR_MOBILE_DEVICE,
-    "mobile-device": VEHICLE_SENSOR_MOBILE_DEVICE,
-}
+def _looks_like_centerline(value):
+    if not _is_sequence(value) or len(value) == 0:
+        return False
+    first_point = value[0]
+    if not _is_sequence(first_point) or len(first_point) < 2:
+        return False
+    return not _is_sequence(first_point[0])
 
 
 def _has_value(value):
@@ -96,12 +100,3 @@ def _normalize_sensor_type(sensor_type):
             "Unknown sensorType. Use 0/'dsrc', 1/'cv2x', or 2/'mobile_device'."
         )
     return sensor_type
-
-
-def _looks_like_centerline(value):
-    if not _is_sequence(value) or len(value) == 0:
-        return False
-    first_point = value[0]
-    if not _is_sequence(first_point) or len(first_point) < 2:
-        return False
-    return not _is_sequence(first_point[0])

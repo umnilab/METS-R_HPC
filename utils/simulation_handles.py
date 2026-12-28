@@ -1,4 +1,5 @@
 """Track individual launches, collect startup timings, and clean up owned resources."""
+
 import os
 import re
 import subprocess
@@ -12,7 +13,6 @@ from .configuration import _launcher_value, _set_launcher_value
 
 _METSR_CONTAINER_ID_FILENAME = "mets_r_container_id"
 
-
 _LAUNCH_TIMING_KEYS = (
     "preparation",
     "launch",
@@ -21,15 +21,21 @@ _LAUNCH_TIMING_KEYS = (
     "fleet_spawn",
 )
 
-
+# Each pair of log messages marks the start and end of one startup phase.
 _LOG_RELATIVE_TIME_RE = re.compile(r"^\s*(\d+)\s+")
-
-
 _LOG_PHASE_MARKERS = {
     "connection": ("Connection object created.", "Connected to "),
     "network_load": ("Building subcontexts", "VehicleContext creation"),
     "fleet_spawn": ("VehicleContext creation", "Total EV buses generated"),
 }
+
+# The guard runs in a child process. A clean shutdown sends one byte.
+# EOF without that byte means the parent exited and cleanup is still needed.
+_CRASH_GUARD = """
+import subprocess, sys
+if not sys.stdin.buffer.read(1):
+    subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+"""
 
 
 def _write_metsr_container_id(sim_dir, container_id):
@@ -274,15 +280,6 @@ class SimulationLaunchHandle:
     def __exit__(self, exc_type, exc_value, traceback):
         self.cleanup()
         return False
-
-
-# Runs in its own process. Reading returns nothing once the launching process
-# is gone, however it ended. A clean shutdown sends a byte first.
-_CRASH_GUARD = """
-import subprocess, sys
-if not sys.stdin.buffer.read(1):
-    subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-"""
 
 
 class SimulationLaunchGroup(list):

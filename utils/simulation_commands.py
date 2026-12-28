@@ -1,4 +1,5 @@
 """Build Java, resource, recording, and container-bind arguments without launching."""
+
 import os
 import platform
 import re
@@ -12,8 +13,7 @@ from .configuration import (
 
 
 DEFAULT_METSR_SIM_IMAGE = "ghcr.io/umnilab/mets-r_sim:java25"
-
-
+# Apptainer pulls the same image through its Docker registry transport.
 DEFAULT_METSR_SIM_APPCONTAINER_IMAGE = f"docker://{DEFAULT_METSR_SIM_IMAGE}"
 
 
@@ -74,19 +74,6 @@ def _shell_args(value):
 
 def _container_uses_repast(options):
     return _coerce_bool(_launcher_value(options, ("container_use_repast",), default=False))
-
-
-def _docker_user_args(options, runtime_args):
-    """Let the standalone simulator write to the caller's Linux bind mount."""
-    if platform.system() != "Linux" or _container_uses_repast(options):
-        return []
-    # Respect --user, --user=..., -u and -uUID without matching --userns.
-    if any(arg == "--user" or arg.startswith(("--user=", "-u")) for arg in runtime_args):
-        return []
-    uid = os.geteuid()
-    if uid == 0:
-        return []  # Never promote the image's non-root user to root automatically.
-    return ["--user", f"{uid}:{os.getegid()}"]
 
 
 def _build_batch_java_command(options, index, sim_dir, classpath_separator=":", *, container=False):
@@ -216,6 +203,19 @@ def _build_batch_java_command(options, index, sim_dir, classpath_separator=":", 
     ], recording
 
 
+def _docker_user_args(options, runtime_args):
+    """Let the standalone simulator write to the caller's Linux bind mount."""
+    if platform.system() != "Linux" or _container_uses_repast(options):
+        return []
+    # Respect --user, --user=..., -u and -uUID without matching --userns.
+    if any(arg == "--user" or arg.startswith(("--user=", "-u")) for arg in runtime_args):
+        return []
+    uid = os.geteuid()
+    if uid == 0:
+        return []  # Never promote the image's non-root user to root automatically.
+    return ["--user", f"{uid}:{os.getegid()}"]
+
+
 def _launcher_resources(options, backend, index):
     prefix = "docker" if backend == "docker" else "appcontainer"
     resources = {
@@ -281,5 +281,3 @@ def _thin_run_binding(options):
     if not target.startswith("/"):
         raise ValueError("thin_run_data_target must be an absolute container path")
     return source, target
-
-

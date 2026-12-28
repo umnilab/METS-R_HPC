@@ -12,11 +12,12 @@ import os
 from pathlib import Path
 from typing import Any
 
+from scenic_integration.agent_contracts import control_profile as control_profile
 from utils.dashboard.registry import agent_catalog, unavailable_assets
-from scenic_integration.agent_contracts import PCLAControlProfile, control_profile
 
 
 _BENCHMARK_PATH = Path(__file__).with_name("agent_benchmarks.json")
+
 # CaRL/Roach declare no cameras. PlanT/PlanT2 have optional visualization
 # cameras, but policy inference uses privileged state rather than those pixels.
 NON_RGB_PCLA_SELECTORS = frozenset({
@@ -29,17 +30,47 @@ _NO_RGB_NOTE = "Uses privileged bird's-eye observations and declares no RGB came
 _PRIVILEGED_RGB_NOTE = "Policy uses privileged state; optional RGB cameras only produce visualization and are not policy inputs."
 UNSUPPORTED_AGENT_FAMILIES = frozenset({"orion"})
 
+# Include the measurement conditions with the saved rankings.
+_METHOD = (
+    "Fastest to slowest by total completed simulation steps divided by total "
+    "simulation-loop wall seconds across three matching runs. This includes "
+    "PCLA setup performed inside the loop; compilation and simulator construction "
+    "are outside it. Unsuccessful runs are not ranked."
+)
+_SCOPE = (
+    "Saved September 13–14, 2026 Town06 benchmark: five commuters, 10 simulation "
+    "seconds per run, 0.1-second timestep, seeds 33/34/35, without the dashboard."
+)
+_CAVEAT = (
+    "These are prior loop-throughput measurements, not inference FPS or promised "
+    "Town12 performance. The old 0.1-second world tick does not match the audited "
+    "native policies' 20 Hz contract and cannot validate driving performance. "
+    "LBC timings are excluded because its trained checkpoint loading was disabled. "
+    "Hardware, dependencies, weights and the dashboard can "
+    "change performance. Selectors come from the installed PCLA registry or a "
+    "built-in Scenic dashboard adapter; "
+    "asset checks only establish that its referenced agent/config paths exist, "
+    "not that every dependency or weight is ready. Select the Autoware (Town01) "
+    "ego controller for the external ROS 2/Docker stack. Orion is unsupported and excluded. "
+    "Impromptu VLA and Alpamayo 2 Edge are experimental CARLA adapters. Each "
+    "requires a separate model server and checkpoint. "
+    "Other custom selectors remain accepted."
+)
 
-def unsupported_agent_error(selector: str) -> str:
-    """Keep unsupported saved/custom selectors from bypassing the catalog."""
-    family = selector.strip().lower().split("_", 1)[0]
-    if family == "autoware":
-        return "Select the Autoware (Town01) ego controller. The Zenoh bridge must own CARLA ticks and controls."
-    if family in UNSUPPORTED_AGENT_FAMILIES:
-        return ("Orion is not supported in Scenic dashboard. Select another AV agent or "
-                "choose CARLA autopilot for an ordinary traffic experiment.")
-    return ""
-
+_BUILTIN_ADAPTERS = {
+    "impromptu_vla": (
+        "Impromptu VLA 3B",
+        "Requires a separately configured model-server endpoint and the 3B_AD_finetune checkpoint. "
+        "Upstream closed-loop evaluation uses NeuroNCAP.",
+    ),
+    "alpamayo2_edge": (
+        "NVIDIA Alpamayo 2 Edge",
+        "Requires a separate model server running nvidia/Alpamayo2-Edge. "
+        "The agent needs two seconds of images from six cameras and CARLA ego poses. "
+        "A settled rolling start can take up to five seconds. "
+        "Speedometer, GNSS and IMU spoofing have no effect.",
+    ),
+}
 
 _GPU_NOTES = {
     "alpamayo2": (
@@ -75,6 +106,31 @@ GPU_CAVEAT = (
 )
 
 
+def unsupported_agent_error(selector: str) -> str:
+    """Keep unsupported saved/custom selectors from bypassing the catalog."""
+    family = selector.strip().lower().split("_", 1)[0]
+    if family == "autoware":
+        return "Select the Autoware (Town01) ego controller. The Zenoh bridge must own CARLA ticks and controls."
+    if family in UNSUPPORTED_AGENT_FAMILIES:
+        return ("Orion is not supported in Scenic dashboard. Select another AV agent or "
+                "choose CARLA autopilot for an ordinary traffic experiment.")
+    return ""
+
+
+def camera_compatibility_error(selector: str, threat: str, parameters: dict) -> str:
+    """Reject only verified camera-incompatible selectors before a batch starts."""
+    camera_attack = threat == "adversarial_perception" or (
+        threat == "stop_sign_patch" and parameters["stop_sign"]["enabled"])
+    if selector in NON_RGB_PCLA_SELECTORS and camera_attack:
+        label = "Stop-sign visual patch" if threat == "stop_sign_patch" else "Camera perturbation"
+        reason = ("does not use RGB cameras for policy inference" if
+                  selector.startswith(("carl_plant", "plant2")) else "declares no RGB camera sensors")
+        return (f"{selector} {reason}. {label} requires an RGB-input "
+                "AV agent. Choose another agent or a non-camera threat"
+                + (", or disable the stop-sign patch." if threat == "stop_sign_patch" else "."))
+    return ""
+
+
 def gpu_profile(selector: str) -> dict[str, Any]:
     """Evidence-limited inference guidance; never turn throughput into VRAM."""
     unsupported = unsupported_agent_error(selector)
@@ -105,47 +161,6 @@ def gpu_profile(selector: str) -> dict[str, Any]:
     return result
 
 
-def camera_compatibility_error(selector: str, threat: str, parameters: dict) -> str:
-    """Reject only verified camera-incompatible selectors before a batch starts."""
-    camera_attack = threat == "adversarial_perception" or (
-        threat == "stop_sign_patch" and parameters["stop_sign"]["enabled"])
-    if selector in NON_RGB_PCLA_SELECTORS and camera_attack:
-        label = "Stop-sign visual patch" if threat == "stop_sign_patch" else "Camera perturbation"
-        reason = ("does not use RGB cameras for policy inference" if
-                  selector.startswith(("carl_plant", "plant2")) else "declares no RGB camera sensors")
-        return (f"{selector} {reason}. {label} requires an RGB-input "
-                "AV agent. Choose another agent or a non-camera threat"
-                + (", or disable the stop-sign patch." if threat == "stop_sign_patch" else "."))
-    return ""
-
-
-_METHOD = (
-    "Fastest to slowest by total completed simulation steps divided by total "
-    "simulation-loop wall seconds across three matching runs. This includes "
-    "PCLA setup performed inside the loop; compilation and simulator construction "
-    "are outside it. Unsuccessful runs are not ranked."
-)
-_SCOPE = (
-    "Saved September 13–14, 2026 Town06 benchmark: five commuters, 10 simulation "
-    "seconds per run, 0.1-second timestep, seeds 33/34/35, without the dashboard."
-)
-_CAVEAT = (
-    "These are prior loop-throughput measurements, not inference FPS or promised "
-    "Town12 performance. The old 0.1-second world tick does not match the audited "
-    "native policies' 20 Hz contract and cannot validate driving performance. "
-    "LBC timings are excluded because its trained checkpoint loading was disabled. "
-    "Hardware, dependencies, weights and the dashboard can "
-    "change performance. Selectors come from the installed PCLA registry or a "
-    "built-in Scenic dashboard adapter; "
-    "asset checks only establish that its referenced agent/config paths exist, "
-    "not that every dependency or weight is ready. Select the Autoware (Town01) "
-    "ego controller for the external ROS 2/Docker stack. Orion is unsupported and excluded. "
-    "Impromptu VLA and Alpamayo 2 Edge are experimental CARLA adapters. Each "
-    "requires a separate model server and checkpoint. "
-    "Other custom selectors remain accepted."
-)
-
-
 def registry_root(pcla_dir: str | Path | None) -> Path | None:
     supplied = str(pcla_dir or "").strip() or os.environ.get("PCLA_HOME", "").strip()
     if supplied:
@@ -154,22 +169,6 @@ def registry_root(pcla_dir: str | Path | None) -> Path | None:
         if (candidate / "agents.json").is_file() or (candidate / "PCLA.py").is_file():
             return candidate
     return None
-
-
-_BUILTIN_ADAPTERS = {
-    "impromptu_vla": (
-        "Impromptu VLA 3B",
-        "Requires a separately configured model-server endpoint and the 3B_AD_finetune checkpoint. "
-        "Upstream closed-loop evaluation uses NeuroNCAP.",
-    ),
-    "alpamayo2_edge": (
-        "NVIDIA Alpamayo 2 Edge",
-        "Requires a separate model server running nvidia/Alpamayo2-Edge. "
-        "The agent needs two seconds of images from six cameras and CARLA ego poses. "
-        "A settled rolling start can take up to five seconds. "
-        "Speedometer, GNSS and IMU spoofing have no effect.",
-    ),
-}
 
 
 def _builtin_catalog_entry(root: Path | None, selector: str) -> dict[str, Any]:

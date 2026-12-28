@@ -7,20 +7,6 @@ from utils.primitives import _as_list
 class QueryRideHailingMixin:
     """Query APIs for ride hailing."""
 
-    @staticmethod
-    def _field_mask_set(field_mask, include_details=False):
-        if include_details:
-            return {"*"}
-        if field_mask is None:
-            return set()
-        if isinstance(field_mask, str):
-            return {
-                field.strip()
-                for field in field_mask.split(",")
-                if field.strip()
-            }
-        return {str(field) for field in field_mask}
-
     def query_ride_hailing_snapshot(
             self,
             taxi_ids=None,
@@ -119,7 +105,7 @@ class QueryRideHailingMixin:
                     "zoneIdsAtOrBelow": selected,
                 })
 
-        response = {
+        return {
             "messageType": "rideHailingSnapshot",
             "status": "ok",
             "tick": self.current_tick,
@@ -129,4 +115,19 @@ class QueryRideHailingMixin:
             "events": [],
             "nextEventCursor": max(0, int(event_cursor)),
         }
-        return response
+
+    @staticmethod
+    def _field_mask_set(field_mask, include_details=False):
+        # An empty mask keeps just the taxi ID and status. A wildcard includes
+        # every optional field available in the response.
+        if include_details:
+            return {"*"}
+        if field_mask is None:
+            return set()
+        if isinstance(field_mask, str):
+            return {
+                field.strip()
+                for field in field_mask.split(",")
+                if field.strip()
+            }
+        return {str(field) for field in field_mask}

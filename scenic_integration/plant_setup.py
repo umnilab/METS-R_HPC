@@ -29,7 +29,7 @@ def configure_plant_world_route(agent) -> dict[str, str]:
             raise RuntimeError("PlanT requires a nonempty CARLA world-coordinate route")
         for entry in route:
             try:
-                transform, command = entry
+                transform, _ = entry
                 location = transform.location
                 valid = all(math.isfinite(float(getattr(location, axis))) for axis in ("x", "y", "z"))
             except (TypeError, ValueError, AttributeError, OverflowError) as exc:

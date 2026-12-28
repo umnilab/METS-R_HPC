@@ -1,3 +1,5 @@
+"""Synchronize vehicle poses and road handoffs between METS-R and CARLA."""
+
 import math
 import os
 import platform
@@ -5,6 +7,51 @@ import time
 from dataclasses import dataclass, field
 
 import carla
+
+
+PRIVATE_BLUEPRINT = "vehicle.audi.tt"
+# Actor geometry is shared by vehicles spawned from the same blueprint.
+_BLUEPRINT_GEOMETRY = {}
+
+
+@dataclass
+class CarlaCosimState:
+      # These stores are keyed by visible vehicle ID. If a private and a public
+      # vehicle share an ID, the later one uses (ID, isPrivate); see _vehicle_key.
+      active_vehicles: dict = field(default_factory=dict)
+      display_vehicles: dict = field(default_factory=dict)
+      coord_maps: dict = field(default_factory=dict)
+      routes: dict = field(default_factory=dict)
+      dest_roads: dict = field(default_factory=dict)
+      entered: dict = field(default_factory=dict)
+      waiting_vehicles: set = field(default_factory=set)
+      transition_failures: dict = field(default_factory=dict)
+      # Native mirrors are keyed by (visible ID, isPrivate): the two ID spaces
+      # can overlap. These actors never send authoritative poses back to METS-R.
+      boundary_vehicles: dict = field(default_factory=dict)
+      # Last native front and clearance still needed after each handoff.
+      clearing: dict = field(default_factory=dict)
+      route_points: dict = field(default_factory=dict)
+      guided_routes: dict = field(default_factory=dict)
+      # isPrivate of the vehicle which holds each visible ID as its key.
+      id_spaces: dict = field(default_factory=dict)
+      # Queued vehicles which do not fit any lane of their origin road.
+      refused_entries: set = field(default_factory=set)
+
+
+def _vehicle_key(state, veh_id, private_veh):
+      """Return the store key of a vehicle, keeping equal private and public IDs apart."""
+      qualified = (veh_id, private_veh)
+      if qualified in state.active_vehicles or qualified in state.display_vehicles \
+                  or state.id_spaces.get(veh_id, private_veh) != private_veh:
+            return qualified
+      return veh_id
+
+
+def _track_vehicle(state, store, key, private_veh, actor):
+      store[key] = actor
+      if not isinstance(key, tuple):
+            state.id_spaces[key] = private_veh
 
 
 def open_carla(config):
@@ -49,52 +96,6 @@ def release_carla(client, traffic_manager=None):
       world.apply_settings(settings)
 
 
-def snap_to_ground(world, location, z_offset=0.5):
-      waypoint = world.get_map().get_waypoint(location)
-      location.z = waypoint.transform.location.z + z_offset
-      return location
-
-
-@dataclass
-class CarlaCosimState:
-      # These stores are keyed by visible vehicle ID. If a private and a public
-      # vehicle share an ID, the later one uses (ID, isPrivate); see _vehicle_key.
-      active_vehicles: dict = field(default_factory=dict)
-      display_vehicles: dict = field(default_factory=dict)
-      coord_maps: dict = field(default_factory=dict)
-      routes: dict = field(default_factory=dict)
-      dest_roads: dict = field(default_factory=dict)
-      entered: dict = field(default_factory=dict)
-      waiting_vehicles: set = field(default_factory=set)
-      transition_failures: dict = field(default_factory=dict)
-      # Native mirrors are keyed by (visible ID, isPrivate): the two ID spaces
-      # can overlap. These actors never send authoritative poses back to METS-R.
-      boundary_vehicles: dict = field(default_factory=dict)
-      # Last native front and clearance still needed after each handoff.
-      clearing: dict = field(default_factory=dict)
-      route_points: dict = field(default_factory=dict)
-      guided_routes: dict = field(default_factory=dict)
-      # isPrivate of the vehicle which holds each visible ID as its key.
-      id_spaces: dict = field(default_factory=dict)
-      # Queued vehicles which do not fit any lane of their origin road.
-      refused_entries: set = field(default_factory=set)
-
-
-def _vehicle_key(state, veh_id, private_veh):
-      """Return the store key of a vehicle, keeping equal private and public IDs apart."""
-      qualified = (veh_id, private_veh)
-      if qualified in state.active_vehicles or qualified in state.display_vehicles \
-                  or state.id_spaces.get(veh_id, private_veh) != private_veh:
-            return qualified
-      return veh_id
-
-
-def _track_vehicle(state, store, key, private_veh, actor):
-      store[key] = actor
-      if not isinstance(key, tuple):
-            state.id_spaces[key] = private_veh
-
-
 def set_overlook_camera(world, x=0.0, y=0.0, z=300.0, yaw=-90.0, pitch=-90.0):
       return set_custom_camera(world, x=x, y=y, z=z, yaw=yaw, pitch=pitch)
 
@@ -112,6 +113,12 @@ def set_custom_camera(world, x, y, z, yaw=-90.0, pitch=-90.0, roll=0.0):
       return transform
 
 
+def snap_to_ground(world, location, z_offset=0.5):
+      waypoint = world.get_map().get_waypoint(location)
+      location.z = waypoint.transform.location.z + z_offset
+      return location
+
+
 def metsr_to_carla_location(world, metsr_x, metsr_y, z=0.0, invert_y=True, snap=True, z_offset=0.5):
       x = float(metsr_x)
       y = -float(metsr_y) if invert_y else float(metsr_y)
@@ -121,6 +128,7 @@ def metsr_to_carla_location(world, metsr_x, metsr_y, z=0.0, invert_y=True, snap=
       return location
 
 
+# METS-R measures bearings from north. CARLA yaw starts on the positive x axis.
 def metsr_bearing_to_carla_yaw(bearing):
       return (float(bearing) - 90.0) % 360.0
 
@@ -138,11 +146,17 @@ def carla_yaw_to_metsr_bearing(carla_yaw):
       return (float(carla_yaw) + 90.0) % 360.0
 
 
-def _road_id_matches(road_id, road_ids):
-      road_values = set(road_ids or [])
-      return road_id in road_values or str(road_id) in road_values
+def carla_velocity_vector(speed, yaw_degrees):
+      speed = float(speed or 0.0)
+      yaw_radians = math.radians(float(yaw_degrees))
+      return carla.Vector3D(
+            x=speed * math.cos(yaw_radians),
+            y=speed * math.sin(yaw_radians),
+            z=0.0,
+      )
 
 
+# METS-R reports the front bumper, while CARLA transforms refer to the actor origin.
 @dataclass(frozen=True)
 class VehicleGeometry:
       """Actor-local front at road level and the vehicle's actual length."""
@@ -161,10 +175,6 @@ class VehicleGeometry:
       def local_front(self):
             # Keep the base elevation, not the vertical centre of the box.
             return carla.Location(self.x, self.y, 0.0)
-
-
-_BLUEPRINT_GEOMETRY = {}
-PRIVATE_BLUEPRINT = "vehicle.audi.tt"
 
 
 def blueprint_geometry(world, blueprint_id=PRIVATE_BLUEPRINT):
@@ -256,6 +266,11 @@ def _transition_result(veh_id, status, record=None):
       return result
 
 
+def _road_id_matches(road_id, road_ids):
+      road_values = set(road_ids or [])
+      return road_id in road_values or str(road_id) in road_values
+
+
 def is_location_on_carla_roads(world, x, y, road_ids, lane_type=None):
       lane_type = lane_type or carla.LaneType.Driving
       waypoint = world.get_map().get_waypoint(
@@ -274,16 +289,6 @@ def is_in_carla_submap(world, x, y, carla_roads):
 
 def get_distance(x1, y1, x2, y2):
       return math.hypot(float(x1) - float(x2), float(y1) - float(y2))
-
-
-def carla_velocity_vector(speed, yaw_degrees):
-      speed = float(speed or 0.0)
-      yaw_radians = math.radians(float(yaw_degrees))
-      return carla.Vector3D(
-            x=speed * math.cos(yaw_radians),
-            y=speed * math.sin(yaw_radians),
-            z=0.0,
-      )
 
 
 def spawn_carla_vehicle(

@@ -29,10 +29,7 @@ from .targets import (
     discover_stop_signs,
     select_candidates,
 )
-from .patch import (
-    _encode_png,
-    StopSignColorPatchTap,
-)
+from .patch import StopSignColorPatchTap
 from .routing import (
     _waypoint_location,
     _route_through_stop_quality,

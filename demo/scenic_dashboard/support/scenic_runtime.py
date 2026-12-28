@@ -4,7 +4,6 @@ from __future__ import annotations
 import math
 import os
 from pathlib import Path
-import time
 import types
 from typing import Any, Dict, Optional
 
@@ -80,27 +79,12 @@ def patch_metsr_client_viz_compat(client: Any) -> None:
     if getattr(client, "_tracr_viz_compat_patched", False):
         return
 
-    def wait_for_viz_stream_server(self: Any, host: str, server_port: int, startup_timeout: float = 3) -> None:
-        from websockets.sync.client import connect
+    # Older Scenic clients need the same readiness probe as the native client.
+    from utils.visualization.client import VisualizationMixin
 
-        connect_host = host if host not in ("", "0.0.0.0", "::") else "127.0.0.1"
-        uri = f"ws://{connect_host}:{int(server_port)}"
-        deadline = time.time() + max(0.1, float(startup_timeout or 0.1))
-        last_error = None
-        while time.time() <= deadline:
-            try:
-                try:
-                    websocket = connect(uri, open_timeout=0.5)
-                except TypeError:
-                    websocket = connect(uri)
-                with websocket:
-                    return
-            except Exception as exc:
-                last_error = exc
-                time.sleep(0.1)
-        raise RuntimeError(f"METS-R Vis stream server did not become reachable at {uri}") from last_error
-
-    client._wait_for_viz_stream_server = types.MethodType(wait_for_viz_stream_server, client)
+    client._wait_for_viz_stream_server = types.MethodType(
+        VisualizationMixin._wait_for_viz_stream_server, client
+    )
     client._tracr_viz_compat_patched = True
 
 

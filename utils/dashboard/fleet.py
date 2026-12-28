@@ -8,12 +8,21 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import inspect
+import math
 
 
 def _identity(value, label):
     if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value) == "":
         raise ValueError(f"Missing or invalid {label}")
     return str(value)
+
+
+def _nonnegative(value, label, *, integer=False):
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < 0
+            or (integer and int(value) != value)):
+        raise ValueError(f"Missing or invalid {label}")
+    return int(value) if integer else float(value)
 
 
 def _response(value, label, *, data=False):

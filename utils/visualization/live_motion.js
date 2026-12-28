@@ -9,28 +9,20 @@ function installLiveVehicleMotion(app, onFrame, options) {
   var rateWindowMs = Number.isFinite(options.rateWindowMs) ? Math.max(100, Math.min(30000, options.rateWindowMs)) : 5000;
   // A five-second window needs 101 snapshots at 20 Hz, or 301 at 60 Hz.
   var maxSnapshots = Number.isInteger(options.maxSnapshots) ? Math.max(3, Math.min(2048, options.maxSnapshots)) : 512;
-  var queue = [], arrivals = [], lastReceipt = null, segment = null, newest = null;
-  var requestId = null, lastTick = null, playbackTick = null, clockWall = null;
-  var rate = null, targetRate = null, movingAverageFrameHz = null, arrivalCount = -1;
-  var measuredRate = false, calibrated = false, catchup = 0;
-  var lastPaint = -Infinity, motionVersion = 0, disposed = false;
   var frameInterval = 1000 / 30;
+
+  // Packets advance lastTick. The viewer follows behind at playbackTick.
+  var queue = [], newest = null, lastTick = null;
+  var segment = null, playbackTick = null, clockWall = null;
+
+  // Rates are simulation ticks per wall millisecond. Arrival frequency is in Hz.
+  var arrivals = [], lastReceipt = null, arrivalCount = -1, movingAverageFrameHz = null;
+  var rate = null, targetRate = null, measuredRate = false, calibrated = false, catchup = 0;
+
+  var requestId = null, lastPaint = -Infinity, motionVersion = 0, disposed = false;
   var hidden = function() { return typeof document !== 'undefined' && document.hidden; };
   var now = function() { return performance.now(); };
   var finite = function(value) { return typeof value === 'number' && Number.isFinite(value); };
-
-  function stopRequest() {
-    if (requestId !== null) cancelAnimationFrame(requestId);
-    requestId = null;
-  }
-
-  function notify() {
-    // Only native packets invalidate road metrics. New attribute arrays update
-    // deck.gl vehicles, and ego follow reads the same buffered frame objects.
-    var update = {_tracrMotionVersion:++motionVersion};
-    if (typeof onFrame === 'function') onFrame(update);
-    app.setState(update);
-  }
 
   function capture(tick, received) {
     var groups = {}, frames = app.frameVehicles || {}, manifest = app.manifest || {};
@@ -94,6 +86,14 @@ function installLiveVehicleMotion(app, onFrame, options) {
     return {a:a, b:b, groups:groups};
   }
 
+  function notify() {
+    // Only native packets invalidate road metrics. New attribute arrays update
+    // deck.gl vehicles, and ego follow reads the same buffered frame objects.
+    var update = {_tracrMotionVersion:++motionVersion};
+    if (typeof onFrame === 'function') onFrame(update);
+    app.setState(update);
+  }
+
   function paint(emit) {
     if (!queue.length) return;
     while (queue.length > 1 && queue[1].tick <= playbackTick) queue.shift();
@@ -116,6 +116,11 @@ function installLiveVehicleMotion(app, onFrame, options) {
     // the viewer's current selection when that frame becomes visible.
     if (sourceChanged && typeof app.refreshVehicleFrameColors === 'function') app.refreshVehicleFrameColors();
     if (emit) notify();
+  }
+
+  function stopRequest() {
+    if (requestId !== null) cancelAnimationFrame(requestId);
+    requestId = null;
   }
 
   function clear(snap) {
@@ -243,6 +248,7 @@ function installLiveVehicleMotion(app, onFrame, options) {
     }
   }
 
+  // Keep the viewer's native packet handling and replace only the displayed poses.
   var render = app.renderCurrentFrame;
   app.renderCurrentFrame = function() {
     if (disposed || !this.streamMode || !this.currentChunk || !this.currentChunk.vehicles) {

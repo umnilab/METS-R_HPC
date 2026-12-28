@@ -4,8 +4,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 import functools
 import math
-from numbers import Real
-import operator
+
+from .sensors import finite_scalar, frame_number
 
 
 _MAX_SENSORS = 64
@@ -13,15 +13,6 @@ _MAX_KEYS = 16
 _MAX_STARTUP_BATCHES = 32
 _MAX_MOTION_SENSORS = 8
 _STATE_ATTRIBUTE = "_pcla_sensor_frame_audit_state"
-
-
-def _frame(value):
-    if isinstance(value, bool):
-        return None
-    try:
-        return operator.index(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 def _payload_description(payload):
@@ -38,25 +29,18 @@ def _payload_description(payload):
         return description
     shape = getattr(payload, "shape", None)
     if isinstance(shape, (tuple, list)):
-        description["shape"] = [_frame(size) for size in shape[:8]]
+        description["shape"] = [frame_number(size) for size in shape[:8]]
     dtype = getattr(payload, "dtype", None)
     if dtype is not None:
         description["dtype"] = str(dtype)[:64]
     return description
 
 
-def _finite_scalar(value):
-    if isinstance(value, bool) or not isinstance(value, Real):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) else None
-
-
 def _motion_description(identifier, payload):
     """Read only known native motion envelopes, never image/point-cloud arrays."""
     kind = identifier.casefold()
     if kind in {"speed", "speedometer"} and isinstance(payload, Mapping):
-        speed = _finite_scalar(payload.get("speed"))
+        speed = finite_scalar(payload.get("speed"))
         return {"speed_mps": speed} if speed is not None else None
     if kind != "imu":
         return None
@@ -65,7 +49,7 @@ def _motion_description(identifier, payload):
             return None
     elif getattr(payload, "shape", None) != (7,):
         return None
-    xyz = [_finite_scalar(payload[index]) for index in range(3)]
+    xyz = [finite_scalar(payload[index]) for index in range(3)]
     if any(value is None for value in xyz):
         return None
     magnitude = math.hypot(*xyz)
@@ -80,8 +64,8 @@ def _observe_startup_motion(batch, state, contract):
     alignment = contract.get("sensor_alignment")
     requested = alignment.get("last_requested_frame") if isinstance(alignment, Mapping) else None
     record = {"batch_index": state["batch_count"],
-              "current_frame": _frame(contract.get("last_carla_frame")),
-              "requested_frame": _frame(requested), "samples": {}}
+              "current_frame": frame_number(contract.get("last_carla_frame")),
+              "requested_frame": frame_number(requested), "samples": {}}
     state["startup_motion"].append(record)
     if not isinstance(batch, Mapping):
         return
@@ -96,7 +80,7 @@ def _observe_startup_motion(batch, state, contract):
         try:
             description = _motion_description(tag, sample[1])
             if description is not None:
-                record["samples"][tag[:128]] = {"frame": _frame(sample[0]), **description}
+                record["samples"][tag[:128]] = {"frame": frame_number(sample[0]), **description}
         except Exception:
             # A custom payload's conversion/access must never affect the policy
             # or prevent other recognized sensors from being observed.
@@ -112,7 +96,7 @@ def _observe(batch, state, expected_frame, opendrive_tag):
         if not isinstance(sample, (tuple, list)) or len(sample) != 2:
             state["unrecognized_samples"] += 1
             continue
-        frame = _frame(sample[0])
+        frame = frame_number(sample[0])
         identifier = str(tag)[:128]
         sensor = state["sensors"].get(identifier)
         if sensor is None:
@@ -181,7 +165,7 @@ def install_sensor_audit(pcla, contract):
         # metadata inspection must consume the bounded startup observation slot.
         state["batch_count"] += 1
         try:
-            _observe(batch, state, _frame(contract.get("last_carla_frame")),
+            _observe(batch, state, frame_number(contract.get("last_carla_frame")),
                      getattr(interface, "_opendrive_tag", None))
         except Exception:
             # Optional diagnostics must not change a native policy's behavior.

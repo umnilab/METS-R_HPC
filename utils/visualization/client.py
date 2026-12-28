@@ -62,6 +62,26 @@ def query_records(query_func, ids, batch_size=1000):
     return records
 
 
+def _reset_viz_stream_state(client):
+    """Clear listener and frame state without replacing the client lock."""
+    # Keep the primary listener for status checks and all listeners for
+    # shutdown, including the optional IPv6 loopback server.
+    client.viz_stream_server = None
+    client.viz_stream_servers = []
+    client.viz_stream_thread = None
+    client.viz_stream_threads = []
+    client.viz_stream_stop_event = None
+    client.viz_stream_host = None
+    client.viz_stream_port = None
+    client.viz_stream_manifest = None
+    client.viz_stream_options = None
+    client.viz_stream_start_kwargs = None
+
+    client.viz_stream_chunk_counter = 0
+    client.viz_stream_last_tick = None
+    client.viz_stream_last_active_road_ids = set()
+
+
 class VisualizationMixin:
     """Visualization methods inherited by METSRClient without forwarding wrappers.
 
@@ -74,24 +94,13 @@ class VisualizationMixin:
         self.viz_server = None
         self.viz_event = None
         self.viz_port = None
-
-        self.viz_stream_server = None
-        self.viz_stream_servers = []
-        self.viz_stream_thread = None
-        self.viz_stream_threads = []
-        self.viz_stream_stop_event = None
-        self.viz_stream_host = None
-        self.viz_stream_port = None
-        self.viz_stream_manifest = None
-        self.viz_stream_options = None
-        self.viz_stream_start_kwargs = None
-        self.viz_stream_clients = []
-        self.viz_stream_lock = threading.Lock()
-        self.viz_stream_chunk_counter = 0
-        self.viz_stream_last_tick = None
-        self.viz_stream_last_active_road_ids = set()
-        self._attack_vehicle_keys = set()
         self.offline_viz_start_kwargs = None
+
+        self.viz_stream_lock = threading.Lock()
+        self.viz_stream_clients = []
+
+        _reset_viz_stream_state(self)
+        self._attack_vehicle_keys = set()
 
     # Visualization state and saved trajectories
     # ------------------------------------------
@@ -267,62 +276,8 @@ class VisualizationMixin:
         self.viz_port = None
         self.offline_viz_start_kwargs = None
 
-    def stop_viz(self, verbose=True):
-        """Stop both live streaming and offline visualization servers."""
-        if self.viz_stream_server is not None:
-            self.stop_viz_stream()
-        if self.viz_server is not None:
-            self.stop_offline_viz(verbose=verbose)
-
-    # Live visualization: query a snapshot, publish frames, and manage listeners
-    # --------------------------------------------------------------------------
-
-    def _wait_for_viz_stream_server(self, host, server_port, startup_timeout=3):
-        from websockets.sync.client import connect
-
-        connect_host = host if host not in ("", "0.0.0.0", "::") else "127.0.0.1"
-        uri = f"ws://{connect_host}:{int(server_port)}"
-        deadline = time.time() + max(0.1, float(startup_timeout or 0.1))
-        last_error = None
-        while time.time() <= deadline:
-            try:
-                try:
-                    websocket = connect(uri, open_timeout=0.5)
-                except TypeError:
-                    websocket = connect(uri)
-                with websocket:
-                    return
-            except Exception as exc:
-                last_error = exc
-                time.sleep(0.1)
-        raise RuntimeError(
-            f"METS-R Vis stream server did not become reachable at {uri}"
-        ) from last_error
-
-    def _viz_stream_no_client_error(self, wait_seconds=0):
-        connect_host = (
-            self.viz_stream_host
-            if self.viz_stream_host not in (None, "", "0.0.0.0", "::")
-            else "127.0.0.1"
-        )
-        server_port = self.viz_stream_port if self.viz_stream_port is not None else 8765
-        url = f"ws://{connect_host}:{int(server_port)}"
-        waited = (
-            f" within {wait_seconds:g} seconds"
-            if wait_seconds and wait_seconds > 0
-            else ""
-        )
-        return (
-            f"No METS-R Vis client connected to the live stream at {url}{waited}, "
-            "so render() cannot deliver a frame.\n"
-            "Fix: open https://engineering.purdue.edu/HSEES/METSRVis/ in a browser, "
-            "click Stream, set the WebSocket URL to the URL printed by start_viz() "
-            f"({url}), and then run render() again.\n"
-            "If the browser is on another machine, restart the stream with "
-            f"start_viz(host='0.0.0.0', server_port={int(self.viz_stream_port or 8765)}) "
-            "and connect METS-R Vis to ws://<this-machine-ip>:"
-            f"{int(self.viz_stream_port or 8765)}."
-        )
+    # Live visualization
+    # ------------------
 
     def start_viz(
             self,
@@ -543,6 +498,28 @@ class VisualizationMixin:
             "mode": "live",
         }
 
+    def _wait_for_viz_stream_server(self, host, server_port, startup_timeout=3):
+        from websockets.sync.client import connect
+
+        connect_host = host if host not in ("", "0.0.0.0", "::") else "127.0.0.1"
+        uri = f"ws://{connect_host}:{int(server_port)}"
+        deadline = time.time() + max(0.1, float(startup_timeout or 0.1))
+        last_error = None
+        while time.time() <= deadline:
+            try:
+                try:
+                    websocket = connect(uri, open_timeout=0.5)
+                except TypeError:
+                    websocket = connect(uri)
+                with websocket:
+                    return
+            except Exception as exc:
+                last_error = exc
+                time.sleep(0.1)
+        raise RuntimeError(
+            f"METS-R Vis stream server did not become reachable at {uri}"
+        ) from last_error
+
     def query_visualization_vehicles(
             self,
             transform_coords=True,
@@ -679,6 +656,31 @@ class VisualizationMixin:
             if wait_seconds == 0 or time.time() >= deadline:
                 raise RuntimeError(self._viz_stream_no_client_error(wait_seconds))
             time.sleep(min(0.1, max(0.0, deadline - time.time())))
+
+    def _viz_stream_no_client_error(self, wait_seconds=0):
+        connect_host = (
+            self.viz_stream_host
+            if self.viz_stream_host not in (None, "", "0.0.0.0", "::")
+            else "127.0.0.1"
+        )
+        server_port = self.viz_stream_port if self.viz_stream_port is not None else 8765
+        url = f"ws://{connect_host}:{int(server_port)}"
+        waited = (
+            f" within {wait_seconds:g} seconds"
+            if wait_seconds and wait_seconds > 0
+            else ""
+        )
+        return (
+            f"No METS-R Vis client connected to the live stream at {url}{waited}, "
+            "so render() cannot deliver a frame.\n"
+            "Fix: open https://engineering.purdue.edu/HSEES/METSRVis/ in a browser, "
+            "click Stream, set the WebSocket URL to the URL printed by start_viz() "
+            f"({url}), and then run render() again.\n"
+            "If the browser is on another machine, restart the stream with "
+            f"start_viz(host='0.0.0.0', server_port={int(self.viz_stream_port or 8765)}) "
+            "and connect METS-R Vis to ws://<this-machine-ip>:"
+            f"{int(self.viz_stream_port or 8765)}."
+        )
 
     def render(self, client_wait_timeout=5):
         """Query the current METS-R tick and push one frame to METSR_VIS.
@@ -862,16 +864,11 @@ class VisualizationMixin:
         for thread in threads:
             thread.join(timeout=join_timeout)
 
-        self.viz_stream_server = None
-        self.viz_stream_servers = []
-        self.viz_stream_thread = None
-        self.viz_stream_threads = []
-        self.viz_stream_stop_event = None
-        self.viz_stream_host = None
-        self.viz_stream_port = None
-        self.viz_stream_manifest = None
-        self.viz_stream_options = None
-        self.viz_stream_start_kwargs = None
-        self.viz_stream_chunk_counter = 0
-        self.viz_stream_last_tick = None
-        self.viz_stream_last_active_road_ids = set()
+        _reset_viz_stream_state(self)
+
+    def stop_viz(self, verbose=True):
+        """Stop both live streaming and offline visualization servers."""
+        if self.viz_stream_server is not None:
+            self.stop_viz_stream()
+        if self.viz_server is not None:
+            self.stop_offline_viz(verbose=verbose)

@@ -10,48 +10,24 @@ from collections.abc import Mapping
 import functools
 import inspect
 import math
-from numbers import Real
-import operator
 import os
 import weakref
+
+from .lifecycle import _MISSING, _restore_member
+from .sensors import finite_scalar, frame_number
 
 
 MODE_ENV = "METSR_MINDDRIVE_STARTUP"
 _MARKER = "_metsr_minddrive_startup_restore"
-_MISSING = object()
 _MAX_OBSERVATIONS = 48
 _REQUIRED_SAMPLES = 3
 _TIMEOUT_S = 2.
-
-
-def _number(value):
-    if isinstance(value, bool) or not isinstance(value, Real):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) else None
-
-
-def _frame(value):
-    if isinstance(value, bool):
-        return None
-    try:
-        return operator.index(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 def _aligned(state, *, installing=False):
     return (isinstance(state, Mapping) and state.get("mode") == "frame_aligned"
             and not state.get("restored")
             and state.get("status") in (("installed", "aligned") if installing else ("aligned",)))
-
-
-def _restore_member(owner, name, own_value, wrapper):
-    if getattr(owner, name, None) is wrapper:
-        if own_value is _MISSING:
-            delattr(owner, name)
-        else:
-            setattr(owner, name, own_value)
 
 
 def install_minddrive_startup(pcla, contract, *, mode=None):
@@ -76,7 +52,7 @@ def install_minddrive_startup(pcla, contract, *, mode=None):
     caller = getattr(getattr(agent, "__call__", None), "__func__", None)
     clock = getattr(caller, "__globals__", {}).get("GameTime")
     carla = getattr(function, "__globals__", {}).get("carla")
-    delta = _number(contract.get("fixed_delta_seconds"))
+    delta = finite_scalar(contract.get("fixed_delta_seconds"))
     interface = getattr(agent, "sensor_interface", None)
     alignment = contract.get("sensor_alignment")
     if (type(agent).__name__ != "MinddriveAgent" or not inspect.ismethod(original)
@@ -105,11 +81,11 @@ def install_minddrive_startup(pcla, contract, *, mode=None):
     try:
         specs = {spec["id"]: spec for spec in agent.sensors()}
         imu, speed = specs["IMU"], specs["SPEED"]
-        mount = {key: _number(imu.get(key)) for key in ("x", "y", "z", "roll", "pitch", "yaw")}
+        mount = {key: finite_scalar(imu.get(key)) for key in ("x", "y", "z", "roll", "pitch", "yaw")}
         if (imu.get("type") != "sensor.other.imu" or speed.get("type") != "sensor.speedometer"
                 or mount != {"x": -1.4, "y": 0., "z": 0., "roll": 0., "pitch": 0., "yaw": 0.}
-                or _number(imu.get("sensor_tick")) != .05
-                or _number(speed.get("reading_frequency")) != 20.):
+                or finite_scalar(imu.get("sensor_tick")) != .05
+                or finite_scalar(speed.get("reading_frequency")) != 20.):
             raise ValueError("sensor declarations differ")
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise RuntimeError("Unsupported MindDrive startup sensor IDs, mount or periods") from exc
@@ -144,7 +120,7 @@ def install_minddrive_startup(pcla, contract, *, mode=None):
             return native(*args, **kwargs)
         bound = signature.bind(*args, **kwargs)
         batch = bound.arguments["input_data"]
-        now, timestamp = _number(clock.get_time()), _number(bound.arguments["timestamp"])
+        now, timestamp = finite_scalar(clock.get_time()), finite_scalar(bound.arguments["timestamp"])
         if (now is None or timestamp is None or not math.isclose(now, timestamp, rel_tol=0., abs_tol=1e-6)
                 or previous_time is not None and now < previous_time):
             audit.update(status="failed", failure_reason="invalid or reversed native simulation clock")
@@ -152,28 +128,28 @@ def install_minddrive_startup(pcla, contract, *, mode=None):
         if first_time is None:
             first_time = now
             audit["started_simulation_time_s"] = now
-        frame, current = _frame(clock.get_frame()), _frame(contract.get("last_carla_frame"))
+        frame, current = frame_number(clock.get_frame()), frame_number(contract.get("last_carla_frame"))
         aligned = contract.get("sensor_alignment")
-        requested = _frame(aligned.get("last_requested_frame")) if isinstance(aligned, Mapping) else None
+        requested = frame_number(aligned.get("last_requested_frame")) if isinstance(aligned, Mapping) else None
         delivered = aligned.get("last_delivered_frames", {}) if isinstance(aligned, Mapping) else {}
         if not isinstance(delivered, Mapping):
             delivered = {}
         values, magnitude, speed_value, imu_frame, speed_frame = None, None, None, None, None
         try:
             imu_sample, speed_sample = batch["IMU"], batch["SPEED"]
-            imu_frame, speed_frame = _frame(imu_sample[0]), _frame(speed_sample[0])
+            imu_frame, speed_frame = frame_number(imu_sample[0]), frame_number(speed_sample[0])
             payload = imu_sample[1]
             if len(payload) == 7:
-                values = [_number(payload[index]) for index in range(7)]
+                values = [finite_scalar(payload[index]) for index in range(7)]
                 if all(value is not None for value in values):
-                    magnitude = _number(math.hypot(*values[:3]))
-            speed_value = _number(speed_sample[1]["speed"])
+                    magnitude = finite_scalar(math.hypot(*values[:3]))
+            speed_value = finite_scalar(speed_sample[1]["speed"])
         except (KeyError, IndexError, TypeError, ValueError, OverflowError):
             pass
         frames_current = (_aligned(aligned) and frame is not None and frame > 0
                           and frame == current == requested == imu_frame == speed_frame
-                          and _frame(delivered.get("IMU")) == frame
-                          and _frame(delivered.get("SPEED")) == frame)
+                          and frame_number(delivered.get("IMU")) == frame
+                          and frame_number(delivered.get("SPEED")) == frame)
         advances = previous_frame is None or frame is not None and frame > previous_frame and now > previous_time
         contiguous = previous_frame is None or frame is not None and frame == previous_frame + 1 and now > previous_time
         if not frames_current:

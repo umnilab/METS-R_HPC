@@ -1,6 +1,6 @@
 """Query APIs for charging stations."""
 
-
+from models._api_utils import _query_by_id
 
 
 class QueryChargingStationsMixin:
@@ -41,13 +41,4 @@ class QueryChargingStationsMixin:
         id : int | list[int] | None
             Charging station ID(s) to query. Pass ``None`` to get the full list.
         """
-        my_msg = {"messageType": "chargingStation"}
-        if id is not None:
-            my_msg['data'] = []
-            if not isinstance(id, list):
-                id = [id]
-            for i in id:
-                my_msg['data'].append(i)
-        res = self.send_receive_msg(my_msg, ignore_heartbeats=True)
-        assert res["messageType"] == "chargingStation", res["messageType"]
-        return res
+        return _query_by_id(self, "chargingStation", id)

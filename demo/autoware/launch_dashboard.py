@@ -156,7 +156,7 @@ def start_stack(carla_root):
         process = subprocess.Popen([str(server), "-RenderOffScreen", "-nosound", "-carla-rpc-port=2000"],
                                    cwd=carla_root, creationflags=subprocess.CREATE_NO_WINDOW)
         cleanup.callback(stop_server, process)
-        client, world = town01(carla, process)
+        _client, world = town01(carla, process)
         print("Starting the dedicated Zenoh and Autoware containers...", flush=True)
         for name in (BRIDGE, DEFAULT_CONTAINER):
             docker("start", name)

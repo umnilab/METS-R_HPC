@@ -6,10 +6,28 @@ from models._api_utils import (
 from utils.primitives import _as_list, _is_sequence, _normalize_sensor_type
 
 
+def _trip_records(veh_ids, origin, destination, length, origin_key, destination_key, **options):
+    """Zone and road trips differ only in their endpoint field names."""
+    ids = _as_list(veh_ids)
+    count = len(ids)
+    origins = _batch_field_values(origin, count, "origin", batch_name="vehicleId")
+    destinations = _batch_field_values(destination, count, "destination", batch_name="vehicleId")
+    lengths = _optional_vehicle_lengths(length, count, "vehicleId")
+    parameters = _optional_vehicle_parameters(count, "vehicle_ids", **options)
+
+    records = []
+    for vehicle_id, start, end, size, extra in zip(ids, origins, destinations, lengths, parameters):
+        record = {"vehicleId": vehicle_id, origin_key: start, destination_key: end}
+        if size is not None:
+            record["vehicleLength"] = size
+        record.update(extra)
+        records.append(record)
+    return records
+
+
 class ControlVehiclesMixin:
     """Control APIs for vehicles."""
 
-    # generate a vehicle trip between origin and destination zones
     def generate_trip(
             self, vehID, origin = -1, destination = -1, length = None, *,
             vehicle_mass=None, battery_capacity=None, initial_soc=None,
@@ -25,41 +43,19 @@ class ControlVehiclesMixin:
         ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
         ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
         """
-        msg = {"messageType": "generateTrip", "data": []}
-        vehicle_ids = _as_list(vehID)
-        origins = _batch_field_values(
-            origin, len(vehicle_ids), "origin", batch_name="vehicleId"
-        )
-        destinations = _batch_field_values(
-            destination, len(vehicle_ids), "destination", batch_name="vehicleId"
-        )
-        lengths = _optional_vehicle_lengths(length, len(vehicle_ids), "vehicleId")
-
-        for vehicle_id, origin_id, destination_id, vehicle_length in zip(
-                vehicle_ids, origins, destinations, lengths):
-            record = {
-                "vehicleId": vehicle_id,
-                "originZoneId": origin_id,
-                "destinationZoneId": destination_id,
-            }
-            if vehicle_length is not None:
-                record["vehicleLength"] = vehicle_length
-            msg["data"].append(record)
-
-        parameters = _optional_vehicle_parameters(len(vehicle_ids), "vehicle_ids",
+        records = _trip_records(
+            vehID, origin, destination, length, "originZoneId", "destinationZoneId",
             vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
             initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
-            energy_parameters=energy_parameters)
-        for record, values in zip(msg["data"], parameters):
-            record.update(values)
-
+            energy_parameters=energy_parameters,
+        )
+        msg = {"messageType": "generateTrip", "data": records}
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
 
         assert res["messageType"] == "generateTrip", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
-    # generate a vehicle trip between origin and destination roads
     def generate_trip_between_roads(
             self, vehID, origin, destination, length = None, *,
             vehicle_mass=None, battery_capacity=None, initial_soc=None,
@@ -72,34 +68,13 @@ class ControlVehiclesMixin:
         ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
         ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
         """
-        msg = {"messageType": "generateTripsByRoad", "data": []}
-        vehicle_ids = _as_list(vehID)
-        origins = _batch_field_values(
-            origin, len(vehicle_ids), "origin", batch_name="vehicleId"
-        )
-        destinations = _batch_field_values(
-            destination, len(vehicle_ids), "destination", batch_name="vehicleId"
-        )
-        lengths = _optional_vehicle_lengths(length, len(vehicle_ids), "vehicleId")
-
-        for vehicle_id, origin_id, destination_id, vehicle_length in zip(
-                vehicle_ids, origins, destinations, lengths):
-            record = {
-                "vehicleId": vehicle_id,
-                "originRoadId": origin_id,
-                "destinationRoadId": destination_id,
-            }
-            if vehicle_length is not None:
-                record["vehicleLength"] = vehicle_length
-            msg["data"].append(record)
-
-        parameters = _optional_vehicle_parameters(len(vehicle_ids), "vehicle_ids",
+        records = _trip_records(
+            vehID, origin, destination, length, "originRoadId", "destinationRoadId",
             vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
             initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
-            energy_parameters=energy_parameters)
-        for record, values in zip(msg["data"], parameters):
-            record.update(values)
-
+            energy_parameters=energy_parameters,
+        )
+        msg = {"messageType": "generateTripsByRoad", "data": records}
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
 
         assert res["messageType"] == "generateTripsByRoad", res["messageType"]

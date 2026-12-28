@@ -87,11 +87,12 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         super().__init__()
         self.sim_folder = sim_folder
         self.manager = manager
+        self.sim_index = int(sim_index)
 
         self.config_json = self.config_signature = self.config = None
         self._client_config_values = {}
-        self.sim_index = int(sim_index)
         self._remember_config(config_json, config=config)
+
         self.host = host
         self.port = port
         self.uri = f"ws://{host}:{port}"
@@ -105,21 +106,24 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         # Socket and protocol state are ready before the startup handshake.
         self.ws = None
         self.state = "connecting"
-        self.timeout = timeout  # time out for resending the same message if no response
+        self.timeout = timeout
         self.verbose = verbose
-        self._messagesLog = []
-        self._last_fatal_log_check = float("-inf")
-        self._cached_fatal_log_error = None
-        self._last_response_bytes = 0
-        self._capabilities_cache = None
         self.websocket_max_size = max(
             1024,
             int(self._client_config_value("websocket_max_size", 10 * 1024 * 1024)),
         )
-        self.current_tick = None
-        self.lock = threading.Lock()
 
-        # Supporting services record state without opening servers.
+        # A request owns the socket until its matching reply or the last retry.
+        self.lock = threading.Lock()
+        self.current_tick = None
+        self._last_response_bytes = 0
+        self._capabilities_cache = None
+
+        self._messagesLog = []
+        self._last_fatal_log_check = float("-inf")
+        self._cached_fatal_log_error = None
+
+        # The handshake itself records timings, so profiling must be ready first.
         self._profile_lock = threading.Lock()
         self.rpc_profile = {
             "rpc_count": 0,
@@ -145,6 +149,27 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
 
     # Configuration and simulation step size
     # --------------------------------------
+
+    def _remember_config(self, config_json=None, config_signature=None, config=None):
+        if config_json is not None:
+            self.config_json = _normalize_config_json_path(config_json)
+        if config_signature is not None or config_json is not None:
+            self.config_signature = (
+                config_signature
+                if config_signature is not None
+                else _config_signature_from_path(self.config_json)
+            )
+        if config is not None:
+            self.config = config
+            try:
+                self._client_config_values = dict(vars(config))
+            except TypeError:
+                self._client_config_values = {}
+        elif self.config_signature:
+            try:
+                self._client_config_values = json.loads(self.config_signature)
+            except (TypeError, ValueError):
+                self._client_config_values = {}
 
     def _client_config_value(self, name, default=None):
         if self.config is not None:
@@ -186,27 +211,6 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         if value <= 0.0:
             raise ValueError("sim_step_size must be positive")
         return value
-
-    def _remember_config(self, config_json=None, config_signature=None, config=None):
-        if config_json is not None:
-            self.config_json = _normalize_config_json_path(config_json)
-        if config_signature is not None or config_json is not None:
-            self.config_signature = (
-                config_signature
-                if config_signature is not None
-                else _config_signature_from_path(self.config_json)
-            )
-        if config is not None:
-            self.config = config
-            try:
-                self._client_config_values = dict(vars(config))
-            except TypeError:
-                self._client_config_values = {}
-        elif self.config_signature:
-            try:
-                self._client_config_values = json.loads(self.config_signature)
-            except (TypeError, ValueError):
-                self._client_config_values = {}
 
     # Connection and readiness
     # ------------------------
@@ -346,6 +350,72 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
 
     # Request / response workflow
     # ---------------------------
+
+    def send_receive_msg(
+            self,
+            msg,
+            ignore_heartbeats,
+            max_attempts=5,
+            timeout=None,
+            return_errors=False,
+            command_id=None,
+            response_matcher=None):
+        """Send a request and await a matching response with retries under the client lock."""
+        # Only advanceAndSnapshot supports command-ID deduplication. Reuse the
+        # same ID and request through all retries without modifying caller data.
+        if msg.get("messageType") == "advanceAndSnapshot" and max_attempts != 1:
+            msg = dict(msg)
+            data = dict(msg.get("data") or {})
+            if command_id is None:
+                command_id = data.get("commandId")
+            if command_id is None:
+                command_id = uuid.uuid4().hex
+            data.setdefault("commandId", str(command_id))
+            msg["data"] = data
+        response_timeout = max(0.1, float(self.timeout if timeout is None else timeout))
+        bounded = max_attempts > 0
+        receive_options = dict(
+            ignore_heartbeats=ignore_heartbeats,
+            waiting_forever=not bounded,
+            timeout=timeout,
+            return_errors=return_errors,
+        )
+        if bounded:
+            receive_options["print_timeout"] = False
+        with self.lock:
+            attempts = 0
+            try:
+                while True:
+                    attempts += 1
+                    self.send_msg(msg)
+                    deadline = time.monotonic() + response_timeout if bounded else None
+                    while True:
+                        if bounded:
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            receive_options["timeout"] = remaining
+                        response = self.receive_msg(**receive_options)
+                        if bounded and response is None:
+                            break
+                        if (
+                                isinstance(response, dict)
+                                and response.get("messageType") == "advanceAndSnapshot"
+                                and msg.get("messageType") != "advanceAndSnapshot"):
+                            continue
+                        if response_matcher is not None and not response_matcher(response):
+                            continue
+                        if response is not None:
+                            return response
+                        break
+                    if bounded and attempts >= max_attempts:
+                        raise TimeoutError(
+                            f"No response received for '{msg.get('messageType', 'unknown')}' "
+                            f"after {max_attempts} attempts; last STEP tick seen was {self.current_tick}"
+                        )
+            except KeyboardInterrupt:
+                print("\nKeyboardInterrupt detected. Stopping the current operation but keeping the server active.")
+                return None
 
     def send_msg(self, msg):
         """Validate and send a simulator request, recording transport statistics."""
@@ -488,71 +558,25 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                     print("Timeout while waiting for message.")
                 return None
 
-    def send_receive_msg(
-            self,
-            msg,
-            ignore_heartbeats,
-            max_attempts=5,
-            timeout=None,
-            return_errors=False,
-            command_id=None,
-            response_matcher=None):
-        """Send a request and await a matching response with retries under the client lock."""
-        # Only advanceAndSnapshot supports command-ID deduplication. Reuse the
-        # same ID and request through all retries without modifying caller data.
-        if msg.get("messageType") == "advanceAndSnapshot" and max_attempts != 1:
-            msg = dict(msg)
-            data = dict(msg.get("data") or {})
-            if command_id is None:
-                command_id = data.get("commandId")
-            if command_id is None:
-                command_id = uuid.uuid4().hex
-            data.setdefault("commandId", str(command_id))
-            msg["data"] = data
-        response_timeout = max(0.1, float(self.timeout if timeout is None else timeout))
-        bounded = max_attempts > 0
-        receive_options = dict(
-            ignore_heartbeats=ignore_heartbeats,
-            waiting_forever=not bounded,
-            timeout=timeout,
-            return_errors=return_errors,
-        )
-        if bounded:
-            receive_options["print_timeout"] = False
-        with self.lock:
-            attempts = 0
-            try:
-                while True:
-                    attempts += 1
-                    self.send_msg(msg)
-                    deadline = time.monotonic() + response_timeout if bounded else None
-                    while True:
-                        if bounded:
-                            remaining = deadline - time.monotonic()
-                            if remaining <= 0:
-                                break
-                            receive_options["timeout"] = remaining
-                        response = self.receive_msg(**receive_options)
-                        if bounded and response is None:
-                            break
-                        if (
-                                isinstance(response, dict)
-                                and response.get("messageType") == "advanceAndSnapshot"
-                                and msg.get("messageType") != "advanceAndSnapshot"):
-                            continue
-                        if response_matcher is not None and not response_matcher(response):
-                            continue
-                        if response is not None:
-                            return response
-                        break
-                    if bounded and attempts >= max_attempts:
-                        raise TimeoutError(
-                            f"No response received for '{msg.get('messageType', 'unknown')}' "
-                            f"after {max_attempts} attempts; last STEP tick seen was {self.current_tick}"
-                        )
-            except KeyboardInterrupt:
-                print("\nKeyboardInterrupt detected. Stopping the current operation but keeping the server active.")
-                return None
+    def _update_current_tick_from_message(self, msg):
+        msg_type = msg.get("messageType")
+        if msg_type not in {
+                "step", "tick", "load", "reset",
+                "advanceAndSnapshot"}:
+            return False
+        tick_value = msg.get("tick", msg.get("finalTick"))
+        if tick_value is None:
+            return False
+        server_tick = int(tick_value)
+        # Only an explicit load or reset can move the clock backwards. A late
+        # heartbeat from an earlier tick must leave the current tick unchanged.
+        if msg_type in {"load", "reset"}:
+            self.current_tick = server_tick
+            return True
+        if self.current_tick is None or server_tick > int(self.current_tick):
+            self.current_tick = server_tick
+            return True
+        return False
 
     # Simulator restart and client cleanup
     # ------------------------------------
@@ -693,6 +717,16 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
             for key, value in values.items():
                 profile[key] = profile.get(key, 0) + value
 
+    def _record_server_tick_time(self, started_at, starting_tick):
+        if self.current_tick is None:
+            return
+        advanced = max(0, int(self.current_tick) - int(starting_tick))
+        if advanced:
+            self._profile_add(
+                server_tick_time=max(0.0, time.perf_counter() - started_at),
+                server_ticks=advanced,
+            )
+
     def get_rpc_profile(self, reset=False):
         """Return a stable snapshot of cumulative client-side RPC timings."""
         with self._profile_lock:
@@ -721,16 +755,6 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         with self._profile_lock:
             for key in self.rpc_profile:
                 self.rpc_profile[key] = 0.0 if key.endswith("_time") else 0
-
-    def _record_server_tick_time(self, started_at, starting_tick):
-        if self.current_tick is None:
-            return
-        advanced = max(0, int(self.current_tick) - int(starting_tick))
-        if advanced:
-            self._profile_add(
-                server_tick_time=max(0.0, time.perf_counter() - started_at),
-                server_ticks=advanced,
-            )
 
     # Public API discovery
     # --------------------
@@ -789,26 +813,8 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
             })
         return apis
 
-    # Response bookkeeping and diagnostics
-    # ------------------------------------
-
-    def _update_current_tick_from_message(self, msg):
-        msg_type = msg.get("messageType")
-        if msg_type not in {
-                "step", "tick", "load", "reset",
-                "advanceAndSnapshot"}:
-            return False
-        tick_value = msg.get("tick", msg.get("finalTick"))
-        if tick_value is None:
-            return False
-        server_tick = int(tick_value)
-        if msg_type in {"load", "reset"}:
-            self.current_tick = server_tick
-            return True
-        if self.current_tick is None or server_tick > int(self.current_tick):
-            self.current_tick = server_tick
-            return True
-        return False
+    # Diagnostics
+    # -----------
 
     def _fatal_log_error(self, force=False):
         """Cache fatal diagnostics and limit log reads while waiting for responses."""

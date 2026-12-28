@@ -27,6 +27,16 @@ def map_pose(transform):
     return [p.x, -p.y, p.z, -math.radians(transform.rotation.yaw)]
 
 
+def validate_options(route, container, reference_red_s=16):
+    if route not in ROUTES:
+        raise ValueError("Autoware route must be right or straight")
+    if not isinstance(container, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", container):
+        raise ValueError("Autoware requires a Docker container name")
+    if (isinstance(reference_red_s, bool) or not isinstance(reference_red_s, (int, float))
+            or not 0 <= reference_red_s < DRIVE_SECONDS):
+        raise ValueError("Autoware reference_red_s must be between 0 and 90 seconds, excluding 90")
+
+
 def check_idle():
     try:
         with urllib.request.urlopen("http://127.0.0.1:8897/api/status", timeout=4) as r:
@@ -63,14 +73,10 @@ def startup_events(log):
             yield event
 
 
-def validate_options(route, container, reference_red_s=16):
-    if route not in ROUTES:
-        raise ValueError("Autoware route must be right or straight")
-    if not isinstance(container, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", container):
-        raise ValueError("Autoware requires a Docker container name")
-    if (isinstance(reference_red_s, bool) or not isinstance(reference_red_s, (int, float))
-            or not 0 <= reference_red_s < DRIVE_SECONDS):
-        raise ValueError("Autoware reference_red_s must be between 0 and 90 seconds, excluding 90")
+def stopped_at_goal(samples):
+    # Require a sustained stop under autonomous control to count a completed trip.
+    return len(samples) >= 40 and all(r["autonomous_confirmed"] and r["goal_m"] < 2 and r["v"] < 0.12
+                                      for r in samples[-40:])
 
 
 def release_route(process, log, docker):
@@ -272,11 +278,6 @@ def run_trial(pcla_root, route_name, container, output, *, host="127.0.0.1",
     print(result)
     (output / "summary.json").write_text(json.dumps(result, indent=2))
     return result
-
-
-def stopped_at_goal(samples):
-    return len(samples) >= 40 and all(r["autonomous_confirmed"] and r["goal_m"] < 2 and r["v"] < 0.12
-                                      for r in samples[-40:])
 
 
 def run(args):

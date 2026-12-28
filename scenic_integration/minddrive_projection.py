@@ -27,6 +27,8 @@ import time
 import weakref
 from types import CodeType, MethodType
 
+from .lifecycle import _MISSING, _restore_member
+
 
 MODE_ENV = "METSR_MINDDRIVE_PROJECTION"
 MODES = ("native", "last_two_tokens", "last_two_tokens_validate",
@@ -34,7 +36,6 @@ MODES = ("native", "last_two_tokens", "last_two_tokens_validate",
 _RELEASE_MODE = "last_two_tokens_validate_release_cache"
 _EXPECTED_AST_SHA256 = "e7dad755022d2d68948a40ae70f827446f93edd1f867a56ec74ddcfd370ee69e"
 _MARKER = "_metsr_minddrive_projection_restore"
-_MISSING = object()
 _FUTURE_FLAGS = sum(getattr(__future__, name).compiler_flag for name in __future__.all_feature_names)
 
 
@@ -218,14 +219,6 @@ def _validation_projector(torch, audit):
         return reduced
 
     return project
-
-
-def _restore_member(owner, name, own_value, wrapper):
-    if getattr(owner, name, None) is wrapper:
-        if own_value is _MISSING:
-            delattr(owner, name)
-        else:
-            setattr(owner, name, own_value)
 
 
 def _release_validation_cache(torch, audit, result):

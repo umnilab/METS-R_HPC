@@ -17,12 +17,10 @@ from utils.configuration import _read_property_values
 class QueryRoutingMixin:
     """Query APIs for routing."""
 
+    # All clients share the static network cache. Live metrics stay on each graph.
     _ROUTING_TOPOLOGY_SCHEMA_VERSION = 2
-
     _ROUTING_TOPOLOGY_CACHE_LOCK = threading.Lock()
-
     _ROUTING_TOPOLOGY_MEMORY_CACHE = {}
-
     _NETWORK_SHA256_CACHE = {}
 
     def query_route(self, orig_x, orig_y, dest_x, dest_y, transform_coords = False,
@@ -256,6 +254,294 @@ class QueryRoutingMixin:
         assert res["messageType"] == "multiRoutesBwRoads", res["messageType"]
         return res
 
+    def query_routing_topology(
+            self,
+            offset=0,
+            limit=None,
+            include_center=False,
+            compact=True):
+        """Query a page of static road topology from ``routingTopology``."""
+        msg = {
+            "messageType": "routingTopology",
+            "offset": max(0, int(offset)),
+            "includeCenter": bool(include_center),
+            "compact": bool(compact),
+        }
+        if limit is not None:
+            msg["limit"] = max(0, int(limit))
+        response = self.send_receive_msg(
+            msg,
+            ignore_heartbeats=True,
+            max_attempts=1,
+            return_errors=True,
+        )
+        if response.get("messageType") != "routingTopology":
+            raise RuntimeError(
+                "Expected routingTopology, received "
+                f"{response.get('messageType')}"
+            )
+        if response.get("status") != "ok":
+            raise RuntimeError(
+                f"METS-R SIM rejected routingTopology query: {response}"
+            )
+        return response
+
+    def query_routing_graph(
+            self,
+            batch_size=None,
+            topology_only=False,
+            use_cache=True,
+            include_center=False):
+        """Build and return the road-level NetworkX routing graph.
+
+        The default batch comes from ``routing_graph_batch_size`` (5,000 when
+        unset) and shrinks automatically when responses approach the
+        WebSocket byte limit.
+
+        ``topology_only=True`` omits all live metrics and caches only road IDs,
+        downstream connections, lengths, and optional centers. Cache keys are
+        the network-file SHA-256, client schema version, and simulator
+        topology version. Full graphs expose the latest estimator fields as
+        travel_time_p90, travel_time_confidence,
+        travel_time_effective_sample_count, travel_time_sample_age_seconds,
+        travel_time_live_vehicle_count, travel_time_stopped_fraction,
+        travel_time_live_lower_bound, travel_time_live_mean_speed, and
+        travel_time_estimate_source on nodes and source-road edges.
+        """
+        batch_size, _, _ = self._routing_batch_settings(batch_size)
+        if topology_only:
+            # A zero-length page supplies the version and road count needed to
+            # validate a cache hit before downloading any road records.
+            probe = self.query_routing_topology(
+                offset=0,
+                limit=0,
+                include_center=include_center,
+                compact=True,
+            )
+            if include_center:
+                probe_schema = set(probe.get("schema") or [])
+                if not {"centerX", "centerY"}.issubset(probe_schema):
+                    raise RuntimeError(
+                        "METS-R SIM routingTopology response omitted requested centers"
+                    )
+            topology_version = probe.get("topologyVersion")
+            total = max(0, int(probe.get("total", 0)))
+            if use_cache:
+                cached = self._load_routing_topology_cache(
+                    topology_version,
+                    include_center=include_center,
+                    expected_count=total,
+                )
+                if cached is not None:
+                    return self._build_static_topology_graph(
+                        cached["records"],
+                        probe,
+                        cache_hit=True,
+                        include_center=include_center,
+                    )
+
+            requested_batch, minimum_batch, target_bytes = self._routing_batch_settings(
+                batch_size
+            )
+            records = []
+            metadata = probe
+
+            offset = 0
+            current_batch = requested_batch
+            correlation_failures = 0
+            while offset < total:
+                count = min(current_batch, total - offset)
+                try:
+                    response = self.query_routing_topology(
+                        offset=offset,
+                        limit=count,
+                        include_center=include_center,
+                        compact=True,
+                    )
+                except (RuntimeError, TimeoutError) as exc:
+                    if count <= minimum_batch or (
+                        isinstance(exc, RuntimeError) and not self._routing_response_size_error(exc)
+                    ):
+                        raise
+                    self._recover_routing_connection()
+                    current_batch = max(minimum_batch, count // 2)
+                    continue
+                try:
+                    response_offset = int(response.get("offset"))
+                    response_total = int(response.get("total"))
+                except (TypeError, ValueError):
+                    response_offset = -1
+                    response_total = -1
+                if response_offset != offset or response_total != total:
+                    correlation_failures += 1
+                    if correlation_failures > 1:
+                        raise RuntimeError(
+                            "METS-R SIM routingTopology page correlation failed: "
+                            f"requested offset/total {offset}/{total}, received "
+                            f"{response_offset}/{response_total}"
+                        )
+                    self._recover_routing_connection()
+                    continue
+                correlation_failures = 0
+                if str(response.get("topologyVersion")) != str(topology_version):
+                    raise RuntimeError(
+                        "METS-R SIM topology changed while its graph was being loaded"
+                    )
+                page_records = self._static_topology_records(
+                    response.get("data", []),
+                    schema=response.get("schema"),
+                )
+                records.extend(page_records)
+                received_count = int(response.get(
+                    "count", len(response.get("data", []))
+                ))
+                if received_count <= 0:
+                    raise RuntimeError(
+                        f"METS-R SIM returned an empty topology page at offset {offset}"
+                    )
+                if len(page_records) != received_count:
+                    raise RuntimeError(
+                        "METS-R SIM routingTopology count does not match "
+                        f"its data length at offset {offset}"
+                    )
+                offset += received_count
+                metadata = response
+                response_bytes = max(1, int(self._last_response_bytes))
+                if response_bytes > target_bytes and count > minimum_batch:
+                    scaled = int(count * target_bytes * 0.85 / response_bytes)
+                    current_batch = max(minimum_batch, min(count, scaled))
+            self._last_routing_batch_size = current_batch
+            if use_cache:
+                self._save_routing_topology_cache(
+                    topology_version,
+                    records,
+                    include_center=include_center,
+                )
+            graph = self._build_static_topology_graph(
+                records,
+                metadata,
+                cache_hit=False,
+                include_center=include_center,
+            )
+            graph.graph["routing_batch_size"] = current_batch
+            return graph
+
+        all_roads_res = self.query_road()
+        if all_roads_res.get("status") == "error":
+            raise RuntimeError(f"METS-R SIM rejected road query: {all_roads_res}")
+        road_ids = all_roads_res.get("roadIds") or []
+
+        road_records, metadata_response = self._query_road_records_adaptive(
+            road_ids,
+            batch_size=batch_size,
+        )
+        if not metadata_response:
+            metadata_response = all_roads_res
+        graph = nx.DiGraph()
+        downstream_by_road = {}
+        for road in road_records:
+            if not isinstance(road, dict):
+                continue
+            road_id = road.get("segmentId")
+            if road_id is None:
+                continue
+            road_id = str(road_id)
+            graph.add_node(road_id, **self._routing_node_attrs_from(road))
+            downstream_by_road[road_id] = self._routing_downstream_from(
+                road, default=[]
+            )
+        for road_id, downstream_ids in downstream_by_road.items():
+            edge_attrs = self._routing_edge_attrs_from(graph.nodes[road_id])
+            for downstream_id in downstream_ids or []:
+                graph.add_edge(road_id, downstream_id, **edge_attrs)
+
+        self._apply_routing_graph_metadata(graph, metadata_response)
+        graph.graph["snapshot_required"] = False
+        graph.graph["topology_only"] = False
+        graph.graph["routing_batch_size"] = getattr(
+            self, "_last_routing_batch_size", batch_size
+        )
+        return graph
+
+    def query_routing_graph_updates(self):
+        """Query road routing-metric deltas since the last full road snapshot.
+
+        The endpoint returns ``data`` records only for roads whose
+        routing metrics changed. If topology changed, the response sets
+        ``snapshotRequired`` and callers should rebuild with
+        :meth:`query_routing_graph`.
+        """
+        msg = {"messageType": "routingGraphUpdates"}
+        res = self.send_receive_msg(msg, ignore_heartbeats=True)
+        assert res["messageType"] == "routingGraphUpdates", res["messageType"]
+        return res
+
+    def update_routing_graph(
+            self,
+            graph,
+            update_response=None,
+            reload_on_snapshot_required=True,
+            batch_size=None):
+        """Apply ``routingGraphUpdates`` results to an existing graph.
+
+        Normal update responses are metric-only. When SIM reports
+        ``snapshotRequired``, the topology has changed and this method reloads a
+        full graph unless ``reload_on_snapshot_required`` is false.
+        """
+        if update_response is None:
+            update_response = self.query_routing_graph_updates()
+        if update_response.get("status") == "error":
+            raise RuntimeError(f"METS-R SIM rejected routingGraphUpdates: {update_response}")
+
+        if self._routing_truthy(update_response.get("snapshotRequired", False)):
+            if not reload_on_snapshot_required:
+                self._apply_routing_graph_metadata(graph, update_response)
+                raise RuntimeError("METS-R SIM requested a fresh routing graph snapshot")
+            return self.query_routing_graph(
+                batch_size=batch_size,
+                topology_only=bool(graph.graph.get("topology_only", False)),
+                include_center=bool(
+                    graph.graph.get("topology_includes_center", False)
+                ),
+                use_cache=True,
+            )
+
+        removed_ids = update_response.get("removed", []) or []
+        for road_id in removed_ids:
+            road_id = str(road_id)
+            if road_id in graph:
+                graph.remove_node(road_id)
+
+        for road in update_response.get("data", []):
+            if not isinstance(road, dict):
+                continue
+            road_id = road.get("segmentId")
+            if road_id is None:
+                continue
+            road_id = str(road_id)
+            status = str(road.get("status", "ok")).lower()
+            if status in {"error", "removed", "delete", "deleted"}:
+                if road_id in graph and status != "error":
+                    graph.remove_node(road_id)
+                continue
+
+            previous = graph.nodes[road_id] if road_id in graph else {}
+            graph.add_node(road_id, **self._routing_node_attrs_from(road, previous=previous))
+            edge_attrs = self._routing_edge_attrs_from(graph.nodes[road_id])
+            downstream_ids = self._routing_downstream_from(road, default=None)
+            if downstream_ids is not None:
+                graph.remove_edges_from(list(graph.out_edges(road_id)))
+                for downstream_id in downstream_ids:
+                    graph.add_edge(road_id, downstream_id, **edge_attrs)
+            else:
+                for _, downstream_id in list(graph.out_edges(road_id)):
+                    graph.edges[road_id, downstream_id].update(edge_attrs)
+
+        self._apply_routing_graph_metadata(graph, update_response)
+        return graph
+
+    # Live road records become graph nodes. Each outgoing edge carries the
+    # cost of traversing its source road.
     @staticmethod
     def _routing_truthy(value):
         if isinstance(value, str):
@@ -428,19 +714,7 @@ class QueryRoutingMixin:
             if response_key in response:
                 graph.graph[graph_key] = response[response_key]
 
-    def query_routing_graph_updates(self):
-        """Query road routing-metric deltas since the last full road snapshot.
-
-        The endpoint returns ``data`` records only for roads whose
-        routing metrics changed. If topology changed, the response sets
-        ``snapshotRequired`` and callers should rebuild with
-        :meth:`query_routing_graph`.
-        """
-        msg = {"messageType": "routingGraphUpdates"}
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "routingGraphUpdates", res["messageType"]
-        return res
-
+    # Batch sizes count roads, but the WebSocket limit applies to encoded bytes.
     def _routing_batch_settings(self, batch_size=None):
         if batch_size is None:
             batch_size = self._client_config_value("routing_graph_batch_size", 5000)
@@ -530,38 +804,7 @@ class QueryRoutingMixin:
         self._last_routing_batch_size = current_batch
         return records, metadata
 
-    def query_routing_topology(
-            self,
-            offset=0,
-            limit=None,
-            include_center=False,
-            compact=True):
-        """Query a page of static road topology from ``routingTopology``."""
-        msg = {
-            "messageType": "routingTopology",
-            "offset": max(0, int(offset)),
-            "includeCenter": bool(include_center),
-            "compact": bool(compact),
-        }
-        if limit is not None:
-            msg["limit"] = max(0, int(limit))
-        response = self.send_receive_msg(
-            msg,
-            ignore_heartbeats=True,
-            max_attempts=1,
-            return_errors=True,
-        )
-        if response.get("messageType") != "routingTopology":
-            raise RuntimeError(
-                "Expected routingTopology, received "
-                f"{response.get('messageType')}"
-            )
-        if response.get("status") != "ok":
-            raise RuntimeError(
-                f"METS-R SIM rejected routingTopology query: {response}"
-            )
-        return response
-
+    # Static topology can be shared across runs with the same network and schema.
     def _routing_topology_cache_key(self, topology_version, include_center=False):
         """Identify static topology by its network contents and schema version."""
         if topology_version is None:
@@ -854,242 +1097,4 @@ class QueryRoutingMixin:
         cache_key = self._routing_topology_cache_key(metadata.get("topologyVersion") or "", include_center)
         if cache_key is not None:
             graph.graph["network_sha256"] = cache_key[0]
-        return graph
-
-    def query_routing_graph(
-            self,
-            batch_size=None,
-            topology_only=False,
-            use_cache=True,
-            include_center=False):
-        """Build and return the road-level NetworkX routing graph.
-
-        The default batch comes from ``routing_graph_batch_size`` (5,000 when
-        unset) and shrinks automatically when responses approach the
-        WebSocket byte limit.
-
-        ``topology_only=True`` omits all live metrics and caches only road IDs,
-        downstream connections, lengths, and optional centers. Cache keys are
-        the network-file SHA-256, client schema version, and simulator
-        topology version. Full graphs expose the latest estimator fields as
-        travel_time_p90, travel_time_confidence,
-        travel_time_effective_sample_count, travel_time_sample_age_seconds,
-        travel_time_live_vehicle_count, travel_time_stopped_fraction,
-        travel_time_live_lower_bound, travel_time_live_mean_speed, and
-        travel_time_estimate_source on nodes and source-road edges.
-        """
-        batch_size, _, _ = self._routing_batch_settings(batch_size)
-        if topology_only:
-            probe = self.query_routing_topology(
-                offset=0,
-                limit=0,
-                include_center=include_center,
-                compact=True,
-            )
-            if include_center:
-                probe_schema = set(probe.get("schema") or [])
-                if not {"centerX", "centerY"}.issubset(probe_schema):
-                    raise RuntimeError(
-                        "METS-R SIM routingTopology response omitted requested centers"
-                    )
-            topology_version = probe.get("topologyVersion")
-            total = max(0, int(probe.get("total", 0)))
-            if use_cache:
-                cached = self._load_routing_topology_cache(
-                    topology_version,
-                    include_center=include_center,
-                    expected_count=total,
-                )
-                if cached is not None:
-                    return self._build_static_topology_graph(
-                        cached["records"],
-                        probe,
-                        cache_hit=True,
-                        include_center=include_center,
-                    )
-
-            requested_batch, minimum_batch, target_bytes = self._routing_batch_settings(
-                batch_size
-            )
-            offset = 0
-            current_batch = requested_batch
-            records = []
-            metadata = probe
-            correlation_failures = 0
-            while offset < total:
-                count = min(current_batch, total - offset)
-                try:
-                    response = self.query_routing_topology(
-                        offset=offset,
-                        limit=count,
-                        include_center=include_center,
-                        compact=True,
-                    )
-                except (RuntimeError, TimeoutError) as exc:
-                    if count <= minimum_batch or (
-                        isinstance(exc, RuntimeError) and not self._routing_response_size_error(exc)
-                    ):
-                        raise
-                    self._recover_routing_connection()
-                    current_batch = max(minimum_batch, count // 2)
-                    continue
-                try:
-                    response_offset = int(response.get("offset"))
-                    response_total = int(response.get("total"))
-                except (TypeError, ValueError):
-                    response_offset = -1
-                    response_total = -1
-                if response_offset != offset or response_total != total:
-                    correlation_failures += 1
-                    if correlation_failures > 1:
-                        raise RuntimeError(
-                            "METS-R SIM routingTopology page correlation failed: "
-                            f"requested offset/total {offset}/{total}, received "
-                            f"{response_offset}/{response_total}"
-                        )
-                    self._recover_routing_connection()
-                    continue
-                correlation_failures = 0
-                if str(response.get("topologyVersion")) != str(topology_version):
-                    raise RuntimeError(
-                        "METS-R SIM topology changed while its graph was being loaded"
-                    )
-                page_records = self._static_topology_records(
-                    response.get("data", []),
-                    schema=response.get("schema"),
-                )
-                records.extend(page_records)
-                received_count = int(response.get(
-                    "count", len(response.get("data", []))
-                ))
-                if received_count <= 0:
-                    raise RuntimeError(
-                        f"METS-R SIM returned an empty topology page at offset {offset}"
-                    )
-                if len(page_records) != received_count:
-                    raise RuntimeError(
-                        "METS-R SIM routingTopology count does not match "
-                        f"its data length at offset {offset}"
-                    )
-                offset += received_count
-                metadata = response
-                response_bytes = max(1, int(self._last_response_bytes))
-                if response_bytes > target_bytes and count > minimum_batch:
-                    scaled = int(count * target_bytes * 0.85 / response_bytes)
-                    current_batch = max(minimum_batch, min(count, scaled))
-            self._last_routing_batch_size = current_batch
-            if use_cache:
-                self._save_routing_topology_cache(
-                    topology_version,
-                    records,
-                    include_center=include_center,
-                )
-            graph = self._build_static_topology_graph(
-                records,
-                metadata,
-                cache_hit=False,
-                include_center=include_center,
-            )
-            graph.graph["routing_batch_size"] = current_batch
-            return graph
-
-        all_roads_res = self.query_road()
-        if all_roads_res.get("status") == "error":
-            raise RuntimeError(f"METS-R SIM rejected road query: {all_roads_res}")
-        road_ids = all_roads_res.get("roadIds") or []
-
-        road_records, metadata_response = self._query_road_records_adaptive(
-            road_ids,
-            batch_size=batch_size,
-        )
-        if not metadata_response:
-            metadata_response = all_roads_res
-        graph = nx.DiGraph()
-        downstream_by_road = {}
-        for road in road_records:
-            if not isinstance(road, dict):
-                continue
-            road_id = road.get("segmentId")
-            if road_id is None:
-                continue
-            road_id = str(road_id)
-            graph.add_node(road_id, **self._routing_node_attrs_from(road))
-            downstream_by_road[road_id] = self._routing_downstream_from(
-                road, default=[]
-            )
-        for road_id, downstream_ids in downstream_by_road.items():
-            edge_attrs = self._routing_edge_attrs_from(graph.nodes[road_id])
-            for downstream_id in downstream_ids or []:
-                graph.add_edge(road_id, downstream_id, **edge_attrs)
-
-        self._apply_routing_graph_metadata(graph, metadata_response)
-        graph.graph["snapshot_required"] = False
-        graph.graph["topology_only"] = False
-        graph.graph["routing_batch_size"] = getattr(
-            self, "_last_routing_batch_size", batch_size
-        )
-        return graph
-
-    def update_routing_graph(
-            self,
-            graph,
-            update_response=None,
-            reload_on_snapshot_required=True,
-            batch_size=None):
-        """Apply ``routingGraphUpdates`` results to an existing graph.
-
-        Normal update responses are metric-only. When SIM reports
-        ``snapshotRequired``, the topology has changed and this method reloads a
-        full graph unless ``reload_on_snapshot_required`` is false.
-        """
-        if update_response is None:
-            update_response = self.query_routing_graph_updates()
-        if update_response.get("status") == "error":
-            raise RuntimeError(f"METS-R SIM rejected routingGraphUpdates: {update_response}")
-
-        if self._routing_truthy(update_response.get("snapshotRequired", False)):
-            if not reload_on_snapshot_required:
-                self._apply_routing_graph_metadata(graph, update_response)
-                raise RuntimeError("METS-R SIM requested a fresh routing graph snapshot")
-            return self.query_routing_graph(
-                batch_size=batch_size,
-                topology_only=bool(graph.graph.get("topology_only", False)),
-                include_center=bool(
-                    graph.graph.get("topology_includes_center", False)
-                ),
-                use_cache=True,
-            )
-
-        removed_ids = update_response.get("removed", []) or []
-        for road_id in removed_ids:
-            road_id = str(road_id)
-            if road_id in graph:
-                graph.remove_node(road_id)
-
-        for road in update_response.get("data", []):
-            if not isinstance(road, dict):
-                continue
-            road_id = road.get("segmentId")
-            if road_id is None:
-                continue
-            road_id = str(road_id)
-            status = str(road.get("status", "ok")).lower()
-            if status in {"error", "removed", "delete", "deleted"}:
-                if road_id in graph and status != "error":
-                    graph.remove_node(road_id)
-                continue
-
-            previous = graph.nodes[road_id] if road_id in graph else {}
-            graph.add_node(road_id, **self._routing_node_attrs_from(road, previous=previous))
-            edge_attrs = self._routing_edge_attrs_from(graph.nodes[road_id])
-            downstream_ids = self._routing_downstream_from(road, default=None)
-            if downstream_ids is not None:
-                graph.remove_edges_from(list(graph.out_edges(road_id)))
-                for downstream_id in downstream_ids:
-                    graph.add_edge(road_id, downstream_id, **edge_attrs)
-            else:
-                for _, downstream_id in list(graph.out_edges(road_id)):
-                    graph.edges[road_id, downstream_id].update(edge_attrs)
-
-        self._apply_routing_graph_metadata(graph, update_response)
         return graph

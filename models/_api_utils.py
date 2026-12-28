@@ -16,6 +16,36 @@ def _batch_field_values(value, count, name, batch_name="vehID"):
     return [value] * count
 
 
+def _query_by_id(client, message_type, ids):
+    """Omit data for an index query. An explicit empty list is an empty batch."""
+    msg = {"messageType": message_type}
+    if ids is not None:
+        msg["data"] = list(ids) if isinstance(ids, list) else [ids]
+    res = client.send_receive_msg(msg, ignore_heartbeats=True)
+    assert res["messageType"] == message_type, res["messageType"]
+    return res
+
+
+def _zone_request_records(zone_ids, dest, num, max_waiting_time):
+    """Build the passenger records shared by the bus and taxi request queues."""
+    if not isinstance(zone_ids, list):
+        zone_ids = [zone_ids]
+    count = len(zone_ids)
+    destinations = dest if isinstance(dest, list) else [dest] * count
+    counts = num if isinstance(num, list) else [num] * count
+    waits = max_waiting_time if isinstance(max_waiting_time, list) else [max_waiting_time] * count
+    assert count == len(destinations) == len(counts) == len(waits), \
+        "zoneID, dest, num, and max_waiting_time must have the same length"
+
+    records = []
+    for origin, destination, passengers, wait in zip(zone_ids, destinations, counts, waits):
+        record = {"originZoneId": origin, "destinationZoneId": destination, "passengerCount": passengers}
+        if wait is not None:
+            record["maxWaitTicks"] = wait
+        records.append(record)
+    return records
+
+
 def _validate_pos_ref(value, count=None):
     """Validate a single reference or a parallel list for an explicit ID batch."""
     if count is not None and _is_sequence(value):

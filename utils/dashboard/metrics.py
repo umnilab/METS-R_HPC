@@ -13,6 +13,8 @@ import csv
 import math
 from pathlib import Path
 
+from utils.dashboard.fleet import _nonnegative
+
 
 def _response(value, label, *, data=False):
     if (not isinstance(value, dict) or value.get("status") == "error"
@@ -21,14 +23,6 @@ def _response(value, label, *, data=False):
     if data and not isinstance(value.get("data"), list):
         raise ValueError(f"{label} query did not return records")
     return value
-
-
-def _nonnegative(value, label, *, integer=False):
-    if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or value < 0
-            or (integer and int(value) != value)):
-        raise ValueError(f"Missing or invalid {label}")
-    return int(value) if integer else float(value)
 
 
 class NetworkMetricsSampler:

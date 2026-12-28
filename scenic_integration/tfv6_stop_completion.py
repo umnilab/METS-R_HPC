@@ -10,10 +10,11 @@ import functools
 import math
 import os
 
+from .lifecycle import _MISSING, _restore_member
+
 
 MODE_ENV = "METSR_TFV6_STOP_COMPLETION"
 MODES = ("native", "bumper_completion")
-_MISSING = object()
 _MARKER = "_metsr_stop_completion_restore"
 _STATIONARY_MPS = .05
 _REARM_MOVING_MPS = .1
@@ -29,14 +30,6 @@ def _number(value):
         return number if math.isfinite(number) else None
     except (TypeError, ValueError, OverflowError):
         return None
-
-
-def _restore_member(owner, name, own_value, wrapper):
-    if getattr(owner, name, None) is wrapper:
-        if own_value is _MISSING:
-            delattr(owner, name)
-        else:
-            setattr(owner, name, own_value)
 
 
 def install_tfv6_stop_completion(pcla, contract, *, mode=None):

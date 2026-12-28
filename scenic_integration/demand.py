@@ -261,5 +261,4 @@ def sampled_spawn_road(simulation, network, allowed_region, road_ids=()):
         raise ValueError("Spawn network or origins changed; prepare spawn roads again")
     if not sampler.roads:
         raise RejectionException("No eligible road area in the traffic spawn region")
-    simulation._traffic_road_sampler = (network, plan, sampler)
     return sampler.sample()

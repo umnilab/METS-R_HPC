@@ -12,6 +12,39 @@ import time
 from utils.configuration import _read_property_values
 
 
+def latest_trajectory_output_dir_from_config(
+        config,
+        sim_index=0,
+        trajectory_output_dir=None,
+        prefer_binary=True,
+        wait_seconds=0,
+        output_root="output"):
+    """Find the newest recording for one run, waiting for output if requested."""
+    sim_folder = _simulation_folder_from_config(
+        config,
+        sim_index=sim_index,
+        output_root=output_root,
+    )
+    if trajectory_output_dir is not None:
+        roots = [_resolve_trajectory_root(sim_folder, trajectory_output_dir)]
+    else:
+        roots = _configured_trajectory_roots(sim_folder)
+
+    deadline = time.time() + max(0, float(wait_seconds or 0))
+    while True:
+        for root in roots:
+            latest_directory = _latest_trajectory_directory(root, prefer_binary=prefer_binary)
+            if latest_directory is not None:
+                return latest_directory
+
+        if time.time() >= deadline:
+            break
+        time.sleep(0.5)
+
+    roots_text = ", ".join(str(root) for root in roots if root)
+    raise FileNotFoundError("No trajectory output directory found under " + roots_text)
+
+
 def _simulation_folder_from_config(config, sim_index=0, output_root="output"):
     sim_dirs = getattr(config, "sim_dirs", None)
     if sim_dirs:
@@ -47,6 +80,8 @@ def _simulation_folder_from_config(config, sim_index=0, output_root="output"):
                 if _latest_trajectory_directory(root, prefer_binary=False) is not None:
                     return sim_dir_candidate
 
+    # A config loaded from disk may lack the directories assigned at launch.
+    # Match the run name and seed before choosing the newest directory.
     run_name = getattr(config, "name", None)
     if not run_name:
         raise ValueError(
@@ -82,47 +117,6 @@ def _simulation_folder_from_config(config, sim_index=0, output_root="output"):
     return max(candidates, key=os.path.getmtime)
 
 
-def latest_trajectory_output_dir_from_config(
-        config,
-        sim_index=0,
-        trajectory_output_dir=None,
-        prefer_binary=True,
-        wait_seconds=0,
-        output_root="output"):
-    sim_folder = _simulation_folder_from_config(
-        config,
-        sim_index=sim_index,
-        output_root=output_root,
-    )
-    if trajectory_output_dir is not None:
-        roots = [_resolve_trajectory_root(sim_folder, trajectory_output_dir)]
-    else:
-        roots = _configured_trajectory_roots(sim_folder)
-
-    deadline = time.time() + max(0, float(wait_seconds or 0))
-    while True:
-        for root in roots:
-            latest_directory = _latest_trajectory_directory(root, prefer_binary=prefer_binary)
-            if latest_directory is not None:
-                return latest_directory
-
-        if time.time() >= deadline:
-            break
-        time.sleep(0.5)
-
-    roots_text = ", ".join(str(root) for root in roots if root)
-    raise FileNotFoundError("No trajectory output directory found under " + roots_text)
-
-
-def _read_trajectory_manifest(directory):
-    manifest_path = os.path.join(directory, "manifest.json")
-    try:
-        with open(manifest_path, "r") as manifest_file:
-            return json.load(manifest_file)
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
 def _resolve_trajectory_root(sim_folder, configured_path):
     if not configured_path:
         return None
@@ -144,6 +138,15 @@ def _configured_trajectory_roots(sim_folder):
     if default_root not in roots:
         roots.append(default_root)
     return roots
+
+
+def _read_trajectory_manifest(directory):
+    manifest_path = os.path.join(directory, "manifest.json")
+    try:
+        with open(manifest_path, "r") as manifest_file:
+            return json.load(manifest_file)
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def _trajectory_format_score(directory):

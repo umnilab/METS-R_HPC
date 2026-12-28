@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 import numpy as np
 
+from ..sensors import camera_direction
 from .geometry import _distance
 from .targets import StopSignCandidate, StopSignPatchSettings
 from .stand_rendering import apply_board_bgra, board_geometry, project_board
@@ -70,16 +71,7 @@ class StopSignColorPatchTap:
         reference_labels = {}
         for index, (sensor_id, spec) in enumerate(self._specs.items()):
             yaw = float(spec.get("yaw", 0.0) or 0.0)
-            if abs(abs(yaw) - 180.0) <= 30.0:
-                direction = "Rear"
-            elif abs(yaw) > 90.0:
-                direction = "Rear left" if yaw < 0 else "Rear right"
-            elif yaw < -8.0:
-                direction = "Front left"
-            elif yaw > 8.0:
-                direction = "Front right"
-            else:
-                direction = "Front center"
+            direction = camera_direction(yaw)
             label = f"AV agent {direction} | {spec.get('id', f'camera_{index + 1}')} | yaw {yaw:g} deg"
             self._labels[sensor_id] = f"{phase} | {label}"
             if enabled:
@@ -87,9 +79,6 @@ class StopSignColorPatchTap:
         self._labels.update(reference_labels)
         self._interface = interface
         self._original_update = interface.update_sensor
-        self._ego_actor = ego_actor
-        self._candidate = candidate
-        self._enabled = enabled
         self._args = args
         self._board_geometry = (
             board_geometry(candidate, ego_actor, args.attack_roi_scale) if enabled else None
@@ -118,7 +107,8 @@ class StopSignColorPatchTap:
             if sensor_id in self._specs:
                 array = np.asarray(data)
                 if array.ndim == 3 and array.shape[2] >= 3:
-                    original_rgb = array[:, :, :3][:, :, ::-1].copy()
+                    if enabled:
+                        original_rgb = array[:, :, :3][:, :, ::-1].copy()
                     distance = _distance(ego_actor.get_location(), candidate.route_location)
                     self.last_target_distance_m = distance
                     self.minimum_target_distance_m = min(

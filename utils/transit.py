@@ -144,6 +144,7 @@ class TransitService:
         self.refresh_interval_seconds = finite(refresh_interval_seconds, "refresh_interval_seconds")
         if self.refresh_interval_seconds < self.step_size:
             raise ValueError("Refresh interval must be at least one simulator tick")
+        # step() may call dispatch() while it holds the service lock.
         self.lock = threading.RLock()
         self.mode = "live" if client is not None else "preview"
         if network_file and Path(network_file).is_file():
@@ -160,23 +161,28 @@ class TransitService:
         stop_roads = [road for road in self.roads if road["stop_eligible"]]
         if not stop_roads:
             raise ValueError("No roads have both incoming and outgoing connections for transit stops.")
+
+        # Demand starts at zero elapsed seconds even if the simulator has already advanced.
         self.tick = int(getattr(client, "current_tick", 0) or 0)
         self.start_tick = self.tick
         self.deployed = False
         self.deployment_started = False
-        self.selected_vehicle = None
+
         self.generated_passengers = 0
         self.generated_requests = 0
-        self.history = []
         self._request_modes = {}
-        self._warnings = []
         self._uniform_due = 0.0
         self._uniform_batches = 0
         self._event_index = 0
         self._demand_started = False
+
+        self.selected_vehicle = None
+        self.history = []
+        self._warnings = []
         self._latest = None
         self._baseline = {}
-        # A small editable starter route; users choose real stop roads on the map.
+
+        # Seed an editable starter route from roads eligible for stops.
         chosen = [stop_roads[round(i * (len(stop_roads) - 1) / 3)] for i in range(4)]
         # Prefer a real connected chain over roads scattered over the whole city.
         for start in stop_roads:
@@ -441,75 +447,6 @@ class TransitService:
             self.deployed = True
             return self.snapshot()
 
-    def _inject(self, event):
-        stops = {s["id"]: s for s in self.stops}
-        origin, destination = stops[event["origin"]], stops[event["destination"]]
-        passengers = event["passengers"]
-        parties = [passengers]
-        if event["mode"] == "taxi":
-            # METS-R refuses to dispatch a taxi to a party which does not fit in it.
-            parties = [min(TAXI_CAPACITY, passengers - start) for start in range(0, passengers, TAXI_CAPACITY)]
-        if self.client:
-            wait = max(1, round(self.demand["max_wait_seconds"] / self.step_size))
-            add_requests = self.client.add_bus_requests if event["mode"] == "bus" else self.client.add_taxi_requests
-            for party in parties:
-                response = checked(add_requests(origin["zone_id"], destination["zone_id"],
-                                                party, max_waiting_time=wait))
-                for record in records(response):
-                    if "requestId" in record:
-                        self._request_modes[record["requestId"]] = event["mode"]
-        else:
-            origin["waiting"] += passengers
-            if event["mode"] == "bus":
-                origin["bus_waiting"] = origin.get("bus_waiting", 0) + passengers
-        self.generated_passengers += passengers
-        self.generated_requests += len(parties)
-
-    def _inject_due(self):
-        if self.demand["mode"] == "events":
-            events = self.demand["events"]
-            while self._event_index < len(events) and events[self._event_index]["time_seconds"] <= self.elapsed + 1e-8:
-                event = events[self._event_index]
-                # Advance cursor before mutation so an uncertain failure cannot duplicate demand.
-                self._event_index += 1
-                self._inject(event)
-        elif self._uniform_due <= self.elapsed + 1e-8:
-            self._uniform_due += self.demand["interval_seconds"]
-            self._uniform_batches += 1
-            pairs = list(self._bus_pairs())
-            for mode in ("bus", "taxi"):
-                expected = self.demand[f"{mode}_passengers_per_od"]
-                whole = math.floor(expected)
-                fraction = expected - whole
-                mode_pairs = pairs if mode == "bus" else [(a["id"], b["id"], None) for a in self.stops for b in self.stops if a != b]
-                if expected:
-                    for origin, destination, _ in mode_pairs:
-                        # Stochastic rounding with one uniform draw per pair:
-                        # 0.25 -> 0/1 passengers; 1.25 -> 1/2. Integer demand
-                        # preserves the existing one-request/party behavior.
-                        count = whole + int(fraction > 0 and self._demand_rng.random() < fraction)
-                        if count:
-                            self._inject({"origin": origin, "destination": destination,
-                                          "mode": mode, "passengers": count})
-
-    def dispatch(self):
-        """Greedy available-taxi dispatch of this demo's pending taxi requests."""
-        with self.lock:
-            if not self.client:
-                return self.state()
-            available = records(self.client.query_available_taxis())
-            pending = [r for r in records(self.client.query_pending_requests())
-                       if self._request_modes.get(r.get("requestId")) == "taxi"]
-            for request in pending:
-                if not available:
-                    break
-                origin = request.get("originZoneId", request.get("zoneId"))
-                # Prefer same-zone vehicles, then let SIM validate the next available taxi.
-                index = next((i for i, taxi in enumerate(available) if taxi.get("zoneId") == origin), 0)
-                taxi = available.pop(index)
-                checked(self.client.dispatch_taxi(taxi["taxiId"], request["requestId"], origin_zone_id=origin))
-            return self.state()
-
     def step(self, seconds=None, auto_dispatch=True):
         with self.lock:
             if not self.deployed:
@@ -538,6 +475,75 @@ class TransitService:
                     self.client.tick(chunk)
                 self.tick = int(self.client.current_tick) if self.client else self.tick + chunk
                 self.snapshot()
+            return self.state()
+
+    def _inject_due(self):
+        if self.demand["mode"] == "events":
+            events = self.demand["events"]
+            while self._event_index < len(events) and events[self._event_index]["time_seconds"] <= self.elapsed + 1e-8:
+                event = events[self._event_index]
+                # Advance cursor before mutation so an uncertain failure cannot duplicate demand.
+                self._event_index += 1
+                self._inject(event)
+        elif self._uniform_due <= self.elapsed + 1e-8:
+            self._uniform_due += self.demand["interval_seconds"]
+            self._uniform_batches += 1
+            pairs = list(self._bus_pairs())
+            for mode in ("bus", "taxi"):
+                expected = self.demand[f"{mode}_passengers_per_od"]
+                whole = math.floor(expected)
+                fraction = expected - whole
+                mode_pairs = pairs if mode == "bus" else [(a["id"], b["id"], None) for a in self.stops for b in self.stops if a != b]
+                if expected:
+                    for origin, destination, _ in mode_pairs:
+                        # Stochastic rounding with one uniform draw per pair:
+                        # 0.25 -> 0/1 passengers; 1.25 -> 1/2. Integer demand
+                        # preserves the existing one-request/party behavior.
+                        count = whole + int(fraction > 0 and self._demand_rng.random() < fraction)
+                        if count:
+                            self._inject({"origin": origin, "destination": destination,
+                                          "mode": mode, "passengers": count})
+
+    def _inject(self, event):
+        stops = {s["id"]: s for s in self.stops}
+        origin, destination = stops[event["origin"]], stops[event["destination"]]
+        passengers = event["passengers"]
+        parties = [passengers]
+        if event["mode"] == "taxi":
+            # METS-R refuses to dispatch a taxi to a party which does not fit in it.
+            parties = [min(TAXI_CAPACITY, passengers - start) for start in range(0, passengers, TAXI_CAPACITY)]
+        if self.client:
+            wait = max(1, round(self.demand["max_wait_seconds"] / self.step_size))
+            add_requests = self.client.add_bus_requests if event["mode"] == "bus" else self.client.add_taxi_requests
+            for party in parties:
+                response = checked(add_requests(origin["zone_id"], destination["zone_id"],
+                                                party, max_waiting_time=wait))
+                for record in records(response):
+                    if "requestId" in record:
+                        self._request_modes[record["requestId"]] = event["mode"]
+        else:
+            origin["waiting"] += passengers
+            if event["mode"] == "bus":
+                origin["bus_waiting"] = origin.get("bus_waiting", 0) + passengers
+        self.generated_passengers += passengers
+        self.generated_requests += len(parties)
+
+    def dispatch(self):
+        """Greedy available-taxi dispatch of this demo's pending taxi requests."""
+        with self.lock:
+            if not self.client:
+                return self.state()
+            available = records(self.client.query_available_taxis())
+            pending = [r for r in records(self.client.query_pending_requests())
+                       if self._request_modes.get(r.get("requestId")) == "taxi"]
+            for request in pending:
+                if not available:
+                    break
+                origin = request.get("originZoneId", request.get("zoneId"))
+                # Prefer same-zone vehicles, then let SIM validate the next available taxi.
+                index = next((i for i, taxi in enumerate(available) if taxi.get("zoneId") == origin), 0)
+                taxi = available.pop(index)
+                checked(self.client.dispatch_taxi(taxi["taxiId"], request["requestId"], origin_zone_id=origin))
             return self.state()
 
     def snapshot(self):

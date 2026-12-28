@@ -42,9 +42,9 @@ from scenic_integration.impromptu_vla import (  # noqa: E402
 from demo.scenic_dashboard.support.agent_catalog import (  # noqa: E402
     camera_compatibility_error, control_profile, pcla_catalog, unsupported_agent_error,
 )
+from utils.dashboard.traffic import TRAFFIC_PATTERNS  # noqa: E402
 from utils.dashboard.v2x import V2X_BACKENDS  # noqa: E402
 
-TRAFFIC_PATTERNS = ("to_city_center", "from_city_center", "uniform")
 DASHBOARD_PANEL_KEYS = ("live_analysis", "network_traffic", "live_v2x")
 WEATHER_PRESETS = (
     "ClearNoon", "CloudyNoon", "WetNoon", "WetCloudyNoon", "SoftRainNoon",

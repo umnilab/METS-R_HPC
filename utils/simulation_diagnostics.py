@@ -107,9 +107,9 @@ def read_simulator_startup_timings(sim_folder):
             fleet_end_ms = None
         elif build_ms is not None and "VehicleContext creation" in line:
             vehicle_ms = relative_ms
-        elif vehicle_ms is not None and "Total EV taxis generated" in line:
-            fleet_end_ms = relative_ms
-        elif vehicle_ms is not None and "Total EV buses generated" in line:
+        elif vehicle_ms is not None and (
+            "Total EV taxis generated" in line or "Total EV buses generated" in line
+        ):
             fleet_end_ms = relative_ms
 
     if build_ms is not None and vehicle_ms is not None and vehicle_ms >= build_ms:

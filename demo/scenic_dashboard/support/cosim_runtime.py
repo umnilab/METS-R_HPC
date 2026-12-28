@@ -292,7 +292,7 @@ class ScenicDashboard(pcla_dashboard.PCLADashboard):
             "'Dashboard state unavailable: ' + String(error);\n"
             "        console.debug('Scenic dashboard refresh failed', error);",
         )
-        page = page.replace(
+        return page.replace(
             "valueNode.textContent = value === null || value === '' ? '—' : String(value);",
             """const raw = value == null || value === '' ? '—' : String(value);
         // Integer strings include actor IDs larger than JavaScript's safe integer range.
@@ -301,7 +301,6 @@ class ScenicDashboard(pcla_dashboard.PCLADashboard):
           ? Number(value).toFixed(2).replace(/\\.?0+$/, '') : raw;
         valueNode.title = raw;""",
         )
-        return page
 
     def _external_state(self) -> Dict[str, Any]:
         state = super()._external_state()
@@ -332,6 +331,15 @@ class RunStats(StopSignObservation):
     @property
     def congestion_score_s(self) -> float:
         return self.network_delay_s + self.queue_vehicle_s
+
+
+def _destroy_sensor(target: Any) -> None:
+    """CARLA may have already removed the sensor during actor teardown."""
+    try:
+        if target is not None and getattr(target, "is_alive", True):
+            target.destroy()
+    except Exception:
+        pass
 
 
 class RunRuntime(StopSignControllerRuntime):
@@ -371,17 +379,10 @@ class RunRuntime(StopSignControllerRuntime):
 
     def _update_camera(self, actor: Any) -> None:
         if self.panel is None:
-            def destroy(target: Any) -> None:
-                try:
-                    if target is not None and getattr(target, "is_alive", True):
-                        target.destroy()
-                except Exception:
-                    pass
-
             self.panel = CarlaSensorPanel(
                 self.simulation.carla_world,
                 self._carla_module(),
-                destroy,
+                _destroy_sensor,
                 vehicle_camera_enabled=False,
                 lidar_enabled=False,
             )

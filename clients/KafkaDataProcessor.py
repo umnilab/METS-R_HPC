@@ -1,4 +1,4 @@
-# Kafka consumer for METS-R sensor data streams.
+"""Consume Kafka sensor records and normalize probe and safety messages."""
 
 import hashlib
 import json
@@ -6,19 +6,12 @@ import math
 import time
 from collections.abc import Mapping
 
-from utils.configuration import config_value
-
-
-DEFAULT_BOOTSTRAP_SERVERS = "localhost:29092"
-DEFAULT_TOPICS = (
-    "link_tt",
-    "link_energy",
-    "bsm",
-    "v2x_tx_bsm",
-    "v2x_rx_bsm",
-    "v2x_link_metrics",
-    "v2x_attack_events",
+from utils.configuration import (
+    DEFAULT_KAFKA_BOOTSTRAP_SERVERS as DEFAULT_BOOTSTRAP_SERVERS,
+    DEFAULT_KAFKA_TOPICS as DEFAULT_TOPICS,
+    config_value,
 )
+
 
 SENSOR_TYPE_NAMES = {
     0: "dsrc",
@@ -26,6 +19,7 @@ SENSOR_TYPE_NAMES = {
     2: "mobile_device",
 }
 
+# Each field reserves its own integer for missing data. Check it before scaling.
 BSM_LATITUDE_UNAVAILABLE = 900000001
 BSM_LONGITUDE_UNAVAILABLE = 1800000001
 BSM_ELEVATION_UNAVAILABLE = -4096
@@ -55,6 +49,7 @@ DEFAULT_BSM_BRAKES = {
     "brakeBoost": "unavailable",
     "auxBrakes": "unavailable",
 }
+
 
 def _as_topics(topics):
     if topics is None:
@@ -129,6 +124,56 @@ def _clamp_int(value, minimum, maximum, unavailable=None):
     return max(minimum, min(maximum, number))
 
 
+def get_bsm_core_data(record):
+    """Return BSM core fields from a flat or layered sensor record."""
+    if not isinstance(record, Mapping):
+        return {}
+    messaging = _as_mapping(record.get("messaging_layer"))
+    return _as_mapping(
+        _first_present(
+            record.get("coreData"),
+            record.get("BSMcoreData"),
+            record.get("core_data"),
+            messaging.get("coreData"),
+            messaging.get("BSMcoreData"),
+            messaging.get("core_data"),
+        )
+    )
+
+
+def _e7_to_degrees(value, unavailable):
+    encoded = _to_int(value)
+    if encoded is None or encoded == unavailable:
+        return None
+    return encoded / 10_000_000.0
+
+
+def bsm_core_latitude_degrees(record):
+    return _e7_to_degrees(get_bsm_core_data(record).get("lat"), BSM_LATITUDE_UNAVAILABLE)
+
+
+def bsm_core_longitude_degrees(record):
+    return _e7_to_degrees(get_bsm_core_data(record).get("long"), BSM_LONGITUDE_UNAVAILABLE)
+
+
+def bsm_core_speed_mps(record):
+    core_data = get_bsm_core_data(record)
+    speed = _to_int(core_data.get("speed"))
+    if speed is None or speed == BSM_SPEED_UNAVAILABLE:
+        return None
+    return speed * 0.02
+
+
+def bsm_core_heading_degrees(record):
+    core_data = get_bsm_core_data(record)
+    heading = _to_int(core_data.get("heading"))
+    if heading is None or heading == BSM_HEADING_UNAVAILABLE:
+        return None
+    return heading * 0.0125
+
+
+# Encode physical measurements for build_bsm_core_data. Already encoded
+# fields have priority when a record contains both representations.
 def _temporary_id(value):
     if isinstance(value, bytes):
         return value[:4].hex().ljust(8, "0")
@@ -142,6 +187,15 @@ def _temporary_id(value):
         if 0 < len(hex_text) <= 8 and all(char in "0123456789abcdefABCDEF" for char in hex_text):
             return hex_text.lower().zfill(8)
         return hashlib.blake2s(text.encode("utf-8"), digest_size=4).hexdigest()
+
+
+def _sec_mark(value):
+    number = _to_float(value)
+    if number is None:
+        return 65535
+    if number > 65535:
+        number %= 60000
+    return max(0, min(65535, int(round(number))))
 
 
 def _to_e7(value, minimum, maximum, unavailable, encoded=False):
@@ -175,13 +229,6 @@ def _select_e7(convert, core_value, encoded_values, degree_values):
     return convert(_first_present(*degree_values))
 
 
-def _e7_to_degrees(value, unavailable):
-    encoded = _to_int(value)
-    if encoded is None or encoded == unavailable:
-        return None
-    return encoded / 10_000_000.0
-
-
 def _elevation_to_dm(value, encoded=False):
     number = _to_float(value)
     if number is None:
@@ -198,36 +245,12 @@ def _speed_mps_to_bsm(value):
     return max(0, min(8190, int(round(number / 0.02))))
 
 
-def bsm_core_speed_mps(record):
-    core_data = get_bsm_core_data(record)
-    speed = _to_int(core_data.get("speed"))
-    if speed is None or speed == BSM_SPEED_UNAVAILABLE:
-        return None
-    return speed * 0.02
-
-
 def _heading_deg_to_bsm(value):
     number = _to_float(value)
     if number is None:
         return BSM_HEADING_UNAVAILABLE
     encoded = int(round((number % 360.0) / 0.0125))
     return 0 if encoded >= BSM_HEADING_UNAVAILABLE else encoded
-
-
-def bsm_core_heading_degrees(record):
-    core_data = get_bsm_core_data(record)
-    heading = _to_int(core_data.get("heading"))
-    if heading is None or heading == BSM_HEADING_UNAVAILABLE:
-        return None
-    return heading * 0.0125
-
-
-def bsm_core_latitude_degrees(record):
-    return _e7_to_degrees(get_bsm_core_data(record).get("lat"), BSM_LATITUDE_UNAVAILABLE)
-
-
-def bsm_core_longitude_degrees(record):
-    return _e7_to_degrees(get_bsm_core_data(record).get("long"), BSM_LONGITUDE_UNAVAILABLE)
 
 
 def _acceleration_to_bsm(value):
@@ -351,32 +374,6 @@ def _bsm_transmission(record, core_data):
     if speed is None:
         return "unavailable"
     return "forwardGears" if speed > 0.05 else "park"
-
-
-def get_bsm_core_data(record):
-    """Return BSM core fields from a flat or layered sensor record."""
-    if not isinstance(record, Mapping):
-        return {}
-    messaging = _as_mapping(record.get("messaging_layer"))
-    return _as_mapping(
-        _first_present(
-            record.get("coreData"),
-            record.get("BSMcoreData"),
-            record.get("core_data"),
-            messaging.get("coreData"),
-            messaging.get("BSMcoreData"),
-            messaging.get("core_data"),
-        )
-    )
-
-
-def _sec_mark(value):
-    number = _to_float(value)
-    if number is None:
-        return 65535
-    if number > 65535:
-        number %= 60000
-    return max(0, min(65535, int(round(number))))
 
 
 def build_bsm_core_data(record):
@@ -615,6 +612,7 @@ def _normalize_probe(record, travel_time):
         _setdefault_if_present(record, "energy_consumed", record.get("link_energy"))
     _setdefault_if_present(record, "timestamp", record.get("utc_time"))
 
+
 def _normalize_bsm(record, v2x=False):
     if v2x:
         _setdefault_if_present(record, "sender_id", record.get("vehicle_id", record.get("vid")))
@@ -680,24 +678,10 @@ def _normalize_bsm(record, v2x=False):
 class KafkaDataProcessor:
     def __init__(self, config=None, topics=None, bootstrap_servers=None):
         self.config = config
-        configured_topics = config_value(
-            config,
-            "kafka_topics",
-            DEFAULT_TOPICS,
-        )
-        configured_bootstrap = config_value(
-            config,
-            "kafka_bootstrap_servers",
-            DEFAULT_BOOTSTRAP_SERVERS,
-        )
-        self.topics = _as_topics(
-            topics
-            if topics is not None
-            else configured_topics
-        )
-        self.bootstrap_servers = (
-            bootstrap_servers
-            or configured_bootstrap
+        configured_topics = config_value(config, "kafka_topics", DEFAULT_TOPICS)
+        self.topics = _as_topics(topics if topics is not None else configured_topics)
+        self.bootstrap_servers = bootstrap_servers or config_value(
+            config, "kafka_bootstrap_servers", DEFAULT_BOOTSTRAP_SERVERS
         )
         self.poll_timeout_ms = int(config_value(config, "kafka_poll_timeout_ms", 5))
         self.normalize = bool(config_value(config, "kafka_normalize_records", True))
@@ -784,6 +768,7 @@ class KafkaDataProcessor:
         def excluded(partitions):
             return [item for item in partitions if _canonical_topic(item.topic) not in selected_topics]
 
+        # Pause before polling so a topic-specific read preserves the other offsets.
         paused = excluded(self.consumer.assignment())
         self.consumer.pause(*paused)
         try:

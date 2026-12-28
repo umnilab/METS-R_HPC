@@ -32,9 +32,8 @@ _ROOT = Path(__file__).resolve().parents[3]
 _TEMPLATE = _ROOT / "configs/scenic_config" / "scenarios" / "traffic_template.scenic"
 
 
-def _panel_enabled(owner, key):
-    panels = getattr(owner, "panels", None)
-    return True if panels is None else panels.enabled(key)
+class Cancelled(Exception):
+    """Cooperative cancellation requested by the dashboard."""
 
 
 @dataclass(frozen=True)
@@ -258,10 +257,6 @@ def _arguments(config: Mapping[str, Any], session_dir: Path) -> SimpleNamespace:
     return SimpleNamespace(**args)
 
 
-class Cancelled(Exception):
-    """Cooperative cancellation requested by the dashboard."""
-
-
 def _error_message(error: BaseException) -> str:
     """Keep RPC causes and native METS-R errors hidden by generic wrappers."""
     messages = []
@@ -403,6 +398,11 @@ def probe_carla_connection(config, carla_module, detect_windows_host, *, log=pri
         server_version=version, current_map=current_map, town_map=canonical_map,
         used_wsl_fallback=host != requested_host,
     )
+
+
+def _panel_enabled(owner, key):
+    panels = getattr(owner, "panels", None)
+    return True if panels is None else panels.enabled(key)
 
 
 def _runtime_types(cosim_runtime: Any):
@@ -568,31 +568,38 @@ def _runtime_types(cosim_runtime: Any):
             self._owns_tap = False
             self._last_progress_time = 0.0
             self.performance = RunPerformance()
+
             self.patch_requested = (spec.attack_enabled and spec.security_scenario == "stop_sign_patch"
                                     and args.stop_sign_patch_enabled)
             self.initial_actor_pose = None
             self.agent_compatibility = {}
             self.agent_input_contract = {}
             self.test_events = {}
+
+            # configure_artifacts supplies the output path once this trial starts.
+            self.run_base = None
             self.recorder = None
             self.driving_diagnostics = None
             self.v2x_collector = None
             self._v2x_failed = False
-            self.run_base = None
+
             self.panels = getattr(args, "panel_visibility", None)
             if self.panels is None:
                 self.panels = PanelVisibility(getattr(args, "session_dir", "."), getattr(args, "dashboard", {}),
                                               disabled=not getattr(args, "live_visuals", True))
+
+            # Display sampling and trial scoring use separate clocks.
             from utils.dashboard.metrics import NetworkMetricsSampler
             self.network_metrics = NetworkMetricsSampler()
+            self._metrics_every = getattr(args, "network_metrics_every",
+                                          max(1, math.ceil(5.0 / float(args.timestep))))
+
             self.trial_metrics = TrialMetrics(args.free_flow_speed_mps)
             self._trial_metrics_finalized = False
             self._trial_network_time = None
             self._trial_network_snapshot = None
             self._trial_network_error = None
             self._trial_network_records = None
-            self._metrics_every = getattr(args, "network_metrics_every",
-                                          max(1, math.ceil(5.0 / float(args.timestep))))
 
         def configure_artifacts(self, run_base, v2x_collector=None):
             self.run_base = Path(run_base)
@@ -768,14 +775,8 @@ def _runtime_types(cosim_runtime: Any):
             preview = (getattr(getattr(self, "args", None), "camera_hz", None) is not None
                        and getattr(self, "recorder", None) is None)
             if self.panel is None:
-                def destroy(target):
-                    try:
-                        if target is not None and getattr(target, "is_alive", True):
-                            target.destroy()
-                    except Exception:
-                        pass
                 self.panel = cosim_runtime.CarlaSensorPanel(
-                    self.simulation.carla_world, self._carla_module(), destroy,
+                    self.simulation.carla_world, self._carla_module(), cosim_runtime._destroy_sensor,
                     vehicle_camera_enabled=(self.tap is None or not self.tap.camera_specs),
                     lidar_enabled=False,
                     camera_sensor_tick=observer_camera_interval(self.args),

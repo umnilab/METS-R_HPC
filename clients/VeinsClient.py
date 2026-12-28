@@ -29,6 +29,14 @@ PROTOCOL_NAME = "metsr-veins-jsonl"
 PROTOCOL_VERSION = 1
 
 
+class VeinsConnectionError(RuntimeError):
+    """Raised when the VEINS sidecar process cannot be reached."""
+
+
+class VeinsProtocolError(RuntimeError):
+    """Raised when the VEINS sidecar returns a malformed response."""
+
+
 def _clean_record(record):
     return {key: value for key, value in record.items() if value is not None}
 
@@ -39,14 +47,6 @@ def _first_present(record, *keys, default=None):
         if value is not None:
             return value
     return default
-
-
-class VeinsConnectionError(RuntimeError):
-    """Raised when the VEINS sidecar process cannot be reached."""
-
-
-class VeinsProtocolError(RuntimeError):
-    """Raised when the VEINS sidecar returns a malformed response."""
 
 
 def build_mobility_records(vehicle_records, private_veh=False, sensor_type=None):
@@ -214,6 +214,7 @@ class VeinsClient:
         self.verbose = bool(
             config_value(config, "verbose", False) if verbose is None else verbose
         )
+
         if hasattr(j2735_codec, "encode_message"):
             self.j2735_codec = j2735_codec
         else:
@@ -240,6 +241,8 @@ class VeinsClient:
             if decode_j2735 is None
             else bool(decode_j2735)
         )
+
+        # A failed exchange can drop the socket while the sidecar keeps running.
         self.process = None
         self._process_group = None
         self.socket = None
@@ -316,6 +319,36 @@ class VeinsClient:
         raise VeinsConnectionError(
             f"Could not connect to VEINS sidecar at {self.host}:{self.port}"
         ) from last_error
+
+    def close(self, close_process=True):
+        """Release the connection and optionally stop the local sidecar."""
+        if self.reader is not None:
+            try:
+                self.reader.close()
+            except OSError:
+                pass
+            self.reader = None
+        if self.socket is not None:
+            try:
+                self.socket.close()
+            except OSError:
+                pass
+            self.socket = None
+        if close_process and self.process is not None:
+            atexit.unregister(self.close)
+            try:
+                if self._process_group is None:
+                    self.process.terminate()
+                elif os.name == "posix":
+                    os.killpg(self._process_group, signal.SIGTERM)
+                elif self.process.poll() is None:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(self._process_group), "/T", "/F"],
+                        capture_output=True, check=False,
+                    )
+            except OSError:
+                pass
+            self.process = self._process_group = None
 
     def hello(self):
         return self.request(
@@ -413,6 +446,54 @@ class VeinsClient:
             "raw": response,
         }
 
+    def request(self, message_type, **fields):
+        """Send one JSON-line request and validate its matching sidecar response."""
+        self.connect()
+        self.request_id += 1
+        message = {
+            "type": message_type,
+            "request_id": self.request_id,
+            **fields,
+        }
+        if self.verbose:
+            print("VEINS SENT:", message)
+        raw = json.dumps(message, separators=(",", ":")) + "\n"
+        try:
+            self.socket.sendall(raw.encode("utf-8"))
+        except OSError as exc:
+            self.close(close_process=False)
+            raise self._transport_error("request write failed", message) from exc
+
+        try:
+            line = self.reader.readline()
+        except OSError as exc:
+            self.close(close_process=False)
+            raise self._transport_error("response read failed", message) from exc
+        if not line:
+            self.close(close_process=False)
+            raise self._transport_error("closed the connection before replying", message)
+        try:
+            response = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise VeinsProtocolError(
+                f"VEINS sidecar returned invalid JSON: {line!r}"
+            ) from exc
+        if self.verbose:
+            print("VEINS RECEIVED:", response)
+        if not isinstance(response, Mapping):
+            raise VeinsProtocolError("VEINS sidecar response must be a JSON object.")
+        request_id = response.get("request_id")
+        if request_id is not None and request_id != message.get("request_id"):
+            raise VeinsProtocolError(
+                f"VEINS sidecar returned request_id={request_id}, "
+                f"expected {message.get('request_id')}."
+            )
+        status = response.get("status", "ok")
+        if status not in ("ok", "OK", "success"):
+            detail = response.get("message", response.get("error", response))
+            raise VeinsProtocolError(f"Veins bridge rejected request: {detail}")
+        return response
+
     def _transport_error(self, failure, request):
         """Identify the failed exchange without dumping BSMs or guessing a crash cause."""
         def brief(value):
@@ -465,83 +546,6 @@ class VeinsClient:
             "including any mobility constraint-area or channel-model distance error. The socket failure alone "
             "does not identify the sidecar's cause."
         )
-
-    def request(self, message_type, **fields):
-        """Send one JSON-line request and validate its matching sidecar response."""
-        self.connect()
-        self.request_id += 1
-        message = {
-            "type": message_type,
-            "request_id": self.request_id,
-            **fields,
-        }
-        if self.verbose:
-            print("VEINS SENT:", message)
-        raw = json.dumps(message, separators=(",", ":")) + "\n"
-        try:
-            self.socket.sendall(raw.encode("utf-8"))
-        except OSError as exc:
-            self.close(close_process=False)
-            raise self._transport_error("request write failed", message) from exc
-
-        try:
-            line = self.reader.readline()
-        except OSError as exc:
-            self.close(close_process=False)
-            raise self._transport_error("response read failed", message) from exc
-        if not line:
-            self.close(close_process=False)
-            raise self._transport_error("closed the connection before replying", message)
-        try:
-            response = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise VeinsProtocolError(
-                f"VEINS sidecar returned invalid JSON: {line!r}"
-            ) from exc
-        if self.verbose:
-            print("VEINS RECEIVED:", response)
-        if not isinstance(response, Mapping):
-            raise VeinsProtocolError("VEINS sidecar response must be a JSON object.")
-        request_id = response.get("request_id")
-        if request_id is not None and request_id != message.get("request_id"):
-            raise VeinsProtocolError(
-                f"VEINS sidecar returned request_id={request_id}, "
-                f"expected {message.get('request_id')}."
-            )
-        status = response.get("status", "ok")
-        if status not in ("ok", "OK", "success"):
-            detail = response.get("message", response.get("error", response))
-            raise VeinsProtocolError(f"Veins bridge rejected request: {detail}")
-        return response
-
-    def close(self, close_process=True):
-        if self.reader is not None:
-            try:
-                self.reader.close()
-            except OSError:
-                pass
-            self.reader = None
-        if self.socket is not None:
-            try:
-                self.socket.close()
-            except OSError:
-                pass
-            self.socket = None
-        if close_process and self.process is not None:
-            atexit.unregister(self.close)
-            try:
-                if self._process_group is None:
-                    self.process.terminate()
-                elif os.name == "posix":
-                    os.killpg(self._process_group, signal.SIGTERM)
-                elif self.process.poll() is None:
-                    subprocess.run(
-                        ["taskkill", "/PID", str(self._process_group), "/T", "/F"],
-                        capture_output=True, check=False,
-                    )
-            except OSError:
-                pass
-            self.process = self._process_group = None
 
 
 def create_v2x_client(config=None, **overrides):

@@ -200,32 +200,42 @@ class AlpamayoAgent:
         self._carla = carla
         self._clock = game_time
         self._timestep = timestep
+
+        # A sample spans several CARLA frames at high tick rates. Warmup and
+        # inference intervals below count 0.1-second samples.
         self._stride = ticks_per_sample(timestep)
         self._interval = round(self.settings["inference_interval_s"] * 10)
         self._warmup_speed = min(self.settings["warmup_speed_mps"], self.settings["max_speed_mps"])
         settling = self.settings["warmup_mode"] == "settled" and self._warmup_speed > 0.
         self._min_sample = round(self.settings["warmup_duration_s"] * 10)
         self._first_sample = None if settling else self._min_sample
-        self._previous_plan = None
         self._handoff = None
+
+        # The handoff check needs 21 poses for 20 speed estimates. Inference
+        # takes the most recent 20 poses from the same history.
         self._history = deque(maxlen=21)
+        self._start_frame = self._last_frame = None
+        self._rig_offset = None
+
         self._route = []
         self._cursor = 0
         self._navigator = None
         self.navigation_status = "pending"
         self.navigation_diagnostics = {"status": self.navigation_status}
-        self._start_frame = self._last_frame = None
+        self._instruction = None
+        self._finished = False
+
+        self._previous_plan = None
         self._prediction_frame = self._prediction_time = None
         self._trajectory = None
         self._pid_factory = pid_factory or TrajectoryPID
         self._pid = None
-        self._rig_offset = None
-        self._instruction = None
         self.latest_tracking = None
+
         self._audit_path = None
         self.latest_generated_text = None
         self._closed = False
-        self._finished = False
+
         self.input_calibration = {
             "steering_mode": self.settings["steering_mode"],
             "camera_profile": self.settings["camera_rig"],

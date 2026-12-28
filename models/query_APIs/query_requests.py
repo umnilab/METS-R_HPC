@@ -23,22 +23,11 @@ class QueryRequestsMixin:
 
     def query_request(self, reqID):
         """Query one or more ride-hailing or bus request records by ID."""
-        msg = {"messageType": "request", "data": []}
-        if not isinstance(reqID, list):
-            reqID = [reqID]
-        for rid in reqID:
-            msg["data"].append(rid)
+        ids = list(reqID) if isinstance(reqID, list) else [reqID]
+        msg = {"messageType": "request", "data": ids}
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "request", res["messageType"]
         return res
-
-    def _infer_request_zone_id(self, reqID):
-        response = self.query_request(reqID)
-        for record in response.get("data", []):
-            zone_id = _request_zone_from_record(record)
-            if zone_id is not None:
-                return zone_id
-        return None
 
     def query_pickup_taxi_info(self, reqID=None):
         """Query taxi requests that have been matched but not picked up.
@@ -66,3 +55,12 @@ class QueryRequestsMixin:
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "occupiedTaxiInfo", res["messageType"]
         return res
+
+    def _infer_request_zone_id(self, reqID):
+        # Cancellation needs the origin zone even when the caller has only an ID.
+        response = self.query_request(reqID)
+        for record in response.get("data", []):
+            zone_id = _request_zone_from_record(record)
+            if zone_id is not None:
+                return zone_id
+        return None

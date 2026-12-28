@@ -1,6 +1,6 @@
 """Query APIs for signals."""
 
-
+from models._api_utils import _query_by_id
 
 
 class QuerySignalsMixin:
@@ -42,16 +42,7 @@ class QuerySignalsMixin:
         id : int | list[int] | None
             Signal ID(s) to query. Pass ``None`` to get the full signal ID list.
         """
-        my_msg = {"messageType": "signal"}
-        if id is not None:
-            my_msg['data'] = []
-            if not isinstance(id, list):
-                id = [id]
-            for i in id:
-                my_msg['data'].append(i)
-        res = self.send_receive_msg(my_msg, ignore_heartbeats=True)
-        assert res["messageType"] == "signal", res["messageType"]
-        return res
+        return _query_by_id(self, "signal", id)
 
     def query_signal_group(self, id = None):
         """Query the set of signal IDs that belong to each signal group (junction).
@@ -72,16 +63,7 @@ class QuerySignalsMixin:
         id : str | list[str] | None
             Group / junction ID(s) to query. Pass ``None`` to list all groups.
         """
-        my_msg = {"messageType": "signalGroup"}
-        if id is not None:
-            my_msg['data'] = []
-            if not isinstance(id, list):
-                id = [id]
-            for i in id:
-                my_msg['data'].append(i)
-        res = self.send_receive_msg(my_msg, ignore_heartbeats=True)
-        assert res["messageType"] == "signalGroup", res["messageType"]
-        return res
+        return _query_by_id(self, "signalGroup", id)
 
     def query_signal_between_roads(self, upstream_road, downstream_road):
         """Query the signal controlling the connection between two consecutive roads.

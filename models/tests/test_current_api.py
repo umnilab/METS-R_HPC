@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 from models.control_APIs.control_bus import ControlBusMixin
 from models.control_APIs.control_cosim import ControlCosimMixin
+from models.control_APIs.control_ride_hailing import ControlTaxiMixin
 from models.control_APIs.control_simulation import ControlSimulationMixin
-from models.control_APIs.control_taxi import ControlTaxiMixin
 from models.query_APIs.query_ride_hailing import QueryRideHailingMixin
 from models.query_APIs.query_routing import QueryRoutingMixin
 

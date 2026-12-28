@@ -1,7 +1,7 @@
 """Control APIs for bus."""
 
 from models._api_utils import (
-    _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters,
+    _batch_field_values, _optional_vehicle_lengths, _optional_vehicle_parameters, _zone_request_records,
 )
 from utils.primitives import _as_list, _is_sequence
 
@@ -9,7 +9,6 @@ from utils.primitives import _as_list, _is_sequence
 class ControlBusMixin:
     """Control APIs for bus."""
 
-    # assign bus
     def add_bus_route(self, routeName, zone, road, paths = None):
         """Create named bus routes with stop zones, stop roads, and optional paths.
 
@@ -28,6 +27,7 @@ class ControlBusMixin:
                     "messageType": "addBusRouteWithPath",
                     "data": []
                     }
+        # For a single route, its stop lists and path segments form one batch entry.
         if not _is_sequence(routeName):
             routeName = [routeName]
             zone = [zone]
@@ -49,6 +49,49 @@ class ControlBusMixin:
             assert res["messageType"] == "addBusRoute", res["messageType"]
         else:
             assert res["messageType"] == "addBusRouteWithPath", res["messageType"]
+        assert res["status"] in {"ok", "partial"}, res["status"]
+        return res
+
+    def add_bus(self, routeName, num, length = None, *,
+            vehicle_mass=None, battery_capacity=None, initial_soc=None,
+            meters_per_kwh=None, energy_parameters=None, service_type=None):
+        """Spawn e-buses, optionally with a custom length in meters.
+
+        ``length`` may be a scalar or one value per route. When omitted, the
+        simulator uses ``DEFAULT_VEHICLE_LENGTH``. Each successful record
+        returns the applied ``vehicleLength`` together with the spawned ``vehicleIds``.
+        Optional creation-only parameters accept scalars or per-record lists:
+        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
+        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
+        ``service_type`` selects FIXED_ROUTE (default) or MICROTRANSIT.
+        """
+        msg = {"messageType": "addBus", "data": []}
+        route_names = _as_list(routeName)
+        counts = _batch_field_values(
+            num, len(route_names), "num", batch_name="routeName"
+        )
+        lengths = _optional_vehicle_lengths(length, len(route_names), "routeName")
+        for route_name, count, vehicle_length in zip(
+                route_names, counts, lengths):
+            record = {"routeName": route_name, "vehicleCount": count}
+            if vehicle_length is not None:
+                record["vehicleLength"] = vehicle_length
+            msg["data"].append(record)
+        parameters = _optional_vehicle_parameters(len(route_names), "route_names",
+            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
+            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
+            energy_parameters=energy_parameters)
+        for record, values in zip(msg["data"], parameters):
+            record.update(values)
+        for record, service in zip(msg["data"], _batch_field_values(
+                service_type, len(route_names), "service_type", "routeName")):
+            if service is not None:
+                if service not in {"FIXED_ROUTE", "MICROTRANSIT"}:
+                    raise ValueError("service_type must be FIXED_ROUTE or MICROTRANSIT")
+                record["serviceType"] = service
+
+        res = self.send_receive_msg(msg, ignore_heartbeats=True)
+        assert res["messageType"] == "addBus", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
@@ -126,6 +169,22 @@ class ControlBusMixin:
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res
 
+    def add_bus_requests(self, zoneID, dest, num, max_waiting_time = None):
+        """Add one or more pending bus requests.
+
+        ``max_waiting_time`` is optional and uses simulation ticks. It maps to
+        the API field ``maxWaitTicks``. When it is positive, the simulator
+        overrides the request's default waiting tolerance.
+        """
+        msg = {
+            "messageType": "addBusRequests",
+            "data": _zone_request_records(zoneID, dest, num, max_waiting_time),
+        }
+        res = self.send_receive_msg(msg, ignore_heartbeats=True)
+        assert res["messageType"] == "addBusRequests", res["messageType"]
+        assert res["status"] in {"ok", "partial"}, res["status"]
+        return res
+
     def assign_request_to_bus(self, busID, reqID):
         """Match existing pending bus request(s) to bus(es).
 
@@ -147,85 +206,5 @@ class ControlBusMixin:
             msg["data"].append({"busId": bus_id, "requestId": req_id})
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "assignRequestToBus", res["messageType"]
-        assert res["status"] in {"ok", "partial"}, res["status"]
-        return res
-
-    def add_bus_requests(self, zoneID, dest, num, max_waiting_time = None):
-        """Add one or more pending bus requests.
-
-        ``max_waiting_time`` is optional and uses simulation ticks. It maps to
-        the API field ``maxWaitTicks``. When it is positive, the simulator
-        overrides the request's default waiting tolerance.
-        """
-        msg = {
-                "messageType": "addBusRequests",
-                "data": []
-                }
-        if not isinstance(zoneID, list):
-            zoneID = [zoneID]
-        if not isinstance(dest, list):
-            dest = [dest] * len(zoneID)
-        if not isinstance(num, list):
-            num = [num] * len(zoneID)
-        if max_waiting_time is None:
-            max_waiting_time = [None] * len(zoneID)
-        elif not isinstance(max_waiting_time, list):
-            max_waiting_time = [max_waiting_time] * len(zoneID)
-        assert len(zoneID) == len(dest) == len(num) == len(max_waiting_time), \
-            "zoneID, dest, num, and max_waiting_time must have the same length"
-
-        for zoneID, dest, num, max_wait in zip(zoneID, dest, num, max_waiting_time):
-            record = {"originZoneId": zoneID, "destinationZoneId": dest, "passengerCount": num}
-            if max_wait is not None:
-                record["maxWaitTicks"] = max_wait
-            msg["data"].append(record)
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "addBusRequests", res["messageType"]
-        assert res["status"] in {"ok", "partial"}, res["status"]
-        return res
-
-    # Spawn e-buses on existing named route(s).
-    # routeName: route name or list of route names; num: buses to spawn per route.
-    # Returns spawned vehicle IDs grouped by route.
-    def add_bus(self, routeName, num, length = None, *,
-            vehicle_mass=None, battery_capacity=None, initial_soc=None,
-            meters_per_kwh=None, energy_parameters=None, service_type=None):
-        """Spawn e-buses, optionally with a custom length in meters.
-
-        ``length`` may be a scalar or one value per route. When omitted, the
-        simulator uses ``DEFAULT_VEHICLE_LENGTH``. Each successful record
-        returns the applied ``vehicleLength`` together with the spawned ``vehicleIds``.
-        Optional creation-only parameters accept scalars or per-record lists:
-        ``vehicle_mass`` (kg), ``battery_capacity`` (kWh), ``initial_soc`` (0..1),
-        ``meters_per_kwh``, and ``energy_parameters`` (native coefficient names).
-        ``service_type`` selects FIXED_ROUTE (default) or MICROTRANSIT.
-        """
-        msg = {"messageType": "addBus", "data": []}
-        route_names = _as_list(routeName)
-        counts = _batch_field_values(
-            num, len(route_names), "num", batch_name="routeName"
-        )
-        lengths = _optional_vehicle_lengths(length, len(route_names), "routeName")
-        for route_name, count, vehicle_length in zip(
-                route_names, counts, lengths):
-            record = {"routeName": route_name, "vehicleCount": count}
-            if vehicle_length is not None:
-                record["vehicleLength"] = vehicle_length
-            msg["data"].append(record)
-        parameters = _optional_vehicle_parameters(len(route_names), "route_names",
-            vehicle_mass=vehicle_mass, battery_capacity=battery_capacity,
-            initial_soc=initial_soc, meters_per_kwh=meters_per_kwh,
-            energy_parameters=energy_parameters)
-        for record, values in zip(msg["data"], parameters):
-            record.update(values)
-        for record, service in zip(msg["data"], _batch_field_values(
-                service_type, len(route_names), "service_type", "routeName")):
-            if service is not None:
-                if service not in {"FIXED_ROUTE", "MICROTRANSIT"}:
-                    raise ValueError("service_type must be FIXED_ROUTE or MICROTRANSIT")
-                record["serviceType"] = service
-
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "addBus", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
         return res

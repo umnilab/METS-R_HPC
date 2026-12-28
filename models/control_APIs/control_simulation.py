@@ -38,10 +38,13 @@ class ControlSimulationMixin:
         with self.lock:
             start_tick = int(self.current_tick)
             target_tick = start_tick + step_num
+            step_request_tick = None
+
+            # The overall deadline, stall limit and resend interval each use a
+            # different reference time once the first step has been sent.
             overall_start = time.time()
             last_progress_time = overall_start
             last_send_time = overall_start
-            step_request_tick = None
 
             if retry_interval is None:
                 retry_interval = min(float(self.timeout), 30.0)

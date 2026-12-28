@@ -1,8 +1,40 @@
-"""Copy-on-write sensor perturbations, independent of simulator/controller setup."""
+"""Sensor readings, camera labels and copy-on-write perturbations."""
 from __future__ import annotations
 
 import math
+from numbers import Real
+import operator
 from typing import Any, Mapping
+
+
+def frame_number(value):
+    """Accept integer-like frame IDs without rounding fractional timestamps."""
+    if isinstance(value, bool):
+        return None
+    try:
+        return operator.index(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def finite_scalar(value):
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def camera_direction(yaw: float) -> str:
+    """Use the same view names in dashboard and stop-sign camera labels."""
+    if abs(abs(yaw) - 180.0) <= 30.0:
+        return "Rear"
+    if abs(yaw) > 90.0:
+        return "Rear left" if yaw < 0 else "Rear right"
+    if yaw < -8.0:
+        return "Front left"
+    if yaw > 8.0:
+        return "Front right"
+    return "Front center"
 
 
 def perturb_sensor_batch(

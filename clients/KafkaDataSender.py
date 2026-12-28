@@ -1,34 +1,25 @@
-# Kafka producer for METS-R sensor and V2X sidecar data.
+"""Publish METS-R sensor and V2X records to Kafka."""
+
+import json
 
 from kafka import KafkaProducer
-import json
-from utils.configuration import config_value
+
+from utils.configuration import (
+    DEFAULT_KAFKA_BOOTSTRAP_SERVERS as DEFAULT_BOOTSTRAP_SERVERS,
+    DEFAULT_KAFKA_TOPICS,
+    config_value,
+)
 
 
-DEFAULT_BOOTSTRAP_SERVERS = "localhost:29092"
-ALLOWED_TOPICS = {
-    "link_tt",
-    "link_energy",
-    "bsm",
-    "v2x_tx_bsm",
-    "v2x_rx_bsm",
-    "v2x_link_metrics",
-    "v2x_attack_events",
-}
+ALLOWED_TOPICS = set(DEFAULT_KAFKA_TOPICS)
 
 
 class KafkaDataSender:
     def __init__(self, config=None, bootstrap_servers=None):
         self.config = config
-        self.bootstrap_servers = (
-            bootstrap_servers
-            or config_value(
-                config,
-                "kafka_bootstrap_servers",
-                DEFAULT_BOOTSTRAP_SERVERS,
-            )
+        self.bootstrap_servers = bootstrap_servers or config_value(
+            config, "kafka_bootstrap_servers", DEFAULT_BOOTSTRAP_SERVERS
         )
-        
         self.producer = KafkaProducer(
             bootstrap_servers=self.bootstrap_servers,
             value_serializer=lambda v: json.dumps(v).encode('utf-8')
@@ -49,6 +40,7 @@ class KafkaDataSender:
     def close(self):
         self.producer.flush()
         self.producer.close()
+
 
 if __name__ == "__main__":
     sender = KafkaDataSender()

@@ -1,6 +1,6 @@
 """Query APIs for public vehicles."""
 
-from models._api_utils import _set_pos_ref
+from models._api_utils import _query_by_id, _set_pos_ref
 from utils.primitives import _as_list
 
 
@@ -167,16 +167,7 @@ class QueryPublicVehiclesMixin:
         routeID : str | list[str] | None
             Route name(s) to query. Pass ``None`` to list all routes.
         """
-        msg = {"messageType": "busRoute"}
-        if routeID is not None:
-            msg["data"] = []
-            if not isinstance(routeID, list):
-                routeID = [routeID]
-            for i in routeID:
-                msg["data"].append(i)
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "busRoute", res["messageType"]
-        return res
+        return _query_by_id(self, "busRoute", routeID)
 
     def query_route_bus(self, routeID = None):
         """Query the IDs of all buses currently operating on a given route.
@@ -198,13 +189,4 @@ class QueryPublicVehiclesMixin:
         routeID : str | list[str] | None
             Route name(s) to query. Pass ``None`` to list all routes.
         """
-        msg = {"messageType": "busWithRoute"}
-        if routeID is not None:
-            msg["data"] = []
-            if not isinstance(routeID, list):
-                routeID = [routeID]
-            for i in routeID:
-                msg["data"].append(i)
-        res = self.send_receive_msg(msg, ignore_heartbeats=True)
-        assert res["messageType"] == "busWithRoute", res["messageType"]
-        return res
+        return _query_by_id(self, "busWithRoute", routeID)

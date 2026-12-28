@@ -1,13 +1,12 @@
+"""Run a coupled CARLA and METS-R simulation with traffic on shared roads."""
+
 import argparse
 import os
 import sys
 import xml.etree.ElementTree as ET
 from collections import deque
 
-# This script lives in demo/, but it needs to import from the repo's
-# top-level `clients/` and `utils/` packages and resolve relative paths such as
-# `configs/...`, `data/...`, and `docker/` against the repo root. Make that work
-# regardless of where the script is invoked from.
+# Resolve package imports and relative data paths from the repository root.
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.dirname(_THIS_DIR)
 if _REPO_ROOT not in sys.path:
@@ -35,7 +34,6 @@ from utils.util import (
 )
 
 
-# use case: python demo/cosim_example.py -r configs/metsr_config/run_cosim_CARLAT5.json -v
 def get_arguments(argv):
     parser = argparse.ArgumentParser(description="METS-R simulation")
     parser.add_argument(
@@ -122,6 +120,54 @@ def get_arguments(argv):
     return config
 
 
+def configured_sim_folder(config):
+    if getattr(config, "sim_dirs", None):
+        return config.sim_dirs[0]
+    return getattr(config, "sim_folder", None)
+
+
+def open_metsr_client(config):
+    return METSRClient(
+        host=config.metsr_host,
+        port=int(config.ports[0]),
+        sim_folder=configured_sim_folder(config),
+        timeout=getattr(config, "timeout", 30),
+        verbose=getattr(config, "verbose", False),
+        config_json=getattr(config, "run_config", None),
+        config=config,
+    )
+
+
+def shutdown_metsr(metsr, timeout=3):
+    if metsr is None:
+        return
+
+    if getattr(metsr, "viz_server", None) is not None:
+        print("Stopping visualization server.")
+        try:
+            metsr.stop_viz()
+        except Exception as exc:
+            print(f"Visualization server shutdown failed; continuing cleanup: {exc}")
+
+    original_timeout = getattr(metsr, "timeout", None)
+    if original_timeout is not None:
+        metsr.timeout = min(float(original_timeout), float(timeout))
+
+    try:
+        print("Sending METS-R termination request.")
+        metsr.terminate()
+        print("METS-R client terminated.")
+    except Exception as exc:
+        print(f"METS-R termination request failed or timed out; closing client socket: {exc}")
+        try:
+            metsr.close()
+        except Exception as close_exc:
+            print(f"METS-R client close failed: {close_exc}")
+    finally:
+        if original_timeout is not None:
+            metsr.timeout = original_timeout
+
+
 def get_all_roads(network_file, xodr_file=None):
     """Return all road IDs from a SUMO net.xml and its paired xodr file.
 
@@ -148,24 +194,6 @@ def get_all_roads(network_file, xodr_file=None):
         print(f"Warning: xodr file not found at {xodr_file}, carla_road will be empty.")
 
     return metsr_roads, carla_roads
-
-
-def configured_sim_folder(config):
-    if getattr(config, "sim_dirs", None):
-        return config.sim_dirs[0]
-    return getattr(config, "sim_folder", None)
-
-
-def open_metsr_client(config):
-    return METSRClient(
-        host=config.metsr_host,
-        port=int(config.ports[0]),
-        sim_folder=configured_sim_folder(config),
-        timeout=getattr(config, "timeout", 30),
-        verbose=getattr(config, "verbose", False),
-        config_json=getattr(config, "run_config", None),
-        config=config,
-    )
 
 
 def configured_cosim_roads(config, all_metsr_roads):
@@ -210,6 +238,13 @@ def downstream_roads(route_graph, road):
     return list(route_graph.get(road, []))
 
 
+def stable_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return sum(ord(char) for char in str(value))
+
+
 def choose_destination_road(route_graph, roads, origin, salt=0, min_hops=8):
     roads = [str(road) for road in roads or []]
     origin = str(origin) if origin is not None else None
@@ -249,11 +284,27 @@ def choose_destination_road(route_graph, roads, origin, salt=0, min_hops=8):
     return candidates[salt % len(candidates)]
 
 
-def stable_int(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return sum(ord(char) for char in str(value))
+def response_status(response, index=0, default="KO"):
+    if not isinstance(response, dict):
+        return default
+    data = response.get("data", [])
+    if index >= len(data):
+        return default
+    record = data[index]
+    if isinstance(record, dict):
+        status = record.get("status", default)
+        return str(status).upper()
+    return default
+
+
+def route_from_response(response):
+    data = response.get("data", [])
+    if not data:
+        return []
+    record = data[0]
+    if not isinstance(record, dict):
+        return []
+    return record.get("segmentIds", [])
 
 
 def seed_vehicle_on_each_cosim_road(metsr, roads, route_graph, vehicles_per_road, start_vid, min_hops, verbose=False, vehicle_length=None):
@@ -303,29 +354,6 @@ def seed_vehicle_on_each_cosim_road(metsr, roads, route_graph, vehicles_per_road
 
     print(f"Generated {ok_count}/{len(veh_ids)} co-sim private vehicle trip(s).")
     return vehicle_destinations
-
-
-def response_status(response, index=0, default="KO"):
-    if not isinstance(response, dict):
-        return default
-    data = response.get("data", [])
-    if index >= len(data):
-        return default
-    record = data[index]
-    if isinstance(record, dict):
-        status = record.get("status", default)
-        return str(status).upper()
-    return default
-
-
-def route_from_response(response):
-    data = response.get("data", [])
-    if not data:
-        return []
-    record = data[0]
-    if not isinstance(record, dict):
-        return []
-    return record.get("segmentIds", [])
 
 
 def reroute_vehicle(metsr, veh_id, private_veh, current_road, roads, route_graph, vehicle_destinations, reroute_counts, min_hops, verbose=False):
@@ -436,36 +464,6 @@ def wait_for_exit_after_completion(sim_minutes):
         print("No keyboard input available; terminating METS-R and the visualization server.")
 
 
-def shutdown_metsr(metsr, timeout=3):
-    if metsr is None:
-        return
-
-    if getattr(metsr, "viz_server", None) is not None:
-        print("Stopping visualization server.")
-        try:
-            metsr.stop_viz()
-        except Exception as exc:
-            print(f"Visualization server shutdown failed; continuing cleanup: {exc}")
-
-    original_timeout = getattr(metsr, "timeout", None)
-    if original_timeout is not None:
-        metsr.timeout = min(float(original_timeout), float(timeout))
-
-    try:
-        print("Sending METS-R termination request.")
-        metsr.terminate()
-        print("METS-R client terminated.")
-    except Exception as exc:
-        print(f"METS-R termination request failed or timed out; closing client socket: {exc}")
-        try:
-            metsr.close()
-        except Exception as close_exc:
-            print(f"METS-R client close failed: {close_exc}")
-    finally:
-        if original_timeout is not None:
-            metsr.timeout = original_timeout
-
-
 def run_cosimulation(config, carla_client, carla_tm):
     metsr = None
     state = CarlaCosimState()
@@ -477,6 +475,7 @@ def run_cosimulation(config, carla_client, carla_tm):
             metsr,
             getattr(config, "all_metsr_roads", None) or getattr(config, "metsr_road", []),
         )
+        reroute_counts = {}
         vehicle_destinations = seed_vehicle_on_each_cosim_road(
             metsr,
             getattr(config, "metsr_road", []),
@@ -487,12 +486,12 @@ def run_cosimulation(config, carla_client, carla_tm):
             min_hops=getattr(config, "reroute_min_hops", 8),
             verbose=getattr(config, "verbose", False),
         )
-        reroute_counts = {}
         release_ready_cosim_vehicles_from_queue(metsr, verbose=getattr(config, "verbose", False))
 
         world = carla_client.get_world()
         set_overlook_camera(world)
         physical_roads = set(route_graph)
+
         sim_minutes = 10
         total_ticks = int(sim_minutes * 60 / config.sim_step_size)
 
@@ -526,6 +525,7 @@ def run_cosimulation(config, carla_client, carla_tm):
     except KeyboardInterrupt:
         print("simulation interrupted by user")
     finally:
+        # Remove mirrors as well as controlled actors before releasing synchronous mode.
         for store in (state.active_vehicles, state.display_vehicles, state.boundary_vehicles):
             for actor in list(store.values()):
                 destroy_carla_actor(actor)

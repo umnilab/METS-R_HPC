@@ -21,6 +21,29 @@ import time
 import types
 from typing import Any
 
+
+# The map writer and cache validator must agree on the required raster layers.
+MASK_NAMES = (
+    "road", "shoulder", "parking", "sidewalk", "lane_marking_yellow_broken",
+    "lane_marking_yellow_solid", "lane_marking_white_broken",
+    "lane_marking_white_solid", "lane_marking_all", "stopline",
+)
+_FORMAT_VERSION = 1
+
+
+def selector_entry(root: Path, selector: str) -> dict[str, Any]:
+    """Resolve the registry's default variant and optional model seed."""
+    registry = json.loads((root / "agents.json").read_text(encoding="utf-8"))
+    parts = selector.split("_")
+    variants = registry[parts[0]]
+    variant = parts[1] if len(parts) > 1 else next(iter(variants))
+    entry = dict(variants[variant])
+    if len(parts) > 2:
+        base, extension = os.path.splitext(entry["config"])
+        entry["config"] = f"{base}{parts[2]}{extension}"
+    return entry
+
+
 class _AgentImportFinder(importlib.abc.MetaPathFinder):
     """Prefer an agent's namespace packages over unrelated top-level modules.
 
@@ -53,19 +76,6 @@ def agent_imports(*directories):
         sys.meta_path.remove(finder)
 
 
-def selector_entry(root: Path, selector: str) -> dict[str, Any]:
-    """Resolve the registry's default variant and optional model seed."""
-    registry = json.loads((root / "agents.json").read_text(encoding="utf-8"))
-    parts = selector.split("_")
-    variants = registry[parts[0]]
-    variant = parts[1] if len(parts) > 1 else next(iter(variants))
-    entry = dict(variants[variant])
-    if len(parts) > 2:
-        base, extension = os.path.splitext(entry["config"])
-        entry["config"] = f"{base}{parts[2]}{extension}"
-    return entry
-
-
 @contextmanager
 def map_helper_imports(bird_dir: Path):
     """Isolate CARL/PlanT 2's standalone and package-relative BEV imports."""
@@ -89,14 +99,6 @@ def map_helper_imports(bird_dir: Path):
             if selected(name):
                 del sys.modules[name]
         sys.modules.update(previous)
-
-
-MASK_NAMES = (
-    "road", "shoulder", "parking", "sidewalk", "lane_marking_yellow_broken",
-    "lane_marking_yellow_solid", "lane_marking_white_broken",
-    "lane_marking_white_solid", "lane_marking_all", "stopline",
-)
-_FORMAT_VERSION = 1
 
 
 def _valid_map(path: Path, ppm: float, source_hash: str | None = None) -> bool:

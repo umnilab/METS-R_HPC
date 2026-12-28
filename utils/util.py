@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import time
 
-from .configuration import config_value, find_free_ports, read_run_config
+from .configuration import DEFAULT_KAFKA_BOOTSTRAP_SERVERS, config_value, find_free_ports, read_run_config
 from .primitives import (
     check_socket,
     str_list_mapper_gen,
@@ -62,12 +62,21 @@ from .visualization.servers import (
 from .visualization.trajectories import latest_trajectory_output_dir_from_config
 
 
-# Kafka service entry points
-
-DEFAULT_KAFKA_BOOTSTRAP_SERVERS = "localhost:29092"
 _DEFAULT_DOCKER_COMPOSE_DIR = path.abspath(
     path.join(path.dirname(__file__), os.pardir, "docker")
 )
+
+# These values are URL parameters understood by the hosted viewer.
+METS_R_VIS_PURDUE_MAP_ID = 12
+METS_R_VIS_PRIVATE_VEHICLE_TYPE = 1
+METS_R_VIS_VEHICLE_TYPE_BY_GROUP = {
+    "vehicle": 0,
+    "ev_private": 1,
+    "ev_occupied": 2,
+    "ev_relocation": 3,
+    "ev_charging": 4,
+    "bus": 5,
+}
 
 
 def kafka_bootstrap_servers(config=None):
@@ -130,20 +139,6 @@ def start_kafka(config=None, timeout_s=90, compose_dir=None):
     )
     return wait_for_kafka(bootstrap_servers, timeout_s=timeout_s)
 
-# Visualization URL parameters
-
-METS_R_VIS_PURDUE_MAP_ID = 12
-
-METS_R_VIS_PRIVATE_VEHICLE_TYPE = 1
-
-METS_R_VIS_VEHICLE_TYPE_BY_GROUP = {
-    "vehicle": 0,
-    "ev_private": 1,
-    "ev_occupied": 2,
-    "ev_relocation": 3,
-    "ev_charging": 4,
-    "bus": 5,
-}
 
 def build_metsr_vis_url(
     viz_url="https://engineering.purdue.edu/HSEES/METSRVis/",
@@ -157,6 +152,7 @@ def build_metsr_vis_url(
 
     parts = urllib.parse.urlsplit(str(viz_url or ""))
     existing = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    # Replace only the preload settings so unrelated parameters survive a refresh.
     managed_keys = {"Map", "StreamURL", "VehicleID", "VehicleType"}
     query_items = [(key, value) for key, value in existing if key not in managed_keys]
     if _has_value(map_id):
@@ -169,6 +165,7 @@ def build_metsr_vis_url(
         query_items.append(("VehicleType", str(vehicle_type)))
     query = urllib.parse.urlencode(query_items)
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
 
 __all__ = [
     "check_socket",

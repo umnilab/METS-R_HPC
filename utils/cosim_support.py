@@ -1,3 +1,5 @@
+"""TRACR co-simulation, CARLA sensor capture, and dashboard rendering."""
+
 import base64
 import io
 import json
@@ -50,6 +52,8 @@ from utils.util import (
 )
 
 
+# Load simulator packages only when starting a run. Dashboard utilities also
+# serve recorded data on machines without CARLA.
 def _deps():
     cached = getattr(_deps, "_cached", None)
     if cached is not None:
@@ -63,7 +67,6 @@ def _deps():
         CarlaCosimState,
         VehicleGeometry,
         carla_transform_from_front,
-        carla_velocity_vector,
         destroy_carla_actor,
         destroy_tracked_carla_vehicle,
         metsr_bearing_to_carla_yaw,
@@ -71,15 +74,16 @@ def _deps():
         open_carla,
         set_overlook_camera,
         spawn_carla_vehicle,
-        update_carla_vehicle_from_metsr,
     )
     from utils.util import prepare_sim_dirs, read_run_config, run_simulation_in_docker, clear_all
 
     clear_all()  # clear all mets-r related processes, if any
 
+    # Notebook callers also look up the imported clients and helpers by name.
     cached = locals()
     setattr(_deps, "_cached", cached)
     return cached
+
 
 def probe_viz_stream(stream_url, timeout_s=1.0):
     """Return a short WebSocket reachability probe for the METS-R Vis stream."""
@@ -544,15 +548,6 @@ def image_array_to_png(rgb_array):
     ax.set_axis_off()
     return fig_to_png(fig)
 
-def first_present(record, *keys):
-    if not isinstance(record, Mapping):
-        return None
-    for key in keys:
-        value = record.get(key)
-        if value is not None:
-            return value
-    return None
-
 
 @dataclass(frozen=True)
 class CarlaCameraFrame:
@@ -737,35 +732,41 @@ class CarlaSensorPanel:
         self.camera_sensor_tick = float(camera_sensor_tick)
         if not np.isfinite(self.camera_sensor_tick) or self.camera_sensor_tick < 0:
             raise ValueError("camera_sensor_tick must be finite and nonnegative")
-        self.lidar_range = 100.0
-        self.lidar_attenuation_rate = 0.004
-        self.camera_actor = None
-        self.vehicle_camera_actor = None
-        self.lidar_actor = None
-        self.lidar_parent_id = None
-        self.lidar_settings = None
-        self.latest_lidar_yaw = None
-        self.vehicle_camera_parent_id = None
-        self.target_actor_id = None
-        self.target_vehicle_id = None
-        self._sensor_spawn_frames = {}
+
         self.overhead_camera_z = 205.8
         self.overhead_camera_yaw = -90.0
         self.overhead_camera_pitch = -90.0
+        self.lidar_range = 100.0
+        self.lidar_attenuation_rate = 0.004
+
+        self.target_actor_id = None
+        self.target_vehicle_id = None
+        self._sensor_spawn_frames = {}
+        self.camera_actor = None
+        self.vehicle_camera_actor = None
+        self.vehicle_camera_parent_id = None
+        self.lidar_actor = None
+        self.lidar_parent_id = None
+        self.lidar_settings = None
+
+        # Callbacks publish a complete snapshot for readers. Older notebooks
+        # also read the raw image or point cloud and frame number separately.
         self.latest_camera = None
-        self.latest_vehicle_camera = None
+        self.latest_camera_frame = None
         self.latest_camera_snapshot = None
-        self.latest_vehicle_camera_snapshot = None
         self._camera_png_cache = None
+
+        self.latest_vehicle_camera = None
+        self.latest_vehicle_camera_frame = None
+        self.latest_vehicle_camera_snapshot = None
         self._vehicle_camera_png_cache = None
+
         self.latest_lidar = None
+        self.latest_lidar_frame = None
+        self.latest_lidar_yaw = None
         self.latest_lidar_snapshot = None
         self._lidar_png_cache_key = None
         self._lidar_png_cache = None
-        self.latest_camera_frame = None
-        self.latest_vehicle_camera_frame = None
-        self.latest_lidar_frame = None
-        self.latest_lidar_yaw = None
 
     def _remember_sensor_spawn(self, actor):
         self._sensor_spawn_frames[actor.id] = self.world.get_snapshot().frame
@@ -1055,6 +1056,48 @@ class CarlaSensorPanel:
             if self.vehicle_camera_enabled:
                 self.attach_vehicle_camera(target_actor)
 
+    def _on_camera(self, image):
+        snapshot = _carla_camera_frame(image)
+        # Publish one reference so asynchronous readers cannot combine pixels
+        # from one callback with the ID of the following callback.
+        self.latest_camera_snapshot = snapshot
+        self.latest_camera = snapshot.pixels
+        self.latest_camera_frame = snapshot.frame
+
+    def _on_vehicle_camera(self, image):
+        snapshot = _carla_camera_frame(image)
+        self.latest_vehicle_camera_snapshot = snapshot
+        self.latest_vehicle_camera = snapshot.pixels
+        self.latest_vehicle_camera_frame = snapshot.frame
+
+    def _on_lidar(self, measurement):
+        points = np.frombuffer(measurement.raw_data, dtype=np.float32)
+        usable_values = points.size - (points.size % 4)
+        if usable_values == 0:
+            point_array = np.empty((0, 4), dtype=np.float32)
+        else:
+            point_array = points[:usable_values].reshape((-1, 4)).copy()
+        point_array.setflags(write=False)
+        transform = getattr(measurement, "transform", None)
+        rotation = getattr(transform, "rotation", None)
+        yaw = getattr(rotation, "yaw", None)
+        try:
+            sensor_yaw = None if yaw is None else float(yaw)
+        except (TypeError, ValueError):
+            sensor_yaw = None
+        snapshot = CarlaLidarFrame(
+            points=point_array,
+            frame=getattr(measurement, "frame", None),
+            timestamp=getattr(measurement, "timestamp", None),
+            horizontal_angle=getattr(measurement, "horizontal_angle", None),
+            sensor_yaw_degrees=sensor_yaw,
+        )
+        self.latest_lidar_snapshot = snapshot
+        # Retain the original public fields for existing notebook code.
+        self.latest_lidar = snapshot.points
+        self.latest_lidar_frame = snapshot.frame
+        self.latest_lidar_yaw = snapshot.sensor_yaw_degrees
+
     def camera_png(self):
         snapshot = self.latest_camera_snapshot
         if snapshot is None:
@@ -1144,7 +1187,6 @@ class CarlaSensorPanel:
         self.latest_lidar_yaw = None
         self.vehicle_camera_parent_id = None
         self.target_actor_id = None
-
         self.target_vehicle_id = None
         self.latest_camera_snapshot = None
         self.latest_vehicle_camera_snapshot = None
@@ -1152,48 +1194,6 @@ class CarlaSensorPanel:
         self._vehicle_camera_png_cache = None
         self.latest_camera = self.latest_vehicle_camera = None
         self.latest_camera_frame = self.latest_vehicle_camera_frame = None
-
-    def _on_camera(self, image):
-        snapshot = _carla_camera_frame(image)
-        # Publish one reference so asynchronous readers cannot combine pixels
-        # from one callback with the ID of the following callback.
-        self.latest_camera_snapshot = snapshot
-        self.latest_camera = snapshot.pixels
-        self.latest_camera_frame = snapshot.frame
-
-    def _on_vehicle_camera(self, image):
-        snapshot = _carla_camera_frame(image)
-        self.latest_vehicle_camera_snapshot = snapshot
-        self.latest_vehicle_camera = snapshot.pixels
-        self.latest_vehicle_camera_frame = snapshot.frame
-
-    def _on_lidar(self, measurement):
-        points = np.frombuffer(measurement.raw_data, dtype=np.float32)
-        usable_values = points.size - (points.size % 4)
-        if usable_values == 0:
-            point_array = np.empty((0, 4), dtype=np.float32)
-        else:
-            point_array = points[:usable_values].reshape((-1, 4)).copy()
-        point_array.setflags(write=False)
-        transform = getattr(measurement, "transform", None)
-        rotation = getattr(transform, "rotation", None)
-        yaw = getattr(rotation, "yaw", None)
-        try:
-            sensor_yaw = None if yaw is None else float(yaw)
-        except (TypeError, ValueError):
-            sensor_yaw = None
-        snapshot = CarlaLidarFrame(
-            points=point_array,
-            frame=getattr(measurement, "frame", None),
-            timestamp=getattr(measurement, "timestamp", None),
-            horizontal_angle=getattr(measurement, "horizontal_angle", None),
-            sensor_yaw_degrees=sensor_yaw,
-        )
-        self.latest_lidar_snapshot = snapshot
-        # Retain the original public fields for existing notebook code.
-        self.latest_lidar = snapshot.points
-        self.latest_lidar_frame = snapshot.frame
-        self.latest_lidar_yaw = snapshot.sensor_yaw_degrees
 
 
 def _rotate_lidar_xy_to_carla_world(xy, sensor_yaw_degrees):
@@ -1439,16 +1439,15 @@ def lidar_points_to_png(
     ax.set_axis_off()
     return fig_to_png(fig)
 
-def _format_bsm_value(value, precision=2):
-    if value is None or value == "":
-        return "NA"
-    if isinstance(value, (float, np.floating)):
-        return f"{float(value):.{precision}f}"
-    if isinstance(value, (int, np.integer)) and precision is not None:
-        if int(precision) == 0:
-            return str(int(value))
-        return f"{float(value):.{precision}f}"
-    return str(value)
+# A BSM can carry flat sensor fields, a nested J2735 core, or both.
+def first_present(record, *keys):
+    if not isinstance(record, Mapping):
+        return None
+    for key in keys:
+        value = record.get(key)
+        if value is not None:
+            return value
+    return None
 
 
 def _safe_float(value):
@@ -1602,6 +1601,18 @@ def _bsm_sec_mark(record):
     if value is None:
         value = first_present(record, "secMark", "sec_mark", "timestamp_ms", "tick")
     return value
+
+
+def _format_bsm_value(value, precision=2):
+    if value is None or value == "":
+        return "NA"
+    if isinstance(value, (float, np.floating)):
+        return f"{float(value):.{precision}f}"
+    if isinstance(value, (int, np.integer)) and precision is not None:
+        if int(precision) == 0:
+            return str(int(value))
+        return f"{float(value):.{precision}f}"
+    return str(value)
 
 
 def _format_bsm_id(value):
@@ -2518,13 +2529,26 @@ class TRACRSimu5GBSMStream:
             return []
 
 class TRACRDashboard:
-    def __init__(self, viz_url="https://engineering.purdue.edu/HSEES/METSRVis/", stream_url=None, fullscreen=False, local_viz_patch=False, bsm_stream_label="Kafka", bsm_ego_only=True, metsr_viz_map=METS_R_VIS_PURDUE_MAP_ID, metsr_viz_vehicle_type=METS_R_VIS_PRIVATE_VEHICLE_TYPE, lidar_min_update_interval_s=1.0, external_speedy_mode=False):
+    def __init__(
+        self,
+        viz_url="https://engineering.purdue.edu/HSEES/METSRVis/",
+        stream_url=None,
+        fullscreen=False,
+        local_viz_patch=False,
+        bsm_stream_label="Kafka",
+        bsm_ego_only=True,
+        metsr_viz_map=METS_R_VIS_PURDUE_MAP_ID,
+        metsr_viz_vehicle_type=METS_R_VIS_PRIVATE_VEHICLE_TYPE,
+        lidar_min_update_interval_s=1.0,
+        external_speedy_mode=False,
+    ):
         try:
             import ipywidgets as widgets
         except ImportError:
             widgets = None
 
         self.widgets = widgets
+
         self.stream_url = stream_url
         self.viz_url = viz_url
         self.viz_frame_url = viz_url
@@ -2532,6 +2556,12 @@ class TRACRDashboard:
         self.local_viz_patch = bool(local_viz_patch)
         self.metsr_viz_map = metsr_viz_map
         self.metsr_viz_vehicle_type = metsr_viz_vehicle_type
+        self.stream_probe = None
+        self.ego_vehicle_id = None
+        self.metsr_vis_highlight_vehicle_id = None
+        self.metsr_vis_highlight_vehicle_type = None
+        self.metsr_vis_auto_highlight_ego = True
+
         self.bsm_stream_label = str(bsm_stream_label or "BSM")
         self.bsm_ego_only = bool(bsm_ego_only)
         self.fullscreen = bool(fullscreen)
@@ -2542,6 +2572,7 @@ class TRACRDashboard:
         self._vehicle_camera_png = blank_png("Waiting for CARLA vehicle camera")
         self._bsm_map_png = blank_png(f"Waiting for {self.bsm_stream_label} BSM coordinates", width=3.5, height=2.5)
         self._bsm_table_html = f"<div class='tracr-empty'>Waiting for {escape(self.bsm_stream_label)} BSM records...</div>"
+
         self.external_directory = None
         self.external_url = None
         self.external_stop_event = None
@@ -2549,17 +2580,15 @@ class TRACRDashboard:
         self.external_port = None
         self.external_speedy_mode = bool(external_speedy_mode)
         self.external_min_update_interval_s = 0.12
-        self.media_min_update_interval_s = 0.12
-        self.lidar_min_update_interval_s = float(lidar_min_update_interval_s or 0.0)
         self._external_last_write_time = 0.0
         self._external_state_lock = threading.RLock()
+
+        # Image encoding can run less often than status updates to the browser.
+        self.media_min_update_interval_s = 0.12
+        self.lidar_min_update_interval_s = float(lidar_min_update_interval_s or 0.0)
         self._media_last_update_time = 0.0
         self._lidar_last_update_time = 0.0
-        self.stream_probe = None
-        self.ego_vehicle_id = None
-        self.metsr_vis_highlight_vehicle_id = None
-        self.metsr_vis_highlight_vehicle_type = None
-        self.metsr_vis_auto_highlight_ego = True
+
         self.viz_frame_url = self._metsr_vis_frame_url()
 
         if widgets is None:
@@ -4042,7 +4071,3 @@ def _keep_carla_projection_passive(state, carla_module=None):
     for store in (getattr(state, "active_vehicles", {}), getattr(state, "display_vehicles", {})):
         for actor in list(store.values()):
             _zero_projection_actor_motion(actor, carla_module)
-
-
-
-

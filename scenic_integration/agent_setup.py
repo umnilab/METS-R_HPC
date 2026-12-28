@@ -88,6 +88,23 @@ def lmdrive_inference_imports(agent_dir: Path):
         sys.meta_path.remove(finder)
 
 
+class _LMDriveAgentLoader(importlib.machinery.SourceFileLoader):
+    """Fix LMDrive's bounded LiDAR copy without changing its preprocessing."""
+    def get_code(self, fullname):
+        tree = ast.parse(self.get_data(self.path), filename=self.path)
+        broken_copy = ast.dump(ast.parse("lidar[:num_points, :4] = lidar_xyzr").body[0])
+        for function in tree.body:
+            if isinstance(function, ast.FunctionDef) and function.name == "lidar_to_raw_features":
+                for statement in function.body:
+                    if ast.dump(statement) == broken_copy:
+                        # Keep ego filtering, the seeded shuffle, sanitization,
+                        # padding and rotation. Cap only the shuffled source copy.
+                        statement.value = ast.copy_location(
+                            ast.parse("lidar_xyzr[:num_points, :4]", mode="eval").body,
+                            statement.value)
+        return compile(ast.fix_missing_locations(tree), self.path, "exec")
+
+
 def resolve_agent_asset_paths(value, root: Path):
     """Resolve PCLA-local config paths, preserving Hub IDs and absolute paths."""
     if isinstance(value, str) and value.startswith(("pcla_agents/", "./pcla_agents/")):
@@ -136,23 +153,6 @@ def configure_agent_asset_paths(module, family: str, root: Path):
         module.Config = AssetConfig
 
 
-class _LMDriveAgentLoader(importlib.machinery.SourceFileLoader):
-    """Fix LMDrive's bounded LiDAR copy without changing its preprocessing."""
-    def get_code(self, fullname):
-        tree = ast.parse(self.get_data(self.path), filename=self.path)
-        broken_copy = ast.dump(ast.parse("lidar[:num_points, :4] = lidar_xyzr").body[0])
-        for function in tree.body:
-            if isinstance(function, ast.FunctionDef) and function.name == "lidar_to_raw_features":
-                for statement in function.body:
-                    if ast.dump(statement) == broken_copy:
-                        # Keep ego filtering, the seeded shuffle, sanitization,
-                        # padding and rotation. Cap only the shuffled source copy.
-                        statement.value = ast.copy_location(
-                            ast.parse("lidar_xyzr[:num_points, :4]", mode="eval").body,
-                            statement.value)
-        return compile(ast.fix_missing_locations(tree), self.path, "exec")
-
-
 def configure_tfv6_precision(module):
     """Use FP16 autocast for this loaded agent without changing shared Torch.
 
@@ -174,6 +174,7 @@ def configure_tfv6_precision(module):
     module.TrainingConfig = Float16TrainingConfig
 
 
+# Apply each adapter after the native module has defined its configuration classes.
 class _AgentConfigLoader(importlib.abc.Loader):
     def __init__(self, loader, family: str, root: Path, selector=None):
         self.loader, self.family, self.root, self.selector = loader, family, root, selector

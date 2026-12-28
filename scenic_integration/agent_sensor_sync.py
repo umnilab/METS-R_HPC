@@ -9,10 +9,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 import functools
 import math
-import operator
 import os
 from queue import Empty
 import time
+
+from .sensors import frame_number
 
 
 _MISSING = object()
@@ -25,15 +26,6 @@ _PERIODIC_TYPES = ("sensor.camera.", "sensor.lidar.", "sensor.other.radar",
 
 class SensorAlignmentError(RuntimeError):
     """A complete observation for the requested simulation frame is unavailable."""
-
-
-def _frame(value):
-    if isinstance(value, bool):
-        return None
-    try:
-        return operator.index(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 def _positive(value, name, *, zero=False):
@@ -152,7 +144,7 @@ def install_sensor_alignment(pcla, contract, *, enabled=None, timeout_s=None, ti
     def ingest(tag, frame, payload, expected):
         if tag not in modes:
             fail(f"Sensor alignment received unregistered sensor {tag!r}")
-        frame = _frame(frame)
+        frame = frame_number(frame)
         if frame is None:
             fail(f"Sensor alignment received invalid frame for {tag!r}")
         profile = modes[tag]
@@ -199,7 +191,7 @@ def install_sensor_alignment(pcla, contract, *, enabled=None, timeout_s=None, ti
             return original(*args, **kwargs)
         if args or kwargs:
             fail("This PCLA frame-alignment adapter expects get_data() without arguments")
-        expected = _frame(contract.get("last_carla_frame"))
+        expected = frame_number(contract.get("last_carla_frame"))
         if expected is None:
             fail("Sensor alignment requires last_carla_frame from the existing host provider callback")
         previous_frame = state["last_requested_frame"]

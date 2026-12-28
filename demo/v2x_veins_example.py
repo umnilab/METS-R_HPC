@@ -23,7 +23,7 @@ if _REPO_ROOT not in sys.path:
 os.chdir(_REPO_ROOT)
 
 from clients.VeinsClient import VeinsClient, build_mobility_records
-from utils.util import read_run_config
+from utils.configuration import config_value, read_run_config
 
 
 TOWN05_VEHICLES = [
@@ -212,19 +212,6 @@ def get_arguments(argv):
     return parser.parse_args(argv)
 
 
-def sender_radius_for_tick(args, tick):
-    if args.radius_end_m is None or args.ticks <= 1:
-        return args.sender_radius_m
-    fraction = tick / float(args.ticks - 1)
-    return args.sender_radius_m + (args.radius_end_m - args.sender_radius_m) * fraction
-
-
-def config_get(config, name, default=None):
-    if config is None:
-        return default
-    return getattr(config, name, default)
-
-
 def parse_int_list(raw):
     if raw is None or raw == "":
         return None
@@ -244,10 +231,10 @@ def parse_bool_list(raw):
 
 
 def metsr_port_from_config(config):
-    ports = config_get(config, "ports")
+    ports = config_value(config, "ports")
     if ports:
         return int(ports[0])
-    metsr_port = config_get(config, "metsr_port")
+    metsr_port = config_value(config, "metsr_port")
     return None if metsr_port is None else int(metsr_port)
 
 
@@ -260,29 +247,28 @@ def connect_metsr_client(args, config):
             "Install project requirements, or use --vehicle_source town05_seed for an offline static demo."
         ) from exc
 
-    host = args.metsr_host or config_get(config, "metsr_host", "localhost")
+    host = args.metsr_host or config_value(config, "metsr_host", "localhost")
     port = args.metsr_port if args.metsr_port is not None else metsr_port_from_config(config)
     if port is None:
         raise ValueError(
             "METS-R vehicle source requires --metsr_port or a config with ports/metsr_port. "
             "Use --vehicle_source town05_seed only for an offline static demo."
         )
-    sim_folder = config_get(config, "sim_folder")
-    sim_dirs = config_get(config, "sim_dirs")
+    sim_folder = config_value(config, "sim_folder")
+    sim_dirs = config_value(config, "sim_dirs")
     if sim_folder is None and sim_dirs:
         sim_folder = sim_dirs[0]
-    client = METSRClient(
+    return METSRClient(
         host=host,
         port=port,
         sim_folder=sim_folder,
-        timeout=args.metsr_timeout or config_get(config, "timeout", 30),
+        timeout=args.metsr_timeout or config_value(config, "timeout", 30),
         verbose=args.verbose,
         max_connection_attempts=1,
         max_connection_wait=args.metsr_connect_wait,
         config_json=args.run_config if args.run_config else None,
         config=config,
     )
-    return client
 
 
 def active_vehicle(record):
@@ -388,17 +374,11 @@ def step_metsr(metsr):
     metsr.tick()
 
 
-def percentile(values, pct):
-    if not values:
-        return None
-    ordered = sorted(values)
-    rank = (len(ordered) - 1) * pct / 100.0
-    low = math.floor(rank)
-    high = math.ceil(rank)
-    if low == high:
-        return ordered[int(rank)]
-    fraction = rank - low
-    return ordered[low] * (1.0 - fraction) + ordered[high] * fraction
+def sender_radius_for_tick(args, tick):
+    if args.radius_end_m is None or args.ticks <= 1:
+        return args.sender_radius_m
+    fraction = tick / float(args.ticks - 1)
+    return args.sender_radius_m + (args.radius_end_m - args.sender_radius_m) * fraction
 
 
 def make_vehicle_records(args, tick):
@@ -535,9 +515,7 @@ def attack_is_active(args, tick):
         return False
     if tick < args.attack_start_tick:
         return False
-    if args.attack_end_tick is not None and tick > args.attack_end_tick:
-        return False
-    return True
+    return args.attack_end_tick is None or tick <= args.attack_end_tick
 
 
 def selected_attack_senders(args, vehicles):
@@ -718,6 +696,19 @@ def row_matches_target(row, target_id):
     if target_id is None:
         return True
     return row.get("receiver_id", row.get("target_vehicle_id")) == target_id
+
+
+def percentile(values, pct):
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = (len(ordered) - 1) * pct / 100.0
+    low = math.floor(rank)
+    high = math.ceil(rank)
+    if low == high:
+        return ordered[int(rank)]
+    fraction = rank - low
+    return ordered[low] * (1.0 - fraction) + ordered[high] * fraction
 
 
 def latency_values_for_target(result, target_id):
@@ -913,6 +904,12 @@ def truncate(value, width):
     return text[: max(0, width - 3)] + "..."
 
 
+def format_latency(value):
+    if value is None or value == "":
+        return "NA"
+    return f"{float(value):.3f}"
+
+
 def print_communication_table(records, limit):
     if limit <= 0 or not records:
         return
@@ -1009,17 +1006,6 @@ def bridge_metadata(result):
     return metadata
 
 
-def bridge_model_name(result):
-    metadata = bridge_metadata(result)
-    return metadata.get("bridge_backend") or metadata.get("bridge_model")
-
-
-def format_latency(value):
-    if value is None or value == "":
-        return "NA"
-    return f"{float(value):.3f}"
-
-
 def write_csv(path, rows):
     if not path or not rows:
         return
@@ -1071,6 +1057,7 @@ def main(argv=None):
     args = get_arguments(sys.argv[1:] if argv is None else argv)
     config = read_run_config(args.run_config) if args.run_config else None
     summary_target_id = args.target_id if args.scenario == "noise" else None
+
     metsr = None
     if args.scenario == "town05_bsm" and args.vehicle_source == "metsr":
         metsr = connect_metsr_client(args, config)
@@ -1084,10 +1071,14 @@ def main(argv=None):
         request_timeout=args.request_timeout,
         verbose=args.verbose,
     )
-    rows = []
-    message_rows = []
+
+    # Reuse the identity map for the entire session, even when the set of
+    # visible vehicles changes between ticks.
     bridge_ids = {}
     reported_model = False
+
+    rows = []
+    message_rows = []
     try:
         client.connect()
         print(f"connected_to_veins_bridge host={client.host} port={client.port}")
