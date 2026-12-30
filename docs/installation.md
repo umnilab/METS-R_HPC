@@ -69,23 +69,17 @@ python -m pip install -r requirements.txt jupyterlab
 python -m jupyterlab tutorials/basic_tutorial.ipynb
 ```
 
-**Before you run a cell**, check for `clear_all()`. This helper stops matching
-METS-R Docker containers, including other experiments. Skip those calls if
-you share a Docker daemon or already have simulations running.
-
-1. Run **Setup**, then **Section 1**. Check that port 4000 is free. This
-   section loads a road network from a CARLA map and runs it entirely in
-   METS-R. You can leave CARLA closed.
-2. To skip Kafka, insert `config.v2x = False` immediately after
-   `config = read_run_config(...)` and before `prepare_sim_dirs(config)`.
-   Run the preparation, launch and connection cells. Wait for
-   `Connection established!`. You can skip the optional offline viewer.
+1. Run **Setup**, then **Section 1**. The basic notebook runs the Town06
+   map entirely in METS-R. You can leave CARLA and Kafka stopped.
+2. Run the preparation, launch and connection cells in order. Each launch
+   chooses a free port and mounts the shared inputs read-only. Wait for
+   `Connection established!` before stepping. You can skip the offline viewer.
 3. After `client.tick(1000)`, run `print(client.query_tick())`. From a
    fresh tick-zero run the result should be `1000`, or 100 simulated seconds
    with the supplied 0.1-second step.
-4. Run `client.terminate()` before starting a new experiment. Each section
-   opens its own connection. If a cell reloads a configuration, apply the
-   same Kafka override again for runs without streaming.
+4. Terminate the current client before starting the next experiment. If you
+   interrupt startup before the client connects, `config.launch_handles.cleanup()`
+   stops just that launch. Keep the printed run directory until shutdown.
 
 Continue with the [advanced tutorial](https://github.com/umnilab/METS-R_HPC/blob/master/tutorials/advanced_commands.ipynb)
 for longer experiments, or use [run configurations](run-configuration.md)
@@ -98,5 +92,6 @@ to change the network or number of simulations.
 | Python cannot import `clients` or `utils` | Start in the repository root and select the kernel with the project dependencies. |
 | Docker cannot pull the image | Try `docker pull ghcr.io/umnilab/mets-r_sim:java25` to see the registry response. |
 | Docker starts but METS-R reports `Permission denied` writing logs or trajectories | Check that your account can write to `output/`. Remove any stale Docker user override and run `prepare_sim_dirs(config)` again to create a fresh directory. |
-| The client cannot connect | Check host networking and the selected port, then inspect `logs/mets_r.log` in the run directory printed by the notebook. |
+| The client is waiting for a running simulator | Check host networking, `config.ports[0]` and the startup progress in the run's `logs/mets_r.log`. |
+| The container exited or Docker removed it | Check `logs/mets_r.log` and `logs/startup_<container-id>.log` in the printed run folder. After correcting the error, rerun the preparation and launch cell before the connection cell. |
 | The viewer cannot find a recording | Check that binary trajectory output is enabled and the simulation has written a manifest. See [visualization](visualization.md). |

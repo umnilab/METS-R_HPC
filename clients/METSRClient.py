@@ -215,6 +215,15 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
     # Connection and readiness
     # ------------------------
 
+    def _launch_handle(self):
+        handles = getattr(self.config, "launch_handles", None)
+        if handles:
+            try:
+                return handles[self.sim_index]
+            except (IndexError, KeyError, TypeError):
+                pass
+        return None
+
     def _connect(
             self,
             max_connection_attempts = 5,
@@ -226,13 +235,14 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         self._last_fatal_log_check = float("-inf")
         self._capabilities_cache = None
         connection_profile_start = time.perf_counter()
-        connection_start = time.time()
+        connection_start = time.monotonic()
         max_connection_wait = (
             max_connection_wait
             if max_connection_wait is not None
             else max_connection_attempts * 10
         )
         failed_attempts = 0
+        next_update = 10
         while True:
             try:
                 self.ws = connect(
@@ -254,15 +264,14 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                 if fatal_error is not None:
                     self.state = "failed"
                     raise RuntimeError(fatal_error) from exc
-                elapsed = time.time() - connection_start
+                elapsed = time.monotonic() - connection_start
                 if elapsed >= max_connection_wait:
                     self.state = "failed"
                     raise RuntimeError(
                         f"Could not connect to METS-R SIM at {self.uri} "
                         f"after {elapsed:.1f} seconds and {failed_attempts} attempts. "
-                        "A large network can take longer to load; pass a larger "
-                        "max_connection_wait (seconds) to keep trying. "
-                        "timeout only limits requests."
+                        "Check the simulator logs, port and Docker host networking. "
+                        "If the network is still loading, pass a larger max_connection_wait."
                     ) from exc
 
                 sleep_seconds = min(connection_retry_interval, max_connection_wait - elapsed)
@@ -271,23 +280,21 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                         f"Attempt {failed_attempts} to connect to {self.uri} failed. "
                         f"Retrying in {sleep_seconds:.1f} seconds..."
                     )
+                elif elapsed >= next_update:
+                    print(f"Waiting for METS-R SIM at {self.uri} ({elapsed:.0f}s elapsed)...", flush=True)
+                    next_update += 30
                 time.sleep(sleep_seconds)
 
+        remaining = max_connection_wait - (time.monotonic() - connection_start)
+        self._await_simulator_ready(remaining if max_connection_wait > 0 else None)
         print("Connection established!")
-        self._await_simulator_ready()
         self.startup_timings["connection_seconds"] = (
             time.perf_counter() - connection_profile_start
         )
         self.startup_timings.update(read_simulator_startup_timings(self.sim_folder))
 
         # Record initial startup phases without overwriting them on reconnect.
-        handles = getattr(self.config, "launch_handles", None) if self.config else None
-        if not handles:
-            return
-        try:
-            handle = handles[self.sim_index]
-        except (IndexError, KeyError, TypeError):
-            return
+        handle = self._launch_handle()
         recorder = getattr(handle, "record_timing", None)
         if not callable(recorder):
             return
@@ -308,11 +315,13 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                     and existing_timings.get(phase) is None):
                 recorder(phase, value)
 
-    def _await_simulator_ready(self):
+    def _await_simulator_ready(self, remaining=None):
         """Wait for startup readiness or a valid late-connection heartbeat."""
         ready_timeout = float(
             self._client_config_value("startup_ready_timeout", self.timeout)
         )
+        if remaining is not None:
+            ready_timeout = min(ready_timeout, remaining)
         ready_timeout = max(0.1, ready_timeout)
         try:
             response = self.receive_msg(
@@ -457,7 +466,8 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
             return_errors = False):
         """Receive a simulator response, handling heartbeats, errors, and timeouts."""
         timeout = self.timeout if timeout is None else timeout
-        start_time = time.time()
+        deadline = None if waiting_forever else time.monotonic() + timeout
+        poll_timeout = min(5, max(0.1, timeout))
         while True:
             # A ready/response message may already be queued. Reading simulator
             # logs here can invoke `docker logs` and delay every healthy RPC (and
@@ -469,7 +479,7 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
             try:
                 socket_wait_start = time.perf_counter()
                 try:
-                    raw_msg = self.ws.recv(timeout = min(5, max(0.1, timeout)))
+                    raw_msg = self.ws.recv(timeout=poll_timeout)
                 finally:
                     self._profile_add(
                         socket_wait_time=time.perf_counter() - socket_wait_start
@@ -523,20 +533,16 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                         self.current_tick = 0
                     if return_ready:
                         return msg
-                    continue
-
-                if msg_type == "error" and not return_errors:
+                elif msg_type == "error" and not return_errors:
                     print(f"Error: {msg.get('message', 'Unknown METS-R SIM error')}")
                     return None
-
-                if not ignore_heartbeats or msg_type != "step":
+                elif not ignore_heartbeats or msg_type != "step":
                     return msg
-                # Heartbeats alone do not satisfy a pending request. Retain
-                # bounded diagnostic polling for a stalled simulator which is
-                # still keeping its WebSocket alive.
-                fatal_error = self._fatal_log_error()
-                if fatal_error:
-                    raise RuntimeError(fatal_error)
+                else:
+                    # A heartbeat alone doesn't satisfy a pending request.
+                    fatal_error = self._fatal_log_error()
+                    if fatal_error:
+                        raise RuntimeError(fatal_error)
             except KeyboardInterrupt:
                 raise
             except TimeoutError:
@@ -553,10 +559,13 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                     f"{self.uri}: {exc}"
                 ) from exc
 
-            if time.time() - start_time > timeout and not waiting_forever:
-                if print_timeout:
-                    print("Timeout while waiting for message.")
-                return None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if print_timeout:
+                        print("Timeout while waiting for message.")
+                    return None
+                poll_timeout = min(5, remaining)
 
     def _update_current_tick_from_message(self, msg):
         msg_type = msg.get("messageType")
@@ -830,7 +839,13 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         if not force and now - self._last_fatal_log_check < 1.0:
             return None
         self._last_fatal_log_check = now
-        self._cached_fatal_log_error = read_fatal_simulator_error(self.sim_folder)
+        # The launcher knows the Docker context and ID even if the run folder is gone.
+        handle = self._launch_handle()
+        if (getattr(handle, "backend", None) == "docker"
+                and (not self.sim_folder or os.path.abspath(self.sim_folder) == handle.sim_dir)):
+            self._cached_fatal_log_error = read_fatal_simulator_error(self.sim_folder, launch=handle)
+        else:
+            self._cached_fatal_log_error = read_fatal_simulator_error(self.sim_folder)
         return self._cached_fatal_log_error
 
     def _logMessage(self, direction, msg):

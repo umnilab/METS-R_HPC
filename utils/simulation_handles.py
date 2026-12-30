@@ -49,49 +49,17 @@ def _write_metsr_container_id(sim_dir, container_id):
         container_file.write(str(container_id).strip() + "\n")
 
 
-def _docker_console_tail_from_sim_folder(sim_folder, line_count=160):
-    """Return bounded Docker console output for a launcher-created run."""
-    if not sim_folder:
-        return ""
-    container_file = path.join(
-        os.fspath(sim_folder), "logs", _METSR_CONTAINER_ID_FILENAME
-    )
-    if not path.isfile(container_file):
-        return ""
+def _read_metsr_container_id(sim_folder):
+    """Only probe a specific Docker ID recorded by the launcher."""
+    container_file = path.join(sim_folder, "logs", _METSR_CONTAINER_ID_FILENAME)
     try:
         with open(container_file, "r", encoding="ascii") as source:
             container_id = source.read().strip()
-    except OSError:
-        return ""
-    if not isinstance(container_id, str):
-        return ""
+    except (OSError, UnicodeError):
+        return None
     if re.fullmatch(r"[0-9a-fA-F]{12,64}", container_id) is None:
-        return ""
-
-    docker_executable = os.environ.get(
-        "METSR_DOCKER_EXECUTABLE", "docker"
-    )
-    try:
-        result = subprocess.run(
-            [
-                docker_executable,
-                "logs",
-                "--tail",
-                str(max(1, int(line_count))),
-                container_id,
-            ],
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
-    if result.returncode != 0:
-        return ""
-    return "\n".join(
-        part for part in (result.stdout, result.stderr) if part
-    )
+        return None
+    return container_id
 
 
 def _preparation_duration(options, index):
@@ -118,6 +86,7 @@ class SimulationLaunchHandle:
         process=None,
         launch_result=None,
         docker_executable="docker",
+        docker_cli_args=(),
         log_path=None,
         image=None,
         resources=None,
@@ -131,6 +100,7 @@ class SimulationLaunchHandle:
         self.process = process
         self.launch_result = launch_result
         self.docker_executable = docker_executable
+        self.docker_cli_args = tuple(docker_cli_args)
         self.log_path = log_path
         self.image = image
         self.resources = dict(resources or {})
@@ -241,6 +211,7 @@ class SimulationLaunchHandle:
             self.cleanup_result = subprocess.run(
                 [
                     self.docker_executable,
+                    *self.docker_cli_args,
                     "stop",
                     "--time",
                     str(max(0, int(timeout))),
@@ -342,7 +313,7 @@ class SimulationLaunchGroup(list):
                 "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
             self._crash_guard = subprocess.Popen(
                 [sys.executable, "-I", "-c", _CRASH_GUARD,
-                 self[0].docker_executable, "stop", *self.container_ids],
+                 self[0].docker_executable, *self[0].docker_cli_args, "stop", *self.container_ids],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
         return self
 

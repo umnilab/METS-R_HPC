@@ -33,10 +33,9 @@ python -m pip install -r requirements.txt jupyterlab
 python -m jupyterlab tutorials/basic_tutorial.ipynb
 ```
 
-Start with **Setup** and **Section 1**. The notebook calls `clear_all()`, which
-can stop other METS-R containers. Use a dedicated Docker environment or skip
-those calls. [Notebook instructions](docs/installation.md) cover port 4000
-and running without Kafka.
+Start with **Setup** and **Section 1**. The basic notebook chooses a free
+port for each run and works without Kafka. See the
+[notebook instructions](docs/installation.md) for startup checks and troubleshooting.
 
 ## Next steps
 

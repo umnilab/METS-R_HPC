@@ -1,25 +1,112 @@
 """Read simulator log diagnostics independently of client connection state."""
 
+import json
 import os
+import subprocess
+import threading
 
-from .simulation_handles import _docker_console_tail_from_sim_folder
+from .simulation_handles import _read_metsr_container_id
 
 
-def read_fatal_simulator_error(sim_folder):
-    """Return a fatal JVM log excerpt and known remediation, or None."""
-    if not sim_folder:
-        return None
-    log_path = os.path.join(sim_folder, "logs", "mets_r.log")
+def _startup_log(sim_folder, container_id):
+    return os.path.join(sim_folder, "logs", f"startup_{container_id[:12]}.log")
+
+
+def capture_docker_startup(handle):
+    """Keep uncaught Java errors that disappear when Docker auto-removes the container."""
+    sim_folder = handle.sim_dir
+    container_id = _read_metsr_container_id(sim_folder)
+    if not container_id:
+        return
+    command = [handle.docker_executable, *handle.docker_cli_args, "logs", "--follow", container_id]
+
+    def follow():
+        try:
+            with open(_startup_log(sim_folder, container_id), "wb", buffering=0) as log, subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            ) as reader:
+                # Stop only the log reader. Older images may never print the listening marker.
+                limit = threading.Timer(300, reader.kill)
+                limit.start()
+                try:
+                    for line in reader.stdout:
+                        log.write(line)
+                        if b"WebSocket listening on port" in line or log.tell() >= 1024 * 1024:
+                            break
+                finally:
+                    limit.cancel()
+                    if reader.poll() is None:
+                        reader.kill()
+        except OSError:
+            # Diagnostics are best effort. The normal simulator log remains available.
+            return
+
+    threading.Thread(target=follow, name=f"metsr-startup-{container_id[:12]}", daemon=True).start()
+
+
+def _docker_diagnostics(container_id, startup_path, launch):
+    """Return a confirmed exit reason and recent console output, if available."""
+    command = ([launch.docker_executable, *launch.docker_cli_args] if launch else
+               [os.environ.get("METSR_DOCKER_EXECUTABLE", "docker")])
+
+    def run(*args):
+        return subprocess.run(
+            [*command, *args, container_id], capture_output=True, text=True,
+            errors="replace", timeout=2, check=False,
+        )
+
+    reason = None
+    try:
+        result = run("container", "inspect", "--format", "{{json .State}}")
+        if result.returncode:
+            # Missing permissions, an unavailable daemon or a timeout do not prove exit.
+            if "no such container" in result.stderr.lower() or "no such object" in result.stderr.lower():
+                return "was removed", _log_tail(startup_path)
+        else:
+            state = json.loads(result.stdout)
+            if state.get("Running") and os.path.isfile(startup_path):
+                # During startup the log follower already supplies the console.
+                startup = _log_tail(startup_path)
+                if "WebSocket listening on port" not in startup:
+                    return None, startup
+            if state.get("Status") in ("exited", "dead"):
+                reason = f"exited with code {state.get('ExitCode')}"
+                if state.get("OOMKilled"):
+                    reason += " (out of memory)"
+                if state.get("Error"):
+                    reason += f" ({state['Error']})"
+        logs = run("logs", "--tail", "160")
+        if logs.returncode == 0:
+            return reason, (logs.stdout + "\n" + logs.stderr).strip()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return reason, _log_tail(startup_path)
+
+
+def _log_tail(log_path):
     try:
         with open(log_path, "rb") as log_file:
             log_file.seek(0, os.SEEK_END)
             size = log_file.tell()
             log_file.seek(max(0, size - 65536))
-            file_tail = log_file.read().decode("utf-8", errors="replace")
+            return log_file.read().decode("utf-8", errors="replace")
     except OSError:
-        file_tail = ""
+        return ""
 
-    console_tail = _docker_console_tail_from_sim_folder(sim_folder)
+
+def read_fatal_simulator_error(sim_folder, *, launch=None):
+    """Return a fatal JVM log excerpt or confirmed container exit, or None."""
+    if launch is not None:
+        sim_folder = launch.sim_dir
+    if not sim_folder:
+        return None
+    log_path = os.path.join(sim_folder, "logs", "mets_r.log")
+    container_id = launch.container_id if launch else _read_metsr_container_id(sim_folder)
+    reason, console_tail = None, ""
+    if container_id:
+        startup_path = _startup_log(sim_folder, container_id)
+        reason, console_tail = _docker_diagnostics(container_id, startup_path, launch)
+    file_tail = _log_tail(log_path)
     tail = file_tail
     if console_tail:
         tail = tail + "\n" + console_tail
@@ -30,7 +117,13 @@ def read_fatal_simulator_error(sim_folder):
         "ExceptionInInitializerError",
     )
     if not any(marker in tail for marker in fatal_markers):
-        return None
+        if not reason:
+            return None
+        excerpt = "\n".join(tail.strip().splitlines()[-10:])
+        return (
+            f"METS-R Docker container {container_id[:12]} {reason}. "
+            f"Check {log_path} and {startup_path}, then relaunch the simulation.\n{excerpt}"
+        )
     file_has_fatal = any(marker in file_tail for marker in fatal_markers)
     console_has_fatal = any(
         marker in console_tail for marker in fatal_markers

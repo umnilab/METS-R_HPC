@@ -133,6 +133,17 @@ class StartBlankSimPathTests(unittest.TestCase):
             start_blank_sim.start_metsr_docker_container.assert_called_once_with(mock.ANY, None)
             effects["stop_metsr_docker_container"].assert_called_once_with("abc")
 
+    def test_port_wait_stops_when_the_launched_container_exits(self):
+        with (
+            mock.patch.object(start_blank_sim, "port_reachable", return_value=False),
+            mock.patch("utils.simulation_diagnostics.read_fatal_simulator_error",
+                       return_value="container exited with code 1") as read,
+            mock.patch.object(start_blank_sim.time, "sleep", side_effect=AssertionError("unexpected retry")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "exited with code 1"):
+                start_blank_sim.wait_for_port("localhost", 4000, 300, 0.5, sim_folder="run")
+            read.assert_called_once_with("run")
+
     def test_cli_reports_unavailable_cwd_without_traceback_for_both_file_forms(self):
         source = Path(start_blank_sim.__file__).read_text(encoding="utf-8")
         for script_file in (start_blank_sim.__file__, "start_blank_sim.py"):

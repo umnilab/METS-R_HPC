@@ -8,6 +8,7 @@ import time
 from os import path
 
 from .configuration import _launcher_value
+from .simulation_diagnostics import capture_docker_startup
 from .simulation_commands import (
     DEFAULT_METSR_SIM_IMAGE, _append_resource_arguments, _build_batch_java_command,
     _docker_user_args, _launcher_resources, _shell_args, _thin_run_binding, get_classpath,
@@ -264,6 +265,7 @@ def run_simulation_in_docker(options):
                 container_id=container_id,
                 launch_result=result,
                 docker_executable=docker_executable,
+                docker_cli_args=cli_args,
                 log_path=path.join(sim_dir, "logs", "mets_r.log"),
                 image=image,
                 resources=resources,
@@ -275,6 +277,7 @@ def run_simulation_in_docker(options):
             )
             handles.append(handle)
             _write_metsr_container_id(sim_dir, container_id)
+            capture_docker_startup(handle)
             if getattr(options, "verbose", False):
                 print("Container ID:", container_id)
     except Exception:

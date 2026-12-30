@@ -130,11 +130,19 @@ def port_reachable(host: str, port: int, timeout_s: float = 1.0) -> bool:
         return False
 
 
-def wait_for_port(host: str, port: int, wait_seconds: float, interval_s: float) -> bool:
-    deadline = time.time() + max(0.0, float(wait_seconds))
-    while time.time() <= deadline:
+def wait_for_port(host: str, port: int, wait_seconds: float, interval_s: float, *, sim_folder=None) -> bool:
+    from utils.simulation_diagnostics import read_fatal_simulator_error
+
+    deadline = time.monotonic() + max(0.0, float(wait_seconds))
+    next_check = 0
+    while time.monotonic() <= deadline:
         if port_reachable(host, int(port), timeout_s=min(1.0, max(0.1, float(interval_s)))):
             return True
+        if sim_folder and time.monotonic() >= next_check:
+            fatal_error = read_fatal_simulator_error(sim_folder)
+            if fatal_error:
+                raise RuntimeError(fatal_error)
+            next_check = time.monotonic() + 1
         time.sleep(max(0.1, float(interval_s)))
     return False
 
@@ -284,15 +292,19 @@ def main() -> int:
         container_id = start_metsr_docker_container(config, args.image)
         if container_id:
             print(f"METS-R Docker container ID: {container_id}")
-        if not wait_for_port(args.host, int(args.port), args.wait_seconds, args.probe_interval_s):
-            from utils.simulation_diagnostics import read_fatal_simulator_error
+        try:
+            if not wait_for_port(args.host, int(args.port), args.wait_seconds, args.probe_interval_s,
+                                 sim_folder=sim_folder):
+                from utils.simulation_diagnostics import read_fatal_simulator_error
 
-            fatal_error = read_fatal_simulator_error(sim_folder)
+                fatal_error = read_fatal_simulator_error(sim_folder)
+                raise RuntimeError(
+                    f"METS-R SIM did not open ws://{args.host}:{int(args.port)} within {float(args.wait_seconds):.1f}s. "
+                    + (fatal_error or "Check Docker Desktop host networking and the METS-R logs in the output folder.")
+                )
+        except (Exception, KeyboardInterrupt):
             stop_metsr_docker_container(container_id)
-            raise RuntimeError(
-                f"METS-R SIM did not open ws://{args.host}:{int(args.port)} within {float(args.wait_seconds):.1f}s. "
-                + (fatal_error or "Check Docker Desktop host networking and the METS-R logs in the output folder.")
-            )
+            raise
 
     print(f"METS-R websocket: ws://{args.host}:{int(args.port)}")
     if sim_folder:

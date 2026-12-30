@@ -167,6 +167,55 @@ class ClientLifecycleTests(unittest.TestCase):
         self.socket.close.assert_called_once_with()
         self.register.assert_not_called()
 
+    def test_socket_and_readiness_share_the_connection_budget(self):
+        with mock.patch.object(client_module.time, "monotonic", side_effect=[100, 108]), \
+                mock.patch.object(METSRClient, "receive_msg", return_value=None) as receive:
+            with self.assertRaisesRegex(TimeoutError, "within 2.0 seconds"):
+                self.create(timeout=300, max_connection_wait=10)
+        self.assertEqual(receive.call_args.kwargs["timeout"], 2)
+        self.socket.close.assert_called_once()
+
+    def test_repeated_ready_messages_do_not_extend_a_request(self):
+        client = self.create()
+        self.socket.recv.reset_mock()
+        with mock.patch.object(client_module.time, "monotonic", side_effect=[100, 100.75, 101]):
+            self.assertIsNone(client.receive_msg(True, waiting_forever=False, timeout=1))
+        self.assertEqual(self.socket.recv.call_args_list, [mock.call(timeout=1), mock.call(timeout=0.25)])
+
+    def test_auto_removed_container_aborts_long_connection_wait(self):
+        from utils import simulation_diagnostics
+        from utils.simulation_handles import _write_metsr_container_id
+
+        self.connect.side_effect = ConnectionRefusedError()
+        with tempfile.TemporaryDirectory() as directory:
+            _write_metsr_container_id(directory, "a" * 64)
+            result = mock.Mock(returncode=1, stderr="Error: No such container: " + "a" * 64)
+            with mock.patch.object(simulation_diagnostics.subprocess, "run", return_value=result), \
+                    mock.patch.object(client_module.time, "sleep", side_effect=AssertionError("unexpected retry")):
+                with self.assertRaisesRegex(RuntimeError, "container a{12} was removed"):
+                    self.create(sim_folder=directory, timeout=300, max_connection_wait=300)
+        self.connect.assert_called_once()
+        self.register.assert_not_called()
+
+    def test_missing_run_folder_uses_the_launchers_docker_context(self):
+        from utils import simulation_diagnostics
+        from utils.simulation_handles import SimulationLaunchHandle
+
+        self.connect.side_effect = ConnectionRefusedError()
+        handle = SimulationLaunchHandle(
+            "docker", [], "missing-folder", container_id="b" * 64,
+            docker_executable="docker-test", docker_cli_args=["--context", "test"],
+        )
+        config = SimpleNamespace(launch_handles=[handle])
+        result = mock.Mock(returncode=1, stderr="Error: No such container")
+        with mock.patch.object(simulation_diagnostics.subprocess, "run", return_value=result) as run, \
+                mock.patch.object(client_module.time, "sleep", side_effect=AssertionError("unexpected retry")):
+            with self.assertRaisesRegex(RuntimeError, "container b{12} was removed"):
+                self.create(sim_folder=handle.sim_dir, config=config)
+        command = run.call_args.args[0]
+        self.assertEqual(command[:3], ["docker-test", "--context", "test"])
+        self.assertEqual(command[-1], handle.container_id)
+
     def test_connection_failure_stops_without_registration_or_handshake(self):
         self.connect.side_effect = OSError("connection refused")
         client = METSRClient.__new__(METSRClient)

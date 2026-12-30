@@ -24,10 +24,13 @@ defining `module` as well as the name, signature, description and filters.
 
 ## Connect to a large network
 
-The client keeps trying to connect for 50 seconds while the simulator loads
-its network. New York City can take longer, especially when several
-simulators start together. Raise `max_connection_wait` for such networks.
-`timeout` only limits the requests that follow. Both are in seconds.
+The client allows 50 seconds by default for the connection and readiness
+handshake together. New York City can take longer, especially when several
+simulators start together. Raise `max_connection_wait` for a slow launch.
+`timeout` controls subsequent requests and caps the readiness wait unless
+you set `startup_ready_timeout` on the configuration. All three use seconds.
+Pass the run directory as `sim_folder` so the client can detect a failed
+container while waiting.
 
 ```python
 client = METSRClient(
