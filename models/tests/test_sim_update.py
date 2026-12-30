@@ -101,6 +101,30 @@ class SimulatorUpdateTests(unittest.TestCase):
             self.client.query_route_between_roads("a", "b", access_category="all")
         self.client.send_receive_msg.assert_not_called()
 
+    def test_route_forecast_sends_vehicle_context_only_for_selected_pairs(self):
+        self.client.query_route_between_roads(
+            ["a", "b", "c"], "dest", vehicle_id=[0, 42, None], private_veh=[False, True, False],
+            access_category=[None, None, "bus"],
+        )
+        self.client.send_receive_msg.assert_called_once_with({
+            "messageType": "routesBwRoads",
+            "data": [
+                {"originRoadId": "a", "destinationRoadId": "dest", "vehicleId": 0, "isPrivate": False},
+                {"originRoadId": "b", "destinationRoadId": "dest", "vehicleId": 42, "isPrivate": True},
+                {"originRoadId": "c", "destinationRoadId": "dest", "accessCategory": "bus"},
+            ],
+        }, ignore_heartbeats=True)
+
+    def test_route_forecast_broadcasts_vehicle_and_checks_batch_lengths(self):
+        self.client.query_route_between_roads(["a", "a"], ["b", "c"], vehicle_id=42, private_veh=True)
+        records = self.client.send_receive_msg.call_args.args[0]["data"]
+        self.assertEqual([(r["vehicleId"], r["isPrivate"]) for r in records], [(42, True)] * 2)
+        self.client.send_receive_msg.reset_mock()
+        for name, value in (("vehicle_id", [42]), ("private_veh", [True])):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                self.client.query_route_between_roads(["a", "b"], "c", **{name: value})
+        self.client.send_receive_msg.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

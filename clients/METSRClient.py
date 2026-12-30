@@ -768,7 +768,8 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
         ``category``, ``topic``, and the defining ``module``. Set ``category`` to
         ``query``, ``control``, or
         ``client`` and/or ``topic`` to a topic such as ``taxi`` to filter results.
-        Unknown topics return an empty list; invalid categories raise ValueError.
+        The ``ride_hailing`` filter also finds taxi controls.
+        Unknown topics return an empty list. Invalid categories raise ValueError.
 
         This helper can be called on the class or an existing client instance::
 
@@ -796,7 +797,12 @@ class METSRClient(QueryAPIs, ControlAPIs, VisualizationMixin):
                 api_topic = "visualization"
             if category is not None and api_category != category:
                 continue
-            if topic is not None and api_topic != topic:
+            # Keep the public taxi topic and accept the renamed module as a filter.
+            if api_category == "control" and api_topic == "ride_hailing":
+                if topic not in (None, "taxi", "ride_hailing"):
+                    continue
+                api_topic = "taxi"
+            elif topic is not None and api_topic != topic:
                 continue
 
             signature = inspect.signature(method)

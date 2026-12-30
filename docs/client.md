@@ -119,6 +119,32 @@ defines the fields and replacements for older clients.
   A null deadline means entry is unavailable. Vehicles that have reached
   their deadline still need a gap to enter.
 
+If `query_vehicle_route` returns `ROUTE_NOT_AVAILABLE` for a private
+vehicle queued at its origin, request a forecast at the same tick.
+
+```python
+forecast = client.query_route_between_roads(
+    origin, destination, vehicle_id=42, private_veh=True
+)["data"][0]
+print(forecast["segmentIds"], forecast["entryWaitSeconds"], forecast["travelTime"])
+```
+
+SIM uses the vehicle's current or queued position and lane permissions.
+The forecast leaves the vehicle's route unchanged. Its eventual assignment
+can differ. Both `travelTime` and `travelTimeP90` include the remaining entry
+wait in seconds and can be null when entry is unavailable. For signalized
+movements, `roadTravelTime` includes expected red-light delay on the
+approach. Adding individual road times can therefore give a different total.
+
+### Check passenger waiting times
+
+`query_pending_requests()` and `query_request(reqID)` report
+`currentWaitingTime` and `maxWaitTicks` in ticks. The simulator advances
+waiting time at zone refreshes. With a ten-tick refresh interval, a request
+with a 35-tick limit expires at 40 ticks of accumulated wait, even if the
+party ahead of it can wait longer. Dispatch freezes the wait. Rematching
+adds the time since dispatch once and preserves the original limit.
+
 ### Apply lane rules
 
 Replace `edge_0` with a physical SUMO lane ID from your network. The rule

@@ -109,6 +109,8 @@ class QueryVehiclesMixin:
         private vehicle ID indexes. With IDs, each record contains an interleaved
         ``segmentIds`` path (physical roads and connectors),
         connector-aware remaining distance, and mean/P90 travel-time metrics.
+        For a queued vehicle with ``ROUTE_NOT_AVAILABLE``, call
+        :meth:`query_route_between_roads` with ``vehicle_id`` for a forecast.
 
         Parameters
         ----------

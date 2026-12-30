@@ -201,6 +201,14 @@ def exercise(client, config, report):
     assert entry["departureTick"] >= queue_response["tick"]
     assert "ready" not in entry and "earliestEntryTick" not in entry
     report["entering_queue"] = queue_response
+    forecast = records(client.query_route_between_roads(
+        origin, destination, vehicle_id=900001, private_veh=True))[0]
+    assert forecast["segmentIds"][-1] == destination
+    assert forecast["entryWaitSeconds"] == vehicle["entryWaitSeconds"]
+    assert math.isclose(forecast["travelTime"], forecast["roadTravelTime"]
+                        + forecast["connectorTravelTime"] + forecast["entryWaitSeconds"])
+    assert forecast["travelTimeP90"] >= forecast["travelTime"]
+    report["departure_forecast"] = forecast
     # Newly generated trips wait for their departure tick. Assigned routes
     # become available on entry; advance the actual simulation before querying.
     for _ in range(10):
@@ -229,10 +237,18 @@ def exercise(client, config, report):
     assert records(client.query_lane_access(lane))[0]["allowedVehicles"] == after["allowedVehicles"]
     report["snapshot_restored"] = True
 
-    request = records(client.add_taxi_requests_between_roads(
-        origin, destination, 1, max_waiting_time=50))[0]["requestId"]
+    # The shorter wait must expire even behind a party with a later deadline.
+    requests = records(client.add_taxi_requests_between_roads(
+        [origin, origin], destination, 1, max_waiting_time=[50, 10]))
+    first, second = [row["requestId"] for row in requests]
     pending = {row["requestId"]: row for row in records(client.query_pending_requests())}
-    assert pending[request]["maxWaitTicks"] == 50
+    assert [pending[r]["maxWaitTicks"] for r in (first, second)] == [50, 10]
+    assert all(pending[r]["currentWaitingTime"] == 0 for r in (first, second))
+    client.tick(30)
+    pending = {row["requestId"]: row for row in records(client.query_pending_requests())}
+    assert second not in pending and first in pending
+    assert pending[first]["currentWaitingTime"] in (20, 30)
+    report["passenger_wait"] = pending[first]
     rejected = client.teleport_cosim_vehicle([1, 2], 1, 1, 0, private_veh=True)
     assert [row["errorCode"] for row in rejected["data"]] == ["VEHICLE_NOT_FOUND"] * 2
     exercise_charging(client, origin, destination, report)
@@ -256,6 +272,7 @@ def main():
         config.name = "latest_sim_validation"
         config.thin_run = True
         config.v2x = False
+        config.simulation_zone_refresh_interval = 1  # 10 ticks at the Town05 step size.
         config.java_options = "-Xss8M -Xms256M -Xmx2G"
         config.docker_image = args.image
         # Preserve failed-process logs until this script collects them. The

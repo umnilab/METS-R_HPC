@@ -29,6 +29,7 @@ _PROPERTY_OPTION_ALIASES = {
     "GV_DEMAND_FILE": ("private_gv_demand_file",),
     "EV_CHARGING_PREFERENCE": ("private_ev_charging_preference",),
     "NO_LANECHANGING_LENGTH": ("no_lane_changing_length",),
+    "MLCgamma": ("mlc_gamma",),
 }
 
 # Older templates can omit these keys. Explicit run options still take priority.
@@ -41,6 +42,8 @@ _REQUIRED_SIM_PROPERTY_DEFAULTS = {
     "CHARGING_TAPER_START_SOC": 0.8,
     "CHARGING_TARGET_SOC": 0.9,
     "LANE_ACCESS_FILE": "",
+    "DESIRED_SPEED_STD": 0.5,
+    "HERMAN_MIN_GAP": 2.5,
 }
 
 
@@ -287,10 +290,17 @@ def _property_override_value(key, options, port, instance):
             options, ("rh_share_file", "rh_share_percentage", "rh_wait_file", "rh_waiting_time")
         )
         value = True if found else None
-    if found and key in {"BT_START_HOUR", "N_THREADS", "N_PARTITION"}:
+    if found and key in {
+        "BT_START_HOUR", "N_THREADS", "N_PARTITION",
+        "CHARGING_TAPER_START_SOC", "CHARGING_TARGET_SOC",
+        "CAR_FOLLOWING_MODEL", "LANE_CHANGING_MODEL", "DESIRED_SPEED_STD", "HERMAN_MIN_GAP",
+    }:
         value = _instance_value(value, instance)
+    if found and key in {"DESIRED_SPEED_STD", "HERMAN_MIN_GAP"}:
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not 0 <= value <= sys.float_info.max):
+            raise ValueError(f"{key.lower()} must be a finite non-negative number")
     if found and key in {"CHARGING_TAPER_START_SOC", "CHARGING_TARGET_SOC"}:
-        value = _instance_value(value, instance)
         is_target = key == "CHARGING_TARGET_SOC"
         if (isinstance(value, bool) or not isinstance(value, (int, float))
                 or not 0 <= value <= 1 or (is_target and value == 0)):

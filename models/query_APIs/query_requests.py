@@ -12,7 +12,9 @@ class QueryRequestsMixin:
         Without ``zoneID`` returns pending requests across all zones. With a
         zone ID, returns pending requests in that zone. Request records include
         ``requestId`` (used by ``dispatch_taxi``), origin/destination
-        zones and roads, party size, waiting-time fields, and a queue status.
+        zones and roads, party size, and queue status. ``currentWaitingTime``
+        advances in ticks at zone refreshes while the party is waiting. Each
+        party expires when its wait reaches or exceeds its own ``maxWaitTicks``.
         """
         msg = {"messageType": "pendingRequests"}
         if zoneID is not None:

@@ -66,14 +66,50 @@ Keep the launch group open until every worker finishes. Exiting the
 | `num_etaxi`, `num_ebus`, `rh_demand_factor` | Set fleet sizes and the ride-hailing demand multiplier. |
 | `lane_access_file`, `roundabout_lateral_acceleration` | Supply a JSON lane policy under `data/` and a lateral acceleration cap in m/s². |
 | `sim_step_size` | Simulated seconds per tick. A value of `0.1` advances one second in ten ticks. |
-| `car_following_model` | Select `HERMAN`, `KRAUSS`, `IDM`, `WIEDEMANN74` or `WIEDEMANN99`. An unknown name stops the run at startup. |
-| `lane_changing_model` | Select `AHMED` or `LC2013`. An unknown name stops the run at startup. |
+| `car_following_model` | Select `IDM` (default), `HERMAN`, `KRAUSS`, `WIEDEMANN74` or `WIEDEMANN99`. |
+| `lane_changing_model` | Select `AHMED` (default) or `LC2013`. |
+| `desired_speed_std` | Standard deviation of drivers' desired speeds in m/s. The default is 0.5. Zero turns off random speed variation. |
+| `herman_min_gap` | Bumper clearance in meters for `HERMAN` predictive braking. The default is 2.5. Zero keeps the stopping check active with no extra clearance. |
 | `k_shortest_path`, `k_value`, `theta_logit` | With `k_shortest_path` set to `true`, drivers choose among the `k_value` fastest routes by a logit model with scale `theta_logit` (per second). Otherwise they take the fastest route. |
 | `dispatching_controlled_by_control_apis`, `repositioning_controlled_by_control_apis`, `charging_controlled_by_control_apis` | Leave these decisions to your controller. Enable only the ones it will make. |
 | `v2x` | Enable simulator messages for [Kafka](v2x.md). Turn it off for a run without a broker. |
 | `enable_trajectory_binary_write`, `json_output` | Enable binary recordings for [playback](visualization.md) or legacy JSON output. |
 | `thin_run` | Mount shared inputs read-only and write each run's properties separately. The default copies the data tree. |
 | `docker_image`, `docker_cpus`, `docker_memory`, `jvm_options` | Select a simulator image and tune resources per container. |
+
+### Compare driver models
+
+`car_following_model`, `lane_changing_model`, `desired_speed_std` and
+`herman_min_gap` each accept one value or a list in simulation order. Use
+finite, non-negative numbers for the speed deviation and bumper clearance.
+SIM stops at startup if it encounters an unknown model.
+
+Add these fields to the two-seed experiment to run IDM and HERMAN
+with random speed variation disabled.
+
+```json
+{
+  "car_following_model": ["IDM", "HERMAN"],
+  "desired_speed_std": 0,
+  "herman_min_gap": 2.5
+}
+```
+
+The defaults changed with [SIM's driver model update](https://github.com/umnilab/METS-R_SIM/blob/d9e6ed792050053b84c4ba7764fed43a26efacdf/docs/driver-models.md#changes-to-the-sample-settings).
+Runs that previously inherited `HERMAN` now use `IDM`. Set
+`"car_following_model": "HERMAN"` to keep that model. Trajectories can
+still change with the new braking and lane-change rules.
+
+- AHMED now uses minimum lead and lag gaps of 0.9144 and 1.524 meters for
+  both required (`min_lead`, `min_lag`) and optional (`min_lead_dlc`,
+  `min_lag_dlc`) changes. `mlc_gamma` sets `MLCgamma` in inverse square meters.
+- Krauss now chooses acceleration every tick. Wiedemann 74 uses one tick
+  for its collision response. Both Wiedemann models disable the jerk limit
+  by default.
+- LC2013 enables keeping right and adapts its lookahead to speed by default.
+
+The launcher fills in `DESIRED_SPEED_STD` and `HERMAN_MIN_GAP` when an older
+template omits them. Explicit JSON settings override template values.
 
 ### Set charging behavior
 

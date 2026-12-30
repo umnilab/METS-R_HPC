@@ -22,13 +22,24 @@ Kafka service, or container is stopped. The report and simulator artifacts stay
 under `output/`; the test container is removed. A failed startup is reported
 with the actual Docker console error before trying client operations.
 
-The checks cover canonical route and active-segment responses, EV creation and
-departure, partial lane-query/control responses, a timed bus/microtransit lane
-rule, stepping past the rule boundary, sending EVs to charge with and without a
-chosen charger type and station, the error codes for charger types that cannot
-be used, and snapshot restoration. The test also
-receives and decodes a real v9 visualization WebSocket frame through its final
-byte and checks populated simulator trajectory chunks and manifest metadata.
+The live check creates EVs, forecasts a queued departure, verifies route
+and active-segment responses, and checks passenger waiting limits. It tests
+partial lane queries and controls, advances past a timed bus lane rule,
+and restores a snapshot. Charging checks cover automatic and explicit
+charger selection and errors for unavailable or invalid types. The test
+also decodes a complete v9 visualization frame and checks the recorded
+trajectory chunks and manifest.
+
+## December 29, 2026 verification
+
+The Java 25 image for [SIM `d9e6ed7`](https://github.com/umnilab/METS-R_SIM/commit/d9e6ed792050053b84c4ba7764fed43a26efacdf)
+passed the Town05 quick start and the live check through tick 85. Four
+additional Town05 runs verified vehicle motion with HERMAN, KRAUSS,
+WIEDEMANN74 and WIEDEMANN99 alongside the default IDM run. The four
+offline suites above had **689 passes and 39 skips**.
+
+The verified image is
+`ghcr.io/umnilab/mets-r_sim@sha256:1c7809667660cb7fdae9c28abf044ac0e34c98bd05f9308846b1795041ae04ee`.
 
 ## December 27, 2026 verification
 

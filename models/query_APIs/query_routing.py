@@ -10,8 +10,9 @@ import threading
 
 import networkx as nx
 
-from models._api_utils import _apply_route_access
+from models._api_utils import _apply_route_access, _batch_field_values
 from utils.configuration import _read_property_values
+from utils.primitives import _as_list
 
 
 class QueryRoutingMixin:
@@ -155,9 +156,13 @@ class QueryRoutingMixin:
         assert res["messageType"] == "multiRoutesBwCoords", res["messageType"]
         return res
 
-    def query_route_between_roads(self, orig_road, dest_road, *, access_category=None):
+    def query_route_between_roads(self, orig_road, dest_road, *, access_category=None,
+                                  vehicle_id=None, private_veh=False):
         """Query the shortest path between two roads identified by their SUMO IDs.
 
+        With a vehicle ID, SIM forecasts a route from the vehicle's current
+        or queued position using its own lane permissions. This works before
+        departure and leaves the assigned route unchanged. Without an ID,
         ``access_category`` selects lane permissions (default private_gv).
 
         Each query pair returns a connector-aware route record::
@@ -173,8 +178,10 @@ class QueryRoutingMixin:
               'priorOnlySegmentCount': <int>
             }
 
-        Separate physical-road and connector distance/travel-time fields are
-        also returned. The server returns ``'error'`` if no path was found.
+        ``roadTravelTime`` includes estimated signal delays. Vehicle forecasts
+        also include ``entryWaitSeconds`` in both travel-time totals. If entry
+        is unavailable, the wait and totals are null. An unreachable
+        destination produces an error record.
 
         Parameters
         ----------
@@ -182,20 +189,23 @@ class QueryRoutingMixin:
             SUMO road ID(s) of the origin road.
         dest_road : str | list[str]
             SUMO road ID(s) of the destination road (matched pairwise).
+        vehicle_id : int | list[int | None] | None
+            Vehicle to route for, or None to use the supplied origin road.
+        private_veh : bool | list[bool]
+            True for private EVs and GVs, False for public vehicles.
+            Scalar options apply to every road pair.
         """
         msg = {"messageType": "routesBwRoads", "data": []}
-        if not isinstance(orig_road, list):
-            orig_road = [orig_road]
-
-        if not isinstance(dest_road, list):
-            dest_road = [dest_road] * len(orig_road)
-        assert len(orig_road) == len(dest_road), "Length of orig_road and dest_road must be the same"
-
-        for orig_road, dest_road in zip(orig_road, dest_road):
-            msg["data"].append({
-                "originRoadId": orig_road,
-                "destinationRoadId": dest_road,
-            })
+        origins = _as_list(orig_road)
+        count = len(origins)
+        destinations = _batch_field_values(dest_road, count, "dest_road", "orig_road")
+        vehicles = _batch_field_values(vehicle_id, count, "vehicle_id", "orig_road")
+        flags = _batch_field_values(private_veh, count, "private_veh", "orig_road")
+        for origin, destination, vehicle, private in zip(origins, destinations, vehicles, flags):
+            record = {"originRoadId": origin, "destinationRoadId": destination}
+            if vehicle is not None:
+                record.update(vehicleId=vehicle, isPrivate=private)
+            msg["data"].append(record)
 
         _apply_route_access(msg["data"], access_category)
 
