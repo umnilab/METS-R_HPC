@@ -20,7 +20,8 @@ class InstalledDemos(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.work = Path(folder.name) / "demo run"
+        # Match the launcher's resolved paths even when Windows gives us a short temp path.
+        self.work = Path(folder.name).resolve() / "demo run"
         self.work.mkdir()
         output = patch.dict(os.environ, METSR_OUTPUT=str(self.work / "output"))
         output.start()
