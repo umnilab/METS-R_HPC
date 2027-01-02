@@ -16,6 +16,7 @@ from websockets.sync.client import connect
 
 import metsr
 from metsr.clients.METSRClient import DIRECT_CONNECTION
+from metsr.dashboard.monitor import RunMonitor
 from metsr.telemetry import read_records
 from metsr.tests.browser import Browser, find_browser
 from metsr.tests.live import BACKEND, LiveCase, running
@@ -76,13 +77,24 @@ class LivePageCase(LiveCase):
                              f" app.state.viewState.zoom])({APP}({FRAME}.contentDocument))")
 
 
+class PacedRunMonitor(RunMonitor):
+    """Start at real time so a short run cannot finish while the browser loads the map."""
+
+    def attach(self, session):
+        super().attach(session)
+        self.command("speed", run_id=session.run_id, speed=1)
+
+
 class FormRunCase(LivePageCase):
     """A run from the form gives the same traffic as its exported JSON file and its exported script."""
 
     def check(self, scenario, view=None):
         """``view`` is the center and zoom that the map was imported with."""
         folder = self.folder / scenario
-        with metsr.Dashboard(output_dir=folder / "form") as dashboard:
+        with (
+            mock.patch("metsr.dashboard.server.RunMonitor", PacedRunMonitor),
+            metsr.Dashboard(output_dir=folder / "form") as dashboard,
+        ):
             page = self.tab(dashboard.url + "#new")
             page.wait_for("typeof catalog === 'object' && catalog !== null")
             for name, value in {"config": scenario, "seed": 11, "horizon_s": 60, "record_s": 1, "backend": BACKEND, **TRAFFIC}.items():
@@ -98,6 +110,8 @@ class FormRunCase(LivePageCase):
             page.click("[data-action=pause]")
             page.wait_for("document.querySelector('#run-state').textContent.includes('Paused')")
             self.picture(page, scenario)
+            page.fill("#speed", "")  # Finish at full speed after checking the live map.
+            page.wait_for("page.run.speed === null && !document.querySelector('[data-action=resume]').disabled")
             page.click("[data-action=resume]")
             page.wait_for("document.querySelector('#run-state').textContent.includes('Completed')", timeout=60)
             exported, script = page.evaluate("Promise.all(['config.json', 'experiment.py'].map(name => fetch(`/api/runs/${page.key}/${name}`).then(reply => reply.text())))")
