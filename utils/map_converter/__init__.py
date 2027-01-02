@@ -9,18 +9,11 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
+import _metsr_checkout  # noqa: F401  (also support running the converter from a source checkout)
+from metsr.resources import paired_xodr
 from .network import Network, validate
 
 CARLA_ROOT = Path(__file__).resolve().parents[2] / "data/CARLA"
-
-
-def paired_xodr(network):
-    network = Path(network)
-    stem = network.name.removesuffix(".net.xml")
-    path = network.with_name(stem + ".xodr")
-    if not path.exists() and stem == "Town10":
-        return network.with_name("Town10HD.xodr")
-    return path
 
 
 def destination(source):

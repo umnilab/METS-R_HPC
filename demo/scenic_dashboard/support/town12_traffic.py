@@ -1,6 +1,6 @@
 """Scenic dashboard's Town12 region selection, in OpenDRIVE/Scenic meters."""
 
-from utils.dashboard.traffic import (
+from metsr.utils.dashboard.traffic import (
     install_destination_routing,
     traffic_parameters as region_traffic_parameters,
 )

@@ -1,0 +1,56 @@
+/* Colors and parts shared by the dashboard, the replay page and saved reports. */
+:root {
+  color-scheme: light dark;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --muted: #5f5f5f; --grid: #e7e7e7; --axis: #b9b9b9;
+  --border: #d9d9d9; --accent: #1f6fc4; --on-accent: #ffffff;
+  --good: #0a7d1a; --warning: #8a5a00; --bad: #b3261e;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --muted: #a8a8a8; --grid: #303030; --axis: #5a5a5a;
+    --border: #3a3a3a; --accent: #5aa2f0; --on-accent: #0b0b0b;
+    --good: #4cc95d; --warning: #fbb315; --bad: #ff8a80;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1, h2, h3 { line-height: 1.25; margin: 0 0 8px; font-weight: 600; }
+h1 { font-size: 20px; } h2 { font-size: 16px; } h3 { font-size: 14px; }
+p { margin: 0 0 8px; max-width: 75ch; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 4px 12px 4px 0; text-align: right; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 600; }
+
+.chart { margin: 0; min-width: 0; }
+.chart figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.chart-title { font-weight: 600; }
+.chart-toggle { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 2px 4px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); }
+.chart-key::before { content: ""; display: inline-block; width: 12px; height: 3px; border-radius: 2px;
+  background: var(--key); margin-right: 6px; vertical-align: middle; }
+.chart-plot { position: relative; }
+.chart-plot svg { display: block; max-width: 100%; }
+.chart-grid { stroke: var(--grid); stroke-width: 1; }
+.chart-axis { stroke: var(--axis); stroke-width: 1; }
+.chart-reference { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.chart-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-note { fill: var(--muted); font-size: 13px; }
+.chart-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-crosshair { stroke: var(--axis); stroke-width: 1; }
+.chart-cursor { stroke: var(--ink); stroke-width: 1.5; }
+.chart-dot { stroke: var(--surface); stroke-width: 2; }
+.chart-seek { cursor: pointer; }
+.chart-tooltip { position: absolute; top: 8px; z-index: 2; pointer-events: none; padding: 6px 10px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: 0 2px 8px rgb(0 0 0 / 15%); white-space: nowrap; }
+.chart-tooltip-time { color: var(--muted); }
+.chart-table { max-height: 240px; overflow: auto; }
+.status { font-weight: 600; }
+.status-good { color: var(--good); } .status-warning { color: var(--warning); } .status-bad { color: var(--bad); }
+@media (forced-colors: active) { .chart-line { stroke: CanvasText; } }

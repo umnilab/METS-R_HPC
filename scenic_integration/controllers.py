@@ -233,7 +233,7 @@ def create_scenic_pcla(simulation, ego, agent_type, route, route_output=None):
         if len(waypoints) <= 1:
             raise RuntimeError("PCLA route needs at least two road waypoints")
         if route_output is None:
-            output_root = Path(__file__).resolve().parents[1] / "output" / "scenic"
+            output_root = Path.cwd() / "output" / "scenic"
             output_root.mkdir(parents=True, exist_ok=True)
             run_dir = Path(tempfile.mkdtemp(prefix="run_", dir=output_root))
             route_output = run_dir / "routes" / "ego_route.xml"

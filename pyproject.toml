@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metsr"
+description = "Launch, control, visualize and train controllers for METS-R traffic simulations"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "CC-BY-4.0"
+license-files = ["LICENSE", "data/NOTICE.md"]
+authors = [{ name = "UMNILAB" }]
+keywords = ["traffic simulation", "reinforcement learning", "electric vehicles", "V2X"]
+classifiers = [
+  "Intended Audience :: Science/Research",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = ["networkx", "websockets>=14"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+dashboard = ["Pillow", "pyproj"]
+viz = ["matplotlib", "pyproj"]
+kafka = ["kafka-python>=2.0.2"]
+v2x = ["asn1tools>=0.166.0"]
+rl = [
+  "gymnasium>=1.0; python_full_version >= '3.10.12'",
+  "gymnasium>=1.0,<1.4; python_full_version < '3.10.12'",  # "import gymnasium" 1.4.0 fails on Python 3.10.6.
+  "numpy",
+  "scipy>=1.11",
+]
+sb3 = ["metsr[rl]", "stable-baselines3>=2.4", "matplotlib"]
+# The carla package itself is not listed, because it has to match the version of the CARLA server.
+carla = ["numpy", "Pillow", "imageio-ffmpeg"]
+full = ["metsr[dashboard,viz,kafka,v2x,rl,sb3]"]
+
+[project.scripts]
+metsr = "metsr.cli:main"
+
+[project.urls]
+Documentation = "https://umnilab.github.io/METS-R_doc/"
+Source = "https://github.com/umnilab/METS-R_HPC"
+
+[tool.setuptools.dynamic]
+version = { attr = "metsr._version.__version__" }
+
+[tool.setuptools.package-data]
+metsr = ["datasets.json", "dashboard/static/**/*", "utils/visualization/*.js", "utils/dashboard/*.txt"]
+"metsr.demo.scenic_dashboard" = ["index.html", "examples/*.json", "support/agent_benchmarks.json"]

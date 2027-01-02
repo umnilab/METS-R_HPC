@@ -129,7 +129,7 @@ class PanelAPITests(unittest.TestCase):
             time.sleep(.03)
             return 0
 
-        with patch("demo.scenic_dashboard.support.experiment_runner.run_batch", side_effect=run) as batch:
+        with patch("metsr.demo.scenic_dashboard.support.experiment_runner.run_batch", side_effect=run) as batch:
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 result = scenic_dashboard.main(["--worker", str(config_path)])
         self.assertEqual(result, 0, output.getvalue())

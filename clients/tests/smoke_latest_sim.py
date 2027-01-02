@@ -283,7 +283,7 @@ def main():
             config.metsr_port = [probe.getsockname()[1]]
         prepare_sim_dirs(config)
         report["run_directory"] = str(Path(config.sim_dirs[0]).resolve())
-        launches = run_simulation_in_docker(config)  # launcher always pulls
+        launches = run_simulation_in_docker(config)
         container_id = launches[0].container_id
         report["container_id"] = container_id
         info = json.loads(docker("inspect", container_id).stdout)[0]

@@ -14,6 +14,7 @@ import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1]
 REPO_ROOT = PACKAGE.parents[1]
+SOURCES = REPO_ROOT / "src/metsr/utils/dashboard"
 PUBLIC_API = (
     "NetworkMetricsSampler", "PanelVisibility", "RunPerformance", "RunVideoRecorder",
     "StartupTimings", "V2XCollector", "sample_resources", "render_with_records",
@@ -24,7 +25,8 @@ PUBLIC_API = (
 class DashboardImportBoundaryTests(unittest.TestCase):
     def test_shared_code_has_no_reverse_dependency_on_demos(self):
         violations = []
-        for path in PACKAGE.glob("*.py"):
+        self.assertGreater(len(list(SOURCES.glob("*.py"))), 10)
+        for path in SOURCES.glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 names = []
                 if isinstance(node, ast.Import):
@@ -80,7 +82,7 @@ class DashboardImportBoundaryTests(unittest.TestCase):
                 for name in public_names:
                     value = getattr(package, name)
                     assert callable(value), (name, type(value))
-                    assert value.__module__.startswith('utils.dashboard.'), name
+                    assert value.__module__.startswith('metsr.utils.dashboard.'), name
                 assert set(public_names).issubset(set(package.__all__))
             assert not attempts, attempts
             assert not any(name.split('.', 1)[0] in forbidden for name in sys.modules)

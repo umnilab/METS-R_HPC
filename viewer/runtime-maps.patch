@@ -1,0 +1,980 @@
+diff --git a/.gitignore b/.gitignore
+index b2e96d5..6ec63d6 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,5 +1,6 @@
+ # Project exclude paths
+ /dist/*.js
++/dist-offline/
+ /dist/*.png
+ /dist/*.txt
+ /node_modules/
+diff --git a/dist/style.css b/dist/style.css
+index aba3f2a..bc2f8b4 100644
+--- a/dist/style.css
++++ b/dist/style.css
+@@ -32,6 +32,37 @@ body{
+     z-index:1;
+ }
+ 
++.map-error{
++    position: absolute;
++    z-index: 10;
++    top: 16px;
++    left: 50%;
++    transform: translateX(-50%);
++    max-width: 560px;
++    padding: 10px 14px;
++    border-left: 4px solid #dc3c3d;
++    border-radius: 4px;
++    background: #fff;
++    color: #222;
++    overflow-wrap: anywhere;
++}
++
++.view-actions{
++    display: flex;
++    gap: 8px;
++}
++
++.button:disabled{
++    background: #d5d8dc;
++    color: #5b6168;
++    cursor: default;
++}
++
++.viewer-build{
++    color: #5b6168;
++    font-size: 12px;
++}
++
+ .button {
+     background-color: #1f2933;
+     color: #fff;
+diff --git a/offline/index.html b/offline/index.html
+new file mode 100644
+index 0000000..f0581fc
+--- /dev/null
++++ b/offline/index.html
+@@ -0,0 +1,14 @@
++<!DOCTYPE html>
++<html lang="en">
++<head>
++  <meta charset="UTF-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <link rel="icon" href="data:,">
++  <link rel="stylesheet" href="style.css">
++  <title>METS-R Vis</title>
++</head>
++<body>
++<div id="root"></div>
++<script src="index.js"></script>
++</body>
++</html>
+diff --git a/package.json b/package.json
+index c1e5cb4..9eaa351 100644
+--- a/package.json
++++ b/package.json
+@@ -6,7 +6,8 @@
+   "scripts": {
+     "start": "webpack-dev-server --progress --hot --open",
+     "test": "node --preserve-symlinks --preserve-symlinks-main --test tests",
+-    "build": "webpack  --config ./webpack.config.js"
++    "build": "webpack  --config ./webpack.config.js",
++    "build:offline": "webpack --config ./webpack.config.js --mode production --env offline"
+   },
+   "dependencies": {
+     "@deck.gl/aggregation-layers": "^8.9.35",
+diff --git a/src/app.js b/src/app.js
+index 7145210..87737be 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -12,6 +12,7 @@ import { Legend } from './legend';
+ import { Client } from './client';
+ import { AgentChart, Chart, FacilityChart } from './chart';
+ import { scaleThreshold } from 'd3-scale';
++import { CUSTOM_MAP_ID, createRuntimeMap, fetchJson } from './runtimeMap.mjs';
+ 
+ import gv from '../res/gv.png';
+ import bus from '../res/bus.png';
+@@ -383,6 +384,7 @@ const PLAYBACK_MIN_FRAMES_PER_TICK = 2;
+ const PLAYBACK_MAX_TICKS_PER_FRAME = 3;
+ const DEFAULT_STREAM_URL = 'ws://localhost:8765';
+ const DEFAULT_SIMULATION_STEP_SIZE = 0.2;
++const TIMELINE_HEIGHT = 80;
+ 
+ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+ 
+@@ -407,7 +409,7 @@ const getPlaybackTiming = (speed) => {
+   };
+ };
+ 
+-const MAP_CONFIGS = {
++const MAP_CONFIGS = !__BUNDLED_MAPS__ ? {} : {
+   1: {
+     name: 'NYC',
+     load: () => import('../res/map/NYC.json'),
+@@ -508,10 +510,26 @@ const MAP_CONFIGS = {
+   }
+ };
+ 
++// The offline build has no road networks of its own. It asks its server for
++// the maps in maps/index.json, which also names the maps with numeric IDs.
++const DEFAULT_MAP_ID = __BUNDLED_MAPS__ ? 1 : null;
++
++const getStartupText = (names) => {
++  const params = getStartupSearchParams();
++  return params ? String(getFirstSearchParamValue(params, names) || '').trim() : '';
++};
++
++const getStartupMapConfigUrl = () => getStartupText(['MapConfig', 'mapConfig', 'map_config']);
++const getStartupReplayUrl = () => getStartupText(['Replay', 'replay', 'ReplayURL', 'replayURL', 'replay_url']);
++const getStartupFollow = () => ['1', 'true', 'yes'].includes(getStartupText(['Follow', 'follow']).toLowerCase());
++
+ const getStartupMapId = () => {
+   const params = getStartupSearchParams();
+   if (!params) {
+-    return 1;
++    return DEFAULT_MAP_ID;
++  }
++  if (getStartupMapConfigUrl()) {
++    return CUSTOM_MAP_ID;
+   }
+   const value = getFirstSearchParamValue(params, [
+     'Map',
+@@ -524,8 +542,12 @@ const getStartupMapId = () => {
+     'mapIndex',
+     'map_index'
+   ]);
+-  const mapId = Number(value);
+-  return Number.isInteger(mapId) && MAP_CONFIGS[mapId] ? mapId : 1;
++  // An unknown ID is kept, so that loading it reports the mistake.
++  const text = String(value === null ? '' : value).trim();
++  if (!text) {
++    return DEFAULT_MAP_ID;
++  }
++  return Number.isInteger(Number(text)) ? Number(text) : text;
+ };
+ 
+ // initialize link dictionary
+@@ -545,6 +567,13 @@ export const COLOR_SCALE = scaleThreshold()
+     [112, 247, 76]
+   ]);
+ 
++const EMPTY_VIEW_STATE = { longitude: 0, latitude: 0, zoom: 1, maxZoom: 22, pitch: 0, bearing: 0 };
++const SIDEBAR_WIDTH = 320;
++
++const readNumber = value => (value === undefined || value === null || !Number.isFinite(Number(value))
++  ? undefined
++  : Number(value));
++
+ const defaultPlotData = () => ({
+   ticks: [0],
+   meanSpeed: [16],
+@@ -831,7 +860,16 @@ class App extends Component {
+     this.initialSelectedVehicleIdentity = getStartupSelectedVehicleIdentity();
+     this.initialMapId = getStartupMapId();
+     this.initialStreamUrl = getStartupStreamUrl();
+-    const initialMapConfig = MAP_CONFIGS[this.initialMapId] || MAP_CONFIGS[1];
++    this.initialReplayUrl = getStartupReplayUrl();
++    // For small embedded views: Sidebar=0 starts with the controls and the legend folded.
++    // Vehicles are drawn larger there.
++    this.compact = ['0', 'false', 'no'].includes(getStartupText(['Sidebar', 'sidebar']).toLowerCase());
++    const mapConfigUrl = getStartupMapConfigUrl();
++    if (mapConfigUrl) {
++      MAP_CONFIGS[CUSTOM_MAP_ID] = createRuntimeMap(mapConfigUrl);
++    }
++    this.mapIndexLoad = __BUNDLED_MAPS__ ? null : this.loadMapIndex();
++    const initialMapConfig = MAP_CONFIGS[this.initialMapId] || { initialViewState: EMPTY_VIEW_STATE, defaultLinks: 1 };
+     const initialSettings = Object.keys(TRIPS_CONTROLS).reduce(
+       (accu, key) => ({
+         ...accu,
+@@ -842,13 +880,16 @@ class App extends Component {
+     initialSettings.links = initialMapConfig.defaultLinks;
+     this.state = {
+       title: 'METS-R SIM',
+-      sidebarOpen: true,
++      sidebarOpen: !this.compact,
+       plotdata: defaultPlotData(),
+       connected: false,
+       streamConnected: false,
+       data_url: null,
+       manifestStatus: 'Replay a trajectory manifest or connect to a live stream.',
+       manifestError: null,
++      mapError: null,
++      mapName: null,
++      following: getStartupFollow(),
+       selected_vehicle: null,
+       selected_vehicle_identity: cloneSelectedVehicleIdentity(this.initialSelectedVehicleIdentity),
+       selected_facility: null,
+@@ -862,7 +903,7 @@ class App extends Component {
+       currentTick: 0,
+       viewState: initialMapConfig.initialViewState,
+       frameVersion: 0,
+-      map: this.initialMapId,
++      map: null,
+       step_size: DEFAULT_SIMULATION_STEP_SIZE,
+       fallback_step_size: DEFAULT_SIMULATION_STEP_SIZE,
+       maximal_time: 0,
+@@ -883,6 +924,8 @@ class App extends Component {
+     this.setPlayback = this.setPlayback.bind(this);
+     this.searchFacilityById = this.searchFacilityById.bind(this);
+     this.toggleSidebar = this.toggleSidebar.bind(this);
++    this.resetView = this.resetView.bind(this);
++    this.setFollowing = this.setFollowing.bind(this);
+ 
+     this.timer = null;
+     this.current_frame = 0;
+@@ -923,6 +966,7 @@ class App extends Component {
+   }
+ 
+   componentDidMount () {
++    this.mounted = true;
+     console.log('Loaded initial states!');
+     const mapLoad = this.loadMap(this.initialMapId);
+     if (typeof window !== 'undefined') {
+@@ -930,14 +974,35 @@ class App extends Component {
+         connectStream: this.connectStream,
+         disconnectStream: this.disconnectStream
+       };
++      // A separate statement: helpers patch the assignment above by its text.
++      Object.assign(window.METSRVis, {
++        build: __VIEWER_BUILD__,
++        loadHistory: this.loadHistory,
++        resetView: this.resetView,
++        setFollowing: this.setFollowing,
++        seek: this.seekToTick,
++        setPlaying: this.setPlayback,
++        // For pages that embed the viewer and keep charts in step with it.
++        getPlayback: () => ({
++          tick: this.getDisplayTick(),
++          lastTick: this.state.maximal_time,
++          stepSize: this.state.step_size,
++          playing: this.state.settings.play,
++          live: this.streamMode,
++          error: this.state.mapError || this.state.manifestError || null
++        })
++      });
+     }
+-    if (this.initialStreamUrl) {
+-      mapLoad
+-        .then(() => this.connectStream(this.initialStreamUrl))
+-        .catch(error => {
+-          this.setState({ manifestError: error && error.message ? error.message : String(error) });
+-        });
+-    }
++    // Vehicles without their road network would be misleading, so a map that
++    // cannot be loaded also stops here. loadMap shows the reason.
++    mapLoad
++      .then(() => {
++        if (this.initialReplayUrl) {
++          return this.loadHistory(new URL(this.initialReplayUrl, window.location.href).href);
++        }
++        return this.initialStreamUrl ? this.connectStream(this.initialStreamUrl) : undefined;
++      })
++      .catch(error => console.error(error));
+   }
+ 
+   componentWillUnmount () {
+@@ -956,16 +1021,92 @@ class App extends Component {
+   }
+ 
+   getInitialViewState () {
+-    const config = MAP_CONFIGS[this.state.map] || MAP_CONFIGS[this.state.settings.map] || MAP_CONFIGS[1];
+-    return config.initialViewState;
++    return this.getMapViewState(MAP_CONFIGS[this.state.map]);
++  }
++
++  getMapViewState (config) {
++    if (!config || !config.getView) {
++      return config ? config.initialViewState : EMPTY_VIEW_STATE;
++    }
++    return config.getView({
++      width: window.innerWidth,
++      height: window.innerHeight,
++      bottom: TIMELINE_HEIGHT,
++      left: this.state.sidebarOpen && window.innerWidth > 700 ? SIDEBAR_WIDTH : 0
++    });
++  }
++
++  resetView () {
++    this.setState({ viewState: this.getInitialViewState(), following: false });
++  }
++
++  // Keep the selected vehicle in the middle until the user drags the map.
++  setFollowing (following) {
++    this.setState({ following: Boolean(following) }, () => {
++      if (this.state.following) {
++        this.renderCurrentFrame(0, { appendPlot: false });
++      }
++    });
++  }
++
++  // Read which maps the server of an offline build offers.
++  async loadMapIndex () {
++    const url = new URL(getStartupText(['MapIndex', 'mapIndex', 'map_index_url']) || '../maps/index.json', document.baseURI);
++    const index = await fetchJson(url.href, 'The list of maps').catch(() => ({ maps: [] }));
++    (index.maps || []).forEach(entry => {
++      const config = createRuntimeMap(new URL(entry.config, url).href, entry.title || entry.name);
++      MAP_CONFIGS[entry.name] = config;
++      if (Number.isInteger(entry.id)) {
++        MAP_CONFIGS[entry.id] = config;
++      }
++    });
++    if (this.mounted) {
++      this.forceUpdate(); // Fill the map menu.
++    }
+   }
+ 
+-  loadMap (mapId) {
++  getMapOptions () {
++    const builtIn = TRIPS_CONTROLS.map.optValue.filter(option => MAP_CONFIGS[option.value]);
++    const listed = new Set(builtIn.map(option => MAP_CONFIGS[option.value]));
++    const added = Object.keys(MAP_CONFIGS)
++      .filter(id => !listed.has(MAP_CONFIGS[id]))
++      .map(id => ({ label: MAP_CONFIGS[id].name, value: id }));
++    const options = [...added, ...builtIn];
++    return this.state.map === null ? [{ label: 'Choose a map', value: '' }, ...options] : options;
++  }
++
++  async loadMap (mapId) {
+     const mapLoadGeneration = (this.mapLoadGeneration || 0) + 1;
+     this.mapLoadGeneration = mapLoadGeneration;
+-    const requestedMapId = Number(mapId);
+-    const resolvedMapId = MAP_CONFIGS[requestedMapId] ? requestedMapId : 1;
+-    const config = MAP_CONFIGS[resolvedMapId] || MAP_CONFIGS[1];
++    if (mapId === null || mapId === '') {
++      return; // The user has not chosen a map yet.
++    }
++    try {
++      if (!MAP_CONFIGS[mapId]) {
++        await this.mapIndexLoad;
++      }
++      if (!MAP_CONFIGS[mapId]) {
++        const known = TRIPS_CONTROLS.map.optValue.find(option => String(option.value) === String(mapId));
++        throw new Error(known
++          ? `The map ${known.label} (ID ${mapId}) is not installed. Download its data set, or open the online viewer.`
++          : `This viewer has no map ${mapId}. Choose one from the list, or give the address of a map.json file with MapConfig.`);
++      }
++      await this.applyMap(mapId, MAP_CONFIGS[mapId], mapLoadGeneration);
++    } catch (error) {
++      if (mapLoadGeneration !== this.mapLoadGeneration) {
++        return; // A newer choice replaced this one.
++      }
++      const message = error && error.message ? error.message : String(error);
++      // The map on screen stays, and the menu goes back to it.
++      this.setState(prevState => ({
++        mapError: message,
++        settings: { ...prevState.settings, map: prevState.map === null ? '' : prevState.map }
++      }));
++      throw error;
++    }
++  }
++
++  applyMap (mapId, config, mapLoadGeneration) {
+     console.log('Load ' + config.name + ' network!');
+     return config.load().then(async data => {
+       if (mapLoadGeneration !== this.mapLoadGeneration) {
+@@ -1006,10 +1147,13 @@ class App extends Component {
+         return;
+       }
+       this.setState(prevState => ({
+-        map: resolvedMapId,
+-        viewState: config.initialViewState,
++        map: mapId,
++        mapName: config.name,
++        mapError: null,
++        viewState: this.getMapViewState(config),
+         settings: {
+           ...prevState.settings,
++          map: mapId,
+           links: config.defaultLinks
+         },
+         frameVersion: prevState.frameVersion + 1
+@@ -1027,6 +1171,9 @@ class App extends Component {
+     const features = data.features || [];
+     features.forEach((feature, index) => {
+       const id = feature.properties && feature.properties.id;
++      if (id === undefined || id === null || id === '') {
++        return;
++      }
+       linkdict.set(id, 0);
+       this.roadFeatureIndexById.set(String(id), index);
+     });
+@@ -1079,7 +1226,7 @@ class App extends Component {
+       throw new Error('Unsupported trajectory format: ' + manifest.format);
+     }
+     manifest.version = Number(manifest.version);
+-    if (![1, 3, 5, 6, 7, 8].includes(manifest.version)) {
++    if (![1, 3, 5, 6, 7, 8, 9].includes(manifest.version)) {
+       throw new Error('Unsupported trajectory schema version: ' + manifest.version);
+     }
+     if (manifest.byteOrder && manifest.byteOrder !== 'bigEndian') {
+@@ -1102,8 +1249,9 @@ class App extends Component {
+       manifest.stepSize = Number(stepSize);
+     }
+     manifest.coordScale = Number(manifest.coordScale || 100000);
+-    manifest.initialX = Number(manifest.initialX || 0);
+-    manifest.initialY = Number(manifest.initialY || 0);
++    // Without an origin of its own, a recording uses the origin of the map. Zero is a valid origin.
++    manifest.initialX = readNumber(manifest.initialX);
++    manifest.initialY = readNumber(manifest.initialY);
+     manifest.roadIdDictionary = manifest.roadIdDictionary || [];
+     manifest.zoneDictionary = manifest.zoneDictionary || [];
+     manifest.chargingStationDictionary = manifest.chargingStationDictionary || [];
+@@ -1889,8 +2037,9 @@ class App extends Component {
+     });
+   }
+ 
+-  _onViewStateChange ({ viewState }) {
+-    this.setState({ viewState });
++  _onViewStateChange ({ viewState, interactionState }) {
++    const dragged = Boolean(interactionState && interactionState.isDragging);
++    this.setState(prevState => ({ viewState, following: prevState.following && !dragged }));
+   }
+ 
+   setFacilitySearchType (typeKey) {
+@@ -2053,7 +2202,7 @@ class App extends Component {
+     const playChanged = settings.play !== this.state.settings.play;
+     this.setState({ settings }, () => {
+       if (settings.map !== previousMap) {
+-        this.loadMap(Number(settings.map));
++        this.loadMap(settings.map).catch(error => console.error(error));
+       }
+       if (playChanged) {
+         this.setPlayback(settings.play);
+@@ -2361,6 +2510,14 @@ class App extends Component {
+       nextState.selected_vehicle = selectedUpdate.selected_vehicle;
+       nextState.selected_vehicle_identity = selectedUpdate.selected_vehicle_identity;
+       nextState.selected_agent_history = selectedUpdate.selected_agent_history;
++      const vehicle = selectedUpdate.selected_vehicle;
++      if (this.state.following && vehicle && Number.isFinite(Number(vehicle.lon)) && Number.isFinite(Number(vehicle.lat))) {
++        nextState.viewState = {
++          ...(this.state.viewState || this.getInitialViewState()),
++          longitude: Number(vehicle.lon),
++          latitude: Number(vehicle.lat)
++        };
++      }
+     }
+     const selectedFacilityUpdate = this.createSelectedFacilityUpdate(tick);
+     if (selectedFacilityUpdate) {
+@@ -3293,7 +3450,7 @@ class App extends Component {
+           height: 50
+         }
+       },
+-      sizeScale: config.sizeScale,
++      sizeScale: config.sizeScale * (this.compact ? 1.8 : 1),
+       getIcon: () => 'vehicle',
+       getPosition: [0, 0],
+       getAngle: 0,
+@@ -3324,7 +3481,7 @@ class App extends Component {
+           mask: true
+         }
+       },
+-      sizeScale: config.sizeScale,
++      sizeScale: config.sizeScale * (this.compact ? 1.8 : 1),
+       getIcon: () => 'vehicle',
+       getPosition: [0, 0],
+       getAngle: 0,
+@@ -3617,10 +3774,23 @@ class App extends Component {
+         <aside className="left-panel">
+           <LayerControls
+             settings={this.state.settings}
+-            propTypes={TRIPS_CONTROLS}
++            propTypes={{ ...TRIPS_CONTROLS, map: { ...TRIPS_CONTROLS.map, optValue: this.getMapOptions() } }}
+             onChange={settings => this._updateLayerSettings(settings)}
+             title={this.state.title}
+           />
++          <section className="panel-section view-actions">
++            <button type="button" className="button" onClick={this.resetView}>Reset view</button>
++            <button
++              type="button"
++              className="button"
++              aria-pressed={this.state.following}
++              disabled={!this.state.selected_vehicle}
++              title={this.state.selected_vehicle ? undefined : 'Select a vehicle first'}
++              onClick={() => this.setFollowing(!this.state.following)}
++            >
++              {this.state.following ? 'Stop following' : 'Follow vehicle'}
++            </button>
++          </section>
+           <Client
+             loadHistory={this.loadHistory}
+             connectStream={this.connectStream}
+@@ -3633,6 +3803,7 @@ class App extends Component {
+             <div className={this.state.manifestError ? 'status-message status-error' : 'status-message'}>
+               {this.state.manifestError || this.state.manifestStatus}
+             </div>
++            <div className="status-message viewer-build">Viewer {__VIEWER_BUILD__}</div>
+           </section>
+           <section className="panel-section">
+             <h2>Simulation</h2>
+@@ -3661,10 +3832,16 @@ class App extends Component {
+           {this._renderSelectionPanel()}
+         </aside>
+         <Legend
++          startCollapsed={this.compact}
+           settings={this.state.settings}
+           selectedVehicle={this._hasSelectedPins() ? this.state.selected_vehicle : null}
+           visibleVehicleTypes={visibleVehicleTypes}
+         />
++        {this.state.mapError && (
++          <div className="map-error" role="alert">
++            <strong>The map did not load.</strong> {this.state.mapError}
++          </div>
++        )}
+         <DeckGL
+           className="map"
+           viewState={this.state.viewState || this.getInitialViewState()}
+@@ -3672,10 +3849,12 @@ class App extends Component {
+           layers={layers}
+           onViewStateChange={this._onViewStateChange}
+         >
+-          <StaticMap
+-            mapboxApiAccessToken={MAPBOX_ACCESS_TOKEN}
+-            mapStyle={MAP_STYLE_URL}
+-          />
++          {__BASE_MAP__ && (MAP_CONFIGS[this.state.map] || {}).baseMap !== false && (
++            <StaticMap
++              mapboxApiAccessToken={MAPBOX_ACCESS_TOKEN}
++              mapStyle={MAP_STYLE_URL}
++            />
++          )}
+           {this._renderTooltip()}
+           {this._renderTooltip2()}
+           {this._renderFacilityTooltip()}
+diff --git a/src/controls.js b/src/controls.js
+--- a/src/controls.js
++++ b/src/controls.js
+@@ -35,7 +35,6 @@ export const TRIPS_CONTROLS = {
+     optValue: [{ label: 'New York City', value: 1 },
+       { label: 'Indiana State', value: 2 },
+       { label: 'Birmingham', value: 3 },
+-      { label: 'Purdue (West Lafayette)', value: 12 },
+       { label: 'Carla Town01', value: 4 },
+       { label: 'Carla Town02', value: 5 },
+       { label: 'Carla Town03', value: 6 },
+@@ -44,8 +43,7 @@ export const TRIPS_CONTROLS = {
+       { label: 'Carla Town06', value: 9 },
+       { label: 'Carla Town07', value: 10 },
+       { label: 'Carla Town10', value: 11 },
+-      { label: 'Carla Town12', value: 14 },
+-      { label: 'DuckieTown', value: 13 }
++      { label: 'Carla Town12', value: 14 }
+     ]
+   },
+   vehicles: {
+diff --git a/src/index.js b/src/index.js
+index 0098a8d..51cbe20 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -4,4 +4,6 @@ import './layoutOverrides.css';
+ import App from './app';
+ 
+ ReactDOM.render(<App />, document.getElementById('root'));
+-module.hot.accept();
++if (module.hot) {
++  module.hot.accept();
++}
+diff --git a/src/legend.js b/src/legend.js
+index aca7b11..0213fd0 100644
+--- a/src/legend.js
++++ b/src/legend.js
+@@ -144,7 +144,7 @@ const VehicleIconLegend = ({ visibleVehicleTypes }) => {
+ export class Legend extends Component {
+   constructor (props) {
+     super(props);
+-    this.state = { collapsed: false };
++    this.state = { collapsed: Boolean(props.startCollapsed) };
+     this.toggleCollapsed = this.toggleCollapsed.bind(this);
+   }
+ 
+diff --git a/src/noBaseMap.js b/src/noBaseMap.js
+new file mode 100644
+index 0000000..1b35597
+--- /dev/null
++++ b/src/noBaseMap.js
+@@ -0,0 +1,2 @@
++// Stands in for react-map-gl in the offline build, which draws roads on a plain background.
++export const StaticMap = () => null;
+diff --git a/src/runtimeMap.mjs b/src/runtimeMap.mjs
+new file mode 100644
+index 0000000..c8e538a
+--- /dev/null
++++ b/src/runtimeMap.mjs
+@@ -0,0 +1,158 @@
++// Maps described by a map.json file. They load at run time, so a new map does
++// not need a new build of the viewer.
++
++export const CUSTOM_MAP_ID = 'custom';
++
++const MAP_FORMAT_VERSIONS = [1];
++const TILE_SIZE = 512;
++const MAX_ZOOM = 22;
++const LINE_TYPES = ['LineString', 'MultiLineString'];
++
++export const fetchJson = async (url, label, request = fetch) => {
++  let response;
++  try {
++    response = await request(url);
++  } catch (error) {
++    throw new Error(`${label} could not be loaded from ${url}. Check that its server is running.`);
++  }
++  if (!response.ok) {
++    throw new Error(`${label} could not be loaded from ${url} (HTTP ${response.status}).`);
++  }
++  try {
++    return await response.json();
++  } catch (error) {
++    throw new Error(`${label} at ${url} is not valid JSON.`);
++  }
++};
++
++const isPair = value => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
++
++export const readDescriptor = (descriptor, url) => {
++  if (!descriptor || descriptor.format !== 'metsr-map') {
++    throw new Error(`${url} is not a METS-R map description.`);
++  }
++  if (!MAP_FORMAT_VERSIONS.includes(descriptor.format_version)) {
++    throw new Error(`${url} uses map format ${descriptor.format_version}, but this viewer reads format ` +
++      `${MAP_FORMAT_VERSIONS.join(' and ')}. Update the viewer or export the map again.`);
++  }
++  if (typeof descriptor.geojson !== 'string' || !descriptor.geojson) {
++    throw new Error(`${url} does not name a GeoJSON file.`);
++  }
++  const view = descriptor.view || {};
++  if (view.center != null && !isPair(view.center)) {
++    throw new Error(`The view center in ${url} must be [longitude, latitude].`);
++  }
++  if (descriptor.trajectory_origin != null && !isPair(descriptor.trajectory_origin)) {
++    throw new Error(`The trajectory origin in ${url} must be [longitude, latitude].`);
++  }
++  return {
++    name: descriptor.title || descriptor.name || url,
++    geojson: new URL(descriptor.geojson, url).href,
++    idField: descriptor.id_field || 'id',
++    center: view.center || null,
++    zoom: Number.isFinite(view.zoom) ? view.zoom : null,
++    origin: descriptor.trajectory_origin || null,
++    baseMap: descriptor.base_map !== false
++  };
++};
++
++// Keep the line features and put their road IDs in properties.id. A road
++// without an ID stays visible and never receives another road's metrics.
++export const normalizeRoads = (document, idField, url) => {
++  const features = document && document.type === 'FeatureCollection' && Array.isArray(document.features)
++    ? document.features
++    : null;
++  if (!features) {
++    throw new Error(`${url} is not a GeoJSON FeatureCollection.`);
++  }
++  const roads = features
++    .filter(feature => feature && feature.geometry && LINE_TYPES.includes(feature.geometry.type))
++    .map(feature => {
++      const properties = feature.properties || {};
++      const id = properties[idField] ?? (idField === 'id' ? feature.id : undefined);
++      return { ...feature, properties: { ...properties, id: id === undefined ? null : id } };
++    });
++  if (roads.length === 0) {
++    throw new Error(`${url} has no LineString or MultiLineString roads.`);
++  }
++  return { ...document, features: roads };
++};
++
++export const getBounds = (features) => {
++  const bounds = [Infinity, Infinity, -Infinity, -Infinity];
++  const extend = (coordinates) => {
++    if (typeof coordinates[0] === 'number') {
++      const [longitude, latitude] = coordinates;
++      bounds[0] = Math.min(bounds[0], longitude);
++      bounds[1] = Math.min(bounds[1], latitude);
++      bounds[2] = Math.max(bounds[2], longitude);
++      bounds[3] = Math.max(bounds[3], latitude);
++    } else {
++      coordinates.forEach(extend);
++    }
++  };
++  features.forEach(feature => extend(feature.geometry.coordinates));
++  if (!bounds.every(Number.isFinite) || Math.abs(bounds[0]) > 180 || Math.abs(bounds[2]) > 180 ||
++    Math.abs(bounds[1]) > 90 || Math.abs(bounds[3]) > 90) {
++    throw new Error('The road coordinates are not longitude and latitude in degrees.');
++  }
++  return bounds;
++};
++
++const mercatorX = longitude => (longitude + 180) / 360;
++const mercatorY = (latitude) => {
++  const sine = Math.sin(Math.max(-85, Math.min(85, latitude)) * Math.PI / 180);
++  return 0.5 - Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI);
++};
++const inverseMercatorY = y => 360 / Math.PI * Math.atan(Math.exp((1 - 2 * y) * Math.PI)) - 90;
++
++// Show all of `bounds` in a window whose left side is covered by a panel.
++// `left` and `bottom` are covered by controls, so the map is centered in the rest.
++export const fitBounds = (bounds, { width, height, left = 0, bottom = 0, margin = 40 }) => {
++  const [west, south, east, north] = bounds;
++  const spanX = Math.max(mercatorX(east) - mercatorX(west), 1e-9);
++  const spanY = Math.max(mercatorY(south) - mercatorY(north), 1e-9);
++  const freeWidth = Math.max(width - left - 2 * margin, 50);
++  const freeHeight = Math.max(height - bottom - 2 * margin, 50);
++  const zoom = Math.min(Math.log2(Math.min(freeWidth / spanX, freeHeight / spanY) / TILE_SIZE), MAX_ZOOM - 2);
++  const centerX = (mercatorX(west) + mercatorX(east)) / 2 - left / 2 / (TILE_SIZE * 2 ** zoom);
++  return {
++    longitude: centerX * 360 - 180,
++    latitude: inverseMercatorY((mercatorY(south) + mercatorY(north)) / 2 + bottom / 2 / (TILE_SIZE * 2 ** zoom)),
++    zoom
++  };
++};
++
++// An entry for MAP_CONFIGS. Its view and origin are known once `load` is done.
++export const createRuntimeMap = (descriptorUrl, name, request = fetch) => {
++  const url = new URL(descriptorUrl, document.baseURI).href;
++  const config = {
++    name: name || url,
++    baseMap: true,
++    origin: [0, 0],
++    defaultLinks: 1,
++    networkOffset: [0, 0],
++    initialViewState: { longitude: 0, latitude: 0, zoom: 1, maxZoom: MAX_ZOOM, pitch: 0, bearing: 0 },
++    load: async () => {
++      const description = readDescriptor(await fetchJson(url, 'The map description', request), url);
++      const roads = normalizeRoads(
++        await fetchJson(description.geojson, `The road network of ${description.name}`, request),
++        description.idField, description.geojson);
++      const bounds = getBounds(roads.features);
++      config.name = description.name;
++      config.baseMap = description.baseMap;
++      config.origin = description.origin || [0, 0];
++      config.getView = (area) => {
++        const fitted = fitBounds(bounds, area);
++        return {
++          ...config.initialViewState,
++          longitude: description.center ? description.center[0] : fitted.longitude,
++          latitude: description.center ? description.center[1] : fitted.latitude,
++          zoom: description.zoom ?? fitted.zoom
++        };
++      };
++      return roads;
++    }
++  };
++  return config;
++};
+diff --git a/src/trajectoryDecoder.worker.js b/src/trajectoryDecoder.worker.js
+index cef9eec..0dcbc46 100644
+--- a/src/trajectoryDecoder.worker.js
++++ b/src/trajectoryDecoder.worker.js
+@@ -28,7 +28,7 @@ const getManifestVehicleType = (vehicleTypes, groupInfo) => {
+   return groupInfo.vehicleType;
+ };
+ 
+-const SUPPORTED_BINARY_VERSIONS = [1, 3, 5, 6, 7, 8];
++const SUPPORTED_BINARY_VERSIONS = [1, 3, 5, 6, 7, 8, 9];
+ 
+ const emptyVehicleAccumulator = () => ({
+   offsets: [0],
+@@ -296,7 +296,10 @@ const pushStopZones = (reader, group, readZones) => {
+   group.stopZoneOffsets.push(group.stopZones.length);
+ };
+ 
+-const readEvBaseFields = (reader, group, vehicleType, routeId) => {
++// Version 9 stores the road of each vehicle.
++const readRoadId = (reader, version) => (version >= 9 ? reader.int32() : null);
++
++const readEvBaseFields = (reader, group, vehicleType, routeId, version) => {
+   group.id.push(reader.int32());
+   group.vehicleType.push(vehicleType);
+   group.x0.push(reader.int32());
+@@ -313,12 +316,12 @@ const readEvBaseFields = (reader, group, vehicleType, routeId) => {
+   group.destY.push(0);
+   group.battery.push(reader.float32());
+   group.energy.push(reader.float32());
+-  group.roadId.push(null);
++  group.roadId.push(readRoadId(reader, version));
+   group.routeId.push(routeId);
+   group.vehicleClass.push(-1);
+ };
+ 
+-const readPrivateGvRecord = (reader, group, vehicleType) => {
++const readPrivateGvRecord = (reader, group, vehicleType, version) => {
+   group.id.push(reader.int32());
+   group.vehicleType.push(vehicleType);
+   group.x0.push(reader.int32());
+@@ -332,7 +335,7 @@ const readPrivateGvRecord = (reader, group, vehicleType) => {
+   group.destX.push(reader.int32());
+   group.destY.push(reader.int32());
+   group.vehicleClass.push(reader.int32());
+-  group.roadId.push(null);
++  group.roadId.push(readRoadId(reader, version));
+   group.originId.push(-1);
+   group.destId.push(-1);
+   group.battery.push(0);
+@@ -343,7 +346,7 @@ const readPrivateGvRecord = (reader, group, vehicleType) => {
+ };
+ 
+ const readEvRecord = (reader, group, vehicleType, routeId, groupKey, version) => {
+-  readEvBaseFields(reader, group, vehicleType, routeId);
++  readEvBaseFields(reader, group, vehicleType, routeId, version);
+   if (version >= 5) {
+     if (groupKey === 'private') {
+       pushServiceCounters(group, { tripNumber: reader.int32() });
+@@ -383,7 +386,7 @@ const readBusRecord = (reader, group, vehicleType, version) => {
+   group.speed.push(reader.float32());
+   group.battery.push(reader.float32());
+   group.energy.push(reader.float32());
+-  group.roadId.push(null);
++  group.roadId.push(readRoadId(reader, version));
+   if (version >= 5) {
+     pushServiceCounters(group, {
+       matchedRequests: reader.int32(),
+@@ -688,7 +691,7 @@ const decodeMetsrBinary = (buffer, manifest, chunkMeta) => {
+ 
+       for (let i = 0; i < count; i++) {
+         if (groupInfo.privateGv) {
+-          readPrivateGvRecord(reader, group, vehicleType);
++          readPrivateGvRecord(reader, group, vehicleType, version);
+         } else if (groupInfo.bus) {
+           readBusRecord(reader, group, vehicleType, version);
+         } else {
+diff --git a/tests/runtimeMap.test.mjs b/tests/runtimeMap.test.mjs
+new file mode 100644
+index 0000000..7af0f2d
+--- /dev/null
++++ b/tests/runtimeMap.test.mjs
+@@ -0,0 +1,82 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { createRuntimeMap, fitBounds, getBounds, normalizeRoads, readDescriptor } from '../src/runtimeMap.mjs';
++
++global.document = { baseURI: 'http://localhost:8000/viewer/index.html' };
++const URL_ = 'http://localhost:8000/maps/city/map.json';
++const line = (id, coordinates, extra = {}) => ({
++  type: 'Feature', properties: { id, ...extra }, geometry: { type: 'LineString', coordinates }
++});
++const descriptor = (changes = {}) => ({
++  format: 'metsr-map', format_version: 1, name: 'city', geojson: 'roads.geojson', id_field: 'id', ...changes
++});
++const server = files => async url => {
++  const name = url.split('/').pop();
++  return name in files
++    ? { ok: true, status: 200, json: async () => files[name] }
++    : { ok: false, status: 404 };
++};
++
++test('IDs keep their sign and leading zeros, and other ID fields are mapped', () => {
++  const roads = normalizeRoads({
++    type: 'FeatureCollection',
++    features: [line('-007', [[0, 0], [1, 1]]), line('x', [[0, 0], [1, 1]], { edge: '-12_0' }),
++      { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [0, 0] } }]
++  }, 'id', 'roads');
++  assert.deepEqual(roads.features.map(feature => feature.properties.id), ['-007', 'x']);
++  const mapped = normalizeRoads({ type: 'FeatureCollection', features: [line('x', [[0, 0], [1, 1]], { edge: '-12_0' })] },
++    'edge', 'roads');
++  assert.equal(mapped.features[0].properties.id, '-12_0');
++});
++
++test('a road without an ID stays visible and has no ID', () => {
++  const feature = line(undefined, [[0, 0], [1, 1]]);
++  const roads = normalizeRoads({ type: 'FeatureCollection', features: [feature] }, 'id', 'roads');
++  assert.equal(roads.features[0].properties.id, null);
++});
++
++test('other files and unsupported versions are refused with a reason', () => {
++  assert.throws(() => readDescriptor({ name: 'x' }, URL_), /not a METS-R map description/);
++  assert.throws(() => readDescriptor(descriptor({ format_version: 2 }), URL_), /uses map format 2/);
++  assert.throws(() => readDescriptor(descriptor({ geojson: '' }), URL_), /does not name a GeoJSON file/);
++  assert.throws(() => readDescriptor(descriptor({ view: { center: ['a', 1] } }), URL_), /view center/);
++  assert.throws(() => normalizeRoads([], 'id', 'roads'), /not a GeoJSON FeatureCollection/);
++  assert.throws(() => normalizeRoads({ type: 'FeatureCollection', features: [] }, 'id', 'roads'), /has no LineString/);
++});
++
++test('projected coordinates are refused', () => {
++  assert.throws(() => getBounds([line('1', [[500000, 4470000], [500010, 4470010]])]), /not longitude and latitude/);
++});
++
++test('fitted views contain the bounds and leave room for the panel', () => {
++  const bounds = [-87, 40, -86.8, 40.1];
++  const area = { width: 1400, height: 800, left: 320 };
++  const view = fitBounds(bounds, area);
++  const scale = 512 * 2 ** view.zoom / 360;
++  const west = area.width / 2 + (bounds[0] - view.longitude) * scale;
++  const east = area.width / 2 + (bounds[2] - view.longitude) * scale;
++  assert.ok(west >= 320 && east <= 1400, `${west} to ${east}`);
++  assert.ok(Math.abs((west + east) / 2 - (320 + 1400) / 2) < 1);
++  assert.ok(view.latitude > 40 && view.latitude < 40.1);
++});
++
++test('a map uses its own center, zoom and origin, including an explicit zero', async () => {
++  const roads = { type: 'FeatureCollection', features: [line('1', [[-1, 0], [1, 1]])] };
++  const files = {
++    'map.json': descriptor({ title: 'My city', view: { center: [0, 0], zoom: 0 }, trajectory_origin: [0, 0] }),
++    'roads.geojson': roads
++  };
++  const map = createRuntimeMap('/maps/city/map.json', null, server(files));
++  const loaded = await map.load();
++  assert.equal(loaded.features.length, 1);
++  assert.equal(map.name, 'My city');
++  assert.deepEqual(map.origin, [0, 0]);
++  const view = map.getView({ width: 800, height: 600 });
++  assert.deepEqual([view.longitude, view.latitude, view.zoom], [0, 0, 0]);
++});
++
++test('missing files are reported with their address', async () => {
++  await assert.rejects(createRuntimeMap('/maps/city/map.json', null, server({})).load(), /map description.*HTTP 404/);
++  const map = createRuntimeMap('/maps/city/map.json', null, server({ 'map.json': descriptor({ title: 'My city' }) }));
++  await assert.rejects(map.load(), /road network of My city.*HTTP 404/);
++});
+diff --git a/webpack.config.js b/webpack.config.js
+index e670b35..af4e09c 100644
+--- a/webpack.config.js
++++ b/webpack.config.js
+@@ -1,10 +1,12 @@
+ const resolve = require('path').resolve;
+ const webpack = require('webpack');
+ 
+-module.exports = {
++// `--env offline` builds a viewer for local servers. It has no road networks of
++// its own, no Mapbox code or token, and needs no network access.
++module.exports = (env = {}) => ({
+   entry: './src/index.js',
+   output: {
+-    path: __dirname + '/dist',
++    path: __dirname + (env.offline ? '/dist-offline' : '/dist'),
+     publicPath: './', // './', Change this to '/HSEES/METSR_Viz/'
+     filename: 'index.js',
+     chunkFilename: '[name].bundle.js'
+@@ -48,23 +50,26 @@ module.exports = {
+   },
+   resolve: {
+     extensions: ['*', '.js', '.jsx'],
+-    alias: {
+-      'mapbox-gl$': resolve('./node_modules/mapbox-gl/dist/mapbox-gl.js')
+-    },
++    alias: env.offline
++      ? { 'react-map-gl$': resolve('./src/noBaseMap.js') }
++      : { 'mapbox-gl$': resolve('./node_modules/mapbox-gl/dist/mapbox-gl.js') },
+     fallback: {
+       fs: false
+     }
+   },
+   plugins: [
+-    new webpack.HotModuleReplacementPlugin(),
++    ...(env.offline ? [] : [new webpack.HotModuleReplacementPlugin()]),
+     new webpack.DefinePlugin({
+       'process.env': {
+-        NODE_ENV: JSON.stringify(process.env.NODE_ENV || 'development')
+-      }
++        NODE_ENV: JSON.stringify(process.env.NODE_ENV || (env.offline ? 'production' : 'development'))
++      },
++      __BUNDLED_MAPS__: !env.offline,
++      __BASE_MAP__: !env.offline,
++      __VIEWER_BUILD__: JSON.stringify(process.env.METSR_VIS_BUILD || 'development')
+     })],
+   devServer: {
+     static: './dist',
+     open: true,
+     hot: false
+   }
+-};
++});

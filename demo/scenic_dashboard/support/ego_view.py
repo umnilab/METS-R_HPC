@@ -2,7 +2,7 @@
 
 import re
 
-from utils.dashboard.preview import PREVIEW_SCRIPT, PREVIEW_REFRESH_SCRIPT
+from metsr.utils.dashboard.preview import PREVIEW_SCRIPT, PREVIEW_REFRESH_SCRIPT
 
 EGO_CSS = """
   #ego-heading {display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px;}

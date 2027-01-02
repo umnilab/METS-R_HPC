@@ -1,5 +1,7 @@
 # Convert OpenDRIVE and OpenStreetMap for METS-R
 
+[Project README](../../README.md) · [Register a custom map](../../docs/maps.md)
+
 Run from the METS-R_HPC root with Python 3.10 or newer. The bundled
 CARLA networks are ready to use. Regenerate them only when the source
 or converter changes.

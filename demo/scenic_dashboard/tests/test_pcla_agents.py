@@ -151,6 +151,7 @@ class AgentCatalogTests(unittest.TestCase):
 
     def test_imports_with_standard_library_only(self):
         proc = subprocess.run([sys.executable, "-S", "-c",
+            "import sys; sys.path.insert(0, 'src'); "
             "from demo.scenic_dashboard.support.agent_catalog import pcla_catalog; "
             "import sys; assert not ({'carla', 'scenic', 'torch', 'numpy'} & set(sys.modules))"],
             cwd=ROOT, text=True, capture_output=True, timeout=15)

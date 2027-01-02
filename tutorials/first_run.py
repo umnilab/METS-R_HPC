@@ -1,4 +1,4 @@
-"""Run a ten-tick Town05 experiment from the METS-R_HPC checkout."""
+"""Run Town05 with the low-level client. For the metsr package, start with quickstart.py."""
 
 import os
 from pathlib import Path

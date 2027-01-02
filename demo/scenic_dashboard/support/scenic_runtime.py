@@ -80,7 +80,7 @@ def patch_metsr_client_viz_compat(client: Any) -> None:
         return
 
     # Older Scenic clients need the same readiness probe as the native client.
-    from utils.visualization.client import VisualizationMixin
+    from metsr.utils.visualization.client import VisualizationMixin
 
     client._wait_for_viz_stream_server = types.MethodType(
         VisualizationMixin._wait_for_viz_stream_server, client

@@ -2,20 +2,14 @@
 
 import argparse
 import os
-import sys
 import xml.etree.ElementTree as ET
 from collections import deque
 
-# Resolve package imports and relative data paths from the repository root.
-_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
-_REPO_ROOT = os.path.dirname(_THIS_DIR)
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
-os.chdir(_REPO_ROOT)
-
-from clients.METSRClient import METSRClient
-from utils.map_converter import paired_xodr
-from utils.carla_util import (
+from metsr import resources
+from metsr.clients.METSRClient import METSRClient
+from metsr.resources import paired_xodr
+from metsr.utils.demo_inputs import demo_options
+from metsr.utils.carla_util import (
     CarlaCosimState,
     blueprint_geometry,
     configure_metsr_cosim_roads,
@@ -27,9 +21,9 @@ from utils.carla_util import (
     set_overlook_camera,
     step_carla_metsr_cosim,
 )
-from utils.util import (
+from metsr.utils.util import (
     prepare_sim_dirs,
-    read_run_config,
+    run_docker_compose,
     run_simulation_in_docker,
 )
 
@@ -39,9 +33,10 @@ def get_arguments(argv):
     parser.add_argument(
         "-r",
         "--run_config",
-        default="configs/metsr_config/run_cosim_CARLAT5.json",
-        help="the folder that contains all the input data",
+        default=str(resources.config_dir() / "run_cosim_CARLAT5.json"),
+        help="JSON run configuration (default: bundled Town05)",
     )
+    parser.add_argument("--carla-dir", help="CARLA executable or launch script if the server is offline")
     parser.set_defaults(display_all=False, all_cosim_roads=True)
     parser.add_argument(
         "-a",
@@ -105,19 +100,10 @@ def get_arguments(argv):
     parser.add_argument("-v", "--verbose", action="store_true", default=False, help="verbose mode")
     args = parser.parse_args(argv)
 
-    config = read_run_config(args.run_config)
-    config.run_config = args.run_config
-    config.display_all = args.display_all
-    config.cosim_roads = args.cosim_roads
-    config.all_cosim_roads = args.all_cosim_roads
-    config.vehicles_per_road = max(0, args.vehicles_per_road)
-    config.start_vid = args.start_vid
-    config.reroute_route_threshold = max(1, args.reroute_route_threshold)
-    config.reroute_min_hops = max(1, args.reroute_min_hops)
-    config.viz_port = args.viz_port
-    config.verbose = args.verbose
-
-    return config
+    args.vehicles_per_road = max(0, args.vehicles_per_road)
+    args.reroute_route_threshold = max(1, args.reroute_route_threshold)
+    args.reroute_min_hops = max(1, args.reroute_min_hops)
+    return args
 
 
 def configured_sim_folder(config):
@@ -190,8 +176,6 @@ def get_all_roads(network_file, xodr_file=None):
         xodr_tree = ET.parse(xodr_file)
         xodr_root = xodr_tree.getroot()
         carla_roads = [int(road.get("id")) for road in xodr_root.findall("road")]
-    else:
-        print(f"Warning: xodr file not found at {xodr_file}, carla_road will be empty.")
 
     return metsr_roads, carla_roads
 
@@ -538,12 +522,21 @@ def run_cosimulation(config, carla_client, carla_tm):
         shutdown_metsr(metsr)
 
 
-if __name__ == "__main__":
-    config = get_arguments(sys.argv[1:])
-    xodr = getattr(config, "xodr_file", None) or paired_xodr(config.network_file)
-    metsr_roads, carla_roads = get_all_roads(config.network_file, xodr)
-    os.system("docker compose -f docker/docker-compose.yml up -d")
-
+def main(argv=None):
+    args = get_arguments(argv)
+    try:
+        import carla  # noqa: F401
+    except ModuleNotFoundError as exc:
+        raise SystemExit("Install the carla Python client matching your CARLA server.") from exc
+    config = demo_options(args.run_config)
+    for name, value in vars(args).items():
+        if name != "run_config" and value is not None:
+            setattr(config, name, value)
+    xodr = getattr(config, "xodr_file", None)
+    if xodr and not os.path.isabs(xodr):
+        xodr = os.path.join(os.path.dirname(config.run_config), xodr)
+    metsr_roads, carla_roads = get_all_roads(config.host_network_file, xodr)
+    run_docker_compose("up", "-d")
     prepare_sim_dirs(config)
 
     config.all_metsr_roads = metsr_roads
@@ -556,3 +549,7 @@ if __name__ == "__main__":
         # CARLA's client library aborts Python when the server goes away.
         containers.stop_on_crash()
         run_cosimulation(config, carla_client, carla_tm)
+
+
+if __name__ == "__main__":
+    main()

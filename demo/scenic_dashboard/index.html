@@ -1468,6 +1468,7 @@
       const recording = (key, label, options) => make("capture-fields", "recording." + key, label, {...options, when: () => $("recording-enabled").checked});
       recording("fps", "Video frames per simulation second", {min:0,exclusiveMin:true,max:60});
       recording("output_dir", "Local video output directory (optional)", {type:"text",optional:true,wide:true,placeholder:"Blank: this session's videos folder",help:"Path on the machine running main.py. A blank value saves inside the session and enables browser downloads. An external path saves locally on that machine and is shown in the results."});
+      make("capture-fields", "recording.metsr_run", "Keep each trial as a METS-R run", {type:"checkbox",wide:true,help:"Save metrics, events, the ego vehicle's path in both simulators and the outcome in the session's metsr folder. Open, compare and export these runs with 'metsr dashboard' or 'metsr replay'."});
       setAgentCatalog(data.pcla_catalog);
       setupSettingsDialogs();
       updateRelevantControls();

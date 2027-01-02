@@ -1,16 +1,30 @@
 # Query and control the simulator
 
-Use a `METSRClient` for each running simulator. The [first example](https://github.com/umnilab/METS-R_HPC/blob/master/tutorials/first_run.py)
-shows how to open a connection. The [advanced notebook](https://github.com/umnilab/METS-R_HPC/blob/master/tutorials/advanced_commands.ipynb)
-combines queries and controls into longer experiments.
+Use a `METSRClient` for each running simulator. The [client example](../tutorials/first_run.py)
+shows how to open a connection. The [basic](../tutorials/client_commands/basic_tutorial.ipynb)
+and [advanced](../tutorials/client_commands/advanced_commands.ipynb) client notebooks
+combine queries and controls into longer experiments. For the same commands inside
+`with metsr.launch(...)`, use the [package notebooks](../tutorials/README.md#use-the-package-in-jupyter).
+
+A session of the [`metsr` package](api.md) has every method on this page. It also starts and stops the simulator:
+
+```python
+import metsr
+
+with metsr.launch("town05", seed=42) as session:
+    session.tick(10)
+    print(session.query_tick())
+```
+
+Read `session` for `client` in the examples below. Let the session advance the time with `tick` or `advance_seconds`, because recording,
+radio and dashboard depend on it. `session.client` is the client itself.
 
 ## Discover methods offline
 
-You can inspect the API without launching Docker. Run from the repository root
-with the [client dependencies](installation.md) installed.
+You can inspect the API without launching Docker. It works with the [package](installation.md) installed, or from the repository root.
 
 ```python
-from clients.METSRClient import METSRClient
+from metsr.clients.METSRClient import METSRClient
 
 for api in METSRClient.list_apis(category="control", topic="taxi"):
     print(f"{api['name']}{api['signature']}")
@@ -138,6 +152,32 @@ can differ. Both `travelTime` and `travelTimeP90` include the remaining entry
 wait in seconds and can be null when entry is unavailable. For signalized
 movements, `roadTravelTime` includes expected red-light delay on the
 approach. Adding individual road times can therefore give a different total.
+
+### Taxi requests and bus stops
+
+Use `client.query_capabilities()["taxiPickupLocation"]` to inspect the pickup rule.
+The client caches this read-only response until reconnect, reset or load. Pass `refresh=True`
+to request it again. The [local simulator](installation.md#build-the-local-simulator)
+reports `"roadEntry"`.
+
+- A taxi boards the rider at the start of the pickup road and drives it
+  with the rider on board. Drop-off stays at the far end of the destination road.
+- The bus serves each stop at the entrance of its designated road except the last stop,
+  which it serves at the far end.
+- After a dead-end drop-off, `query_taxi()` can include `lastDeparturableRoadId` and
+  `deadEndRecoverySeconds`. The next route starts at the downstream end of that road.
+  Zero seconds means the return is complete. Both keys are absent in ordinary operation.
+
+`add_taxi_requests` selects pickup roads that taxis can reach and leave.
+`add_taxi_requests_between_roads` keeps the endpoints you specify. A reachable dead end
+can be a drop-off. Check every row of a batch, including a `partial` response.
+If request creation or `dispatch_taxi` returns `action="notServable"`, the simulator has
+removed that request. Do not retry its ID. A capacity refusal can leave a request pending.
+
+The event journal can also report `notServable` after assignment. With aggregate output enabled,
+the final `status` column in `RequestLog` distinguishes `arrived`, `ongoing`, `waiting`, `left`
+and `not servable`. Each row represents one party. The [learning tasks](reinforcement-learning.md)
+count these last requests under `not_servable`, separately from riders who gave up.
 
 ### Check passenger waiting times
 

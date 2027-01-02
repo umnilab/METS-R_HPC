@@ -8,8 +8,8 @@ import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from scenic_integration.sensors import camera_direction
-from utils.cosim_support import TRACRDashboard, blank_png
-from utils.util import METS_R_VIS_PRIVATE_VEHICLE_TYPE, stop_visualization_server
+from metsr.utils.cosim_support import TRACRDashboard, blank_png
+from metsr.utils.util import METS_R_VIS_PRIVATE_VEHICLE_TYPE, stop_visualization_server
 
 
 def _camera_label(spec: Mapping[str, Any], index: int) -> str:

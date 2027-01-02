@@ -1,5 +1,16 @@
 # Stream and replay trajectories
 
+The easiest way to watch a run is the [dashboard](dashboard.md). It opens the map beside the metrics, works offline and
+finds the address and the origin of the run by itself:
+
+```bash
+metsr run town05 --seconds 120 --set traffic.trips_per_hour=900 --dashboard
+metsr replay output/YOUR_RUN
+```
+
+In Python, use `metsr.launch(..., dashboard=True)` or `session.open_dashboard()`. The rest of this page is for scripts that use
+`METSRClient` directly and for the hosted viewer.
+
 [METS-R Vis](https://engineering.purdue.edu/HSEES/METSRVis/) can display
 a live simulation or read saved trajectory files. In the following notebook
 examples, `client` is connected to a simulator and `config` is the

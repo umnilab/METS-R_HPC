@@ -17,19 +17,19 @@ import traceback
 from types import MethodType, SimpleNamespace
 from typing import Any, Mapping, Sequence
 
+from metsr import resources
 from scenic_integration.demand import demand_budget
-from demo.scenic_dashboard.support.agent_catalog import control_profile
-from utils.dashboard.panels import PanelVisibility
-from utils.dashboard.fleet import query_network_records
-from utils.dashboard.trial_metrics import TrialMetrics, query_network_snapshot, snapshot_from_records
-from utils.dashboard.performance import RunPerformance, observer_camera_interval
-from utils.dashboard.carla_diagnostics import carla_runtime_snapshot
-from utils.dashboard.render import render_with_records
+from .agent_catalog import control_profile
+from metsr.utils.dashboard.panels import PanelVisibility
+from metsr.utils.dashboard.fleet import query_network_records
+from metsr.utils.dashboard.trial_metrics import TrialMetrics, query_network_snapshot, snapshot_from_records
+from metsr.utils.dashboard.performance import RunPerformance, observer_camera_interval
+from metsr.utils.dashboard.carla_diagnostics import carla_runtime_snapshot
+from metsr.utils.dashboard.render import render_with_records
 # Startup progress can publish while PCLA temporarily owns the utils namespace.
-from utils.dashboard.telemetry import filter_ego_telemetry
+from metsr.utils.dashboard.telemetry import filter_ego_telemetry
 
-_ROOT = Path(__file__).resolve().parents[3]
-_TEMPLATE = _ROOT / "configs/scenic_config" / "scenarios" / "traffic_template.scenic"
+_TEMPLATE = resources.bundle_root() / "configs/scenic_config/scenarios/traffic_template.scenic"
 
 
 class Cancelled(Exception):
@@ -286,7 +286,7 @@ def configure_metsr_boundary_api(client, *, log=print):
     validate a read-only reply before loading the expensive Scenic road model.
     Scenic's bridge continues to validate every subsequent boundary response.
     """
-    from models.query_APIs.query_cosim import QueryCosimMixin
+    from metsr.models.query_APIs.query_cosim import QueryCosimMixin
 
     query = MethodType(QueryCosimMixin.query_boundary_vehicle, client)
     for name in ("query_boundary_vehicle", "query_boundaryVehicle", "queryBoundaryVeh"):
@@ -405,25 +405,55 @@ def _panel_enabled(owner, key):
     return True if panels is None else panels.enabled(key)
 
 
+# How a trial ended, in the words of a METS-R run. A trial that left the road is a completed run.
+_METSR_STATUS = {"failed": "failed", "cancelled": "stopped"}
+_TRIAL_OUTCOMES = (
+    "round", "phase", "safety_scenario", "security_scenario", "ego_controller", "pcla_agent", "status",
+    "duration_s", "spawned_vehicles", "arrived_vehicles", "ego_speed_mean_mps", "avg_network_speed_mps",
+    "ego_stopped_s", "congestion_score_s", "patched_frames",
+)
+
+
+def _follow_trial(runtime):
+    """Keep a trial as a METS-R run too. Scenic keeps the clock, and the run ends before Scenic removes its actors."""
+    from metsr.carla import CarlaWorld
+    from metsr.config import resolve_config
+    from metsr.cosim import follow
+
+    args, simulation = runtime.args, runtime.simulation
+
+    def vehicles():
+        return {(simulation.getMetsrPrivateVehId(item), True): item.carlaActor for item in simulation.carla_actors}
+
+    session = follow(
+        simulation.metsr_client, "Scenic", record=1, output_dir=Path(args.session_dir) / "metsr",
+        config=resolve_config("town12", overrides={"sim_step_size": args.metsr_client_timestep}),
+        adapter=CarlaWorld(simulation.carla_world, vehicles, opendrive=args.opendrive_map),
+        ego=(simulation.getMetsrPrivateVehId(runtime._ego()[0]), True))
+    # The simulator was started elsewhere, so only Scenic's own seed is known.
+    session.record.update(seeds={"simulator": None, "scenic": runtime.spec.seed})
+    return session
+
+
 def _runtime_types(cosim_runtime: Any):
     """Build runtime adapters only after the simulation dependencies are loaded."""
     from scenic_integration.lifecycle import register_pre_actor_teardown
     from scenic_integration.scenario import scenario_test_records
     # Every FileDashboard callback, including inherited state serialization,
     # must keep these host bindings while PCLA replaces the global utils tree.
-    from utils import cosim_support as dashboard_support
-    from utils.util import build_metsr_vis_url
+    from metsr.utils import cosim_support as dashboard_support
+    from metsr.utils.util import build_metsr_vis_url
 
     class FileDashboard(cosim_runtime.ScenicDashboard):
         # Scenic dashboard presents the full traffic metrics in its outer Trial results.
         _SHOW_RUNS_TABLE = False
 
         def _external_css(self):
-            from demo.scenic_dashboard.support.ego_view import EGO_CSS
+            from .ego_view import EGO_CSS
             return super()._external_css() + EGO_CSS
 
         def _external_page_html(self):
-            from demo.scenic_dashboard.support.ego_view import ego_analysis_page
+            from .ego_view import ego_analysis_page
             return ego_analysis_page(super()._external_page_html())
 
         def _external_state(self):
@@ -582,6 +612,7 @@ def _runtime_types(cosim_runtime: Any):
             self.driving_diagnostics = None
             self.v2x_collector = None
             self._v2x_failed = False
+            self.metsr_run = None
 
             self.panels = getattr(args, "panel_visibility", None)
             if self.panels is None:
@@ -589,7 +620,7 @@ def _runtime_types(cosim_runtime: Any):
                                               disabled=not getattr(args, "live_visuals", True))
 
             # Display sampling and trial scoring use separate clocks.
-            from utils.dashboard.metrics import NetworkMetricsSampler
+            from metsr.utils.dashboard.metrics import NetworkMetricsSampler
             self.network_metrics = NetworkMetricsSampler()
             self._metrics_every = getattr(args, "network_metrics_every",
                                           max(1, math.ceil(5.0 / float(args.timestep))))
@@ -616,7 +647,7 @@ def _runtime_types(cosim_runtime: Any):
             self._publish_network_metrics()
             recording = getattr(self.args, "recording", {})
             if recording.get("enabled"):
-                from utils.dashboard.recording import RunVideoRecorder
+                from metsr.utils.dashboard.recording import RunVideoRecorder
                 root = recording.get("output_dir")
                 if root:
                     # Include the session ID so custom output folders never
@@ -672,6 +703,8 @@ def _runtime_types(cosim_runtime: Any):
             if _panel_enabled(self, "network_traffic"):
                 self._sample_network_metrics(0.0, **shared)
             self._publish_network_metrics()
+            if getattr(self.args, "recording", {}).get("metsr_run"):
+                self.metsr_run = _follow_trial(self)
 
         def before_step(self):
             if self.cancel_path.exists():
@@ -752,7 +785,7 @@ def _runtime_types(cosim_runtime: Any):
                 pass
 
         def _telemetry(self, actor):
-            from utils.dashboard.telemetry import ego_telemetry
+            from metsr.utils.dashboard.telemetry import ego_telemetry
 
             ego, _ = self._ego()
             diagnostic = getattr(self, "driving_diagnostics", None)
@@ -798,7 +831,7 @@ def _runtime_types(cosim_runtime: Any):
                     pixels = cosim_runtime.annotate_overhead_target(
                         pixels, self.panel.camera_actor, self.spec.candidate.visual_location)
                     if preview:
-                        from utils.dashboard.preview import encode_preview
+                        from metsr.utils.dashboard.preview import encode_preview
                         self.overhead_png = encode_preview(pixels)
                     else:
                         self.overhead_png = cosim_runtime.image_array_to_png(pixels)
@@ -810,14 +843,14 @@ def _runtime_types(cosim_runtime: Any):
             if self.tap is not None:
                 preview_snapshots = getattr(self.tap, "preview_snapshots", None)
                 if preview and callable(preview_snapshots):
-                    from utils.dashboard.preview import encode_preview
+                    from metsr.utils.dashboard.preview import encode_preview
                     self.camera_views = preview_snapshots(encode_preview)
                 else:
                     self.camera_views = self.tap.snapshots()
             Observer._update_observer_front_camera(self, actor)
 
         def _preview_image(self, view, snapshot):
-            from utils.dashboard.preview import encode_preview
+            from metsr.utils.dashboard.preview import encode_preview
             cache = getattr(self, "_preview_images", None)
             if cache is None:
                 cache = self._preview_images = {}
@@ -1071,6 +1104,13 @@ def _runtime_types(cosim_runtime: Any):
             self._save_artifact_summary(row)
             if self.initial_actor_pose:
                 row.update(self.initial_actor_pose)
+            metsr_run = getattr(self, "metsr_run", None)
+            if metsr_run is not None:
+                row["metsr_run"] = str(metsr_run.run_dir)
+                metsr_run.close()  # A trial that failed before Scenic tore it down.
+                metsr_run.record.update(
+                    status=_METSR_STATUS.get(row["status"], "completed"), error=row["error"] or None,
+                    cosimulation={name: row.get(name) for name in _TRIAL_OUTCOMES})
             return row
 
         def _save_artifact_summary(self, row):
@@ -1095,6 +1135,8 @@ def _runtime_types(cosim_runtime: Any):
             finalize = getattr(self, "_finalize_trial_metrics", None)
             if callable(finalize):
                 finalize()
+            if getattr(self, "metsr_run", None) is not None:
+                self.metsr_run.close()  # While the actors of this trial still exist.
             refresh = getattr(self, "_refresh_panels", None)
             if callable(refresh):
                 refresh()
@@ -1387,10 +1429,10 @@ def _install_native_hooks(simulation_cls, controllers, holder, args, cosim_runti
 
 def _run_autoware(config: dict[str, Any], session_dir: Path) -> int:
     """Run externally clocked trials, keeping each phase's evidence separate."""
-    from demo.autoware.run import run_trial
-    from demo.autoware.lidar import LidarPlan
-    from demo.autoware.signals import SignalPlan
-    from demo.scenic_dashboard.support.agent_catalog import registry_root
+    from ...autoware.run import run_trial
+    from ...autoware.lidar import LidarPlan
+    from ...autoware.signals import SignalPlan
+    from .agent_catalog import registry_root
 
     connection, options = config["connection"], config["autoware"]
     cancel = session_dir / "cancel.requested"
@@ -1499,7 +1541,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
         return _run_autoware(config, session_dir)
 
     from scenic_integration.ego_departure import EgoOffRoad
-    from utils.dashboard.startup import StartupTimings
+    from metsr.utils.dashboard.startup import StartupTimings
 
     # Some PCLA agents enable W&B in their bundled configs. A background
     # dashboard worker must not require an interactive cloud-service login.
@@ -1601,7 +1643,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
         from scenic_integration.carla_connection import (
             reuse_carla_connection, unwrap_carla_client,
         )
-        from demo.scenic_dashboard.support import cosim_runtime
+        from . import cosim_runtime
 
         try:
             scenic_runtime = scenic_runtime_diagnostics(scenic)
@@ -1691,7 +1733,7 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
             )
         startup_stage("Checking METS-R boundary-vehicle API compatibility")
         configure_metsr_boundary_api(simulator.metsr_client, log=lambda message: print(message, flush=True))
-        from demo.scenic_dashboard.support.town12_traffic import (
+        from .town12_traffic import (
             CITY_CENTER_BOUNDS, traffic_parameters, install_destination_routing,
         )
 
@@ -1747,8 +1789,8 @@ def run_batch(config: dict[str, Any], session_dir: Path) -> int:
         if dashboard is not None:
             dashboard.configure_runs(specs)
         if args.v2x.get("enabled"):
-            from utils.dashboard.v2x import V2XCollector
-            from utils.dashboard.bridge_process import managed_bridge_requested
+            from metsr.utils.dashboard.v2x import V2XCollector
+            from metsr.utils.dashboard.bridge_process import managed_bridge_requested
             action = "Preparing a fresh managed" if managed_bridge_requested(args.v2x) else "Connecting the external"
             startup_stage(f"{action} V2X bridge ({args.v2x.get('backend', 'sim5g_pc5')})")
             v2x_collector = V2XCollector(args.v2x, message_prefix="scenic")

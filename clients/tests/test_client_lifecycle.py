@@ -84,6 +84,7 @@ class ClientLifecycleTests(unittest.TestCase):
         self.connect.assert_called_once_with(
             "ws://localhost:4000", max_size=4096,
             ping_interval=None, ping_timeout=None, open_timeout=0.2,
+            **client_module.DIRECT_CONNECTION,
         )
         self.socket.recv.assert_called_once_with(timeout=2.0)
         self.register.assert_called_once_with(client)
@@ -122,6 +123,32 @@ class ClientLifecycleTests(unittest.TestCase):
         diagnostics.assert_not_called()
         self.assertEqual(self.socket.recv.call_count, 2)
 
+    def test_heartbeats_reuse_slow_docker_checks_for_one_second_after_completion(self):
+        from utils import simulation_diagnostics
+        from utils.simulation_handles import _write_metsr_container_id
+
+        with tempfile.TemporaryDirectory() as directory:
+            _write_metsr_container_id(directory, "a" * 64)
+            client = self.create(sim_folder=directory)
+            step = json.dumps({"messageType": "step", "status": "ok", "tick": 1})
+            reply = json.dumps({"messageType": "vehicle", "status": "ok"})
+            self.socket.recv.side_effect = [step, step, reply, step, reply]
+
+            def slow_docker(command, **kwargs):
+                clock.return_value += 0.75
+                output = '{"Running":true}' if "inspect" in command else ""
+                return SimpleNamespace(returncode=0, stdout=output, stderr="")
+
+            with (
+                mock.patch.object(client_module.time, "monotonic", return_value=100.0) as clock,
+                mock.patch.object(simulation_diagnostics.subprocess, "run", side_effect=slow_docker) as run,
+            ):
+                self.assertEqual(client.receive_msg(True)["messageType"], "vehicle")
+                self.assertEqual(run.call_count, 2)  # One inspect and one logs call.
+                clock.return_value += 1.0
+                self.assertEqual(client.receive_msg(True)["messageType"], "vehicle")
+                self.assertEqual(run.call_count, 4)
+
     def test_startup_stall_still_reports_fatal_docker_diagnostic(self):
         self.socket.recv.side_effect = TimeoutError("no ready message")
         with mock.patch.object(
@@ -136,14 +163,19 @@ class ClientLifecycleTests(unittest.TestCase):
 
     def test_socket_failure_still_reports_fatal_docker_diagnostic(self):
         client = self.create(sim_folder="server-run")
-        self.socket.recv.side_effect = OSError("socket closed")
-        with mock.patch.object(
-                client_module, "read_fatal_simulator_error",
-                return_value="Fatal JVM failure in the scoped Docker console") as diagnostics:
+        self.socket.recv.side_effect = [
+            json.dumps({"messageType": "step", "status": "ok", "tick": 1}),
+            OSError("socket closed"),
+        ]
+        with (
+            mock.patch.object(client_module.time, "monotonic", return_value=100.0),
+            mock.patch.object(client_module, "read_fatal_simulator_error",
+                              side_effect=[None, "Fatal JVM failure in the scoped Docker console"]) as diagnostics,
+        ):
             with self.assertRaisesRegex(RuntimeError, "Fatal JVM failure"):
                 client.send_receive_msg({"messageType": "vehicle"}, True)
 
-        diagnostics.assert_called_once_with("server-run")
+        self.assertEqual(diagnostics.call_args_list, [mock.call("server-run")] * 2)
 
     def test_unexpected_handshake_closes_socket_and_does_not_register(self):
         self.socket.recv.return_value = json.dumps({
@@ -356,8 +388,10 @@ class ClientLifecycleTests(unittest.TestCase):
                 mock.patch.object(client_module, "prepare_sim_dirs", side_effect=lambda _: events.append("prepare") or ["run-0", "run-1"]) as prepare,
                 mock.patch.object(client_module, "run_simulation_in_docker", side_effect=launch) as start,
                 mock.patch.object(client_module.socket, "create_connection", side_effect=port_released) as probe,
+                mock.patch.object(client_module, "time", wraps=client_module.time) as clock,
             ):
                 self.assertIsNone(client.reset(path))
+            clock.time.assert_not_called()
             read_config.assert_called_once_with(str(path.resolve()))
 
         self.assertEqual(events, [
@@ -664,7 +698,7 @@ class ClientAPITests(unittest.TestCase):
         ):
             with self.subTest(method=name):
                 self.assertIn(name, METSRClient.__dict__)
-                self.assertEqual(getattr(METSRClient, name).__module__, "clients.METSRClient")
+                self.assertEqual(getattr(METSRClient, name).__module__, "metsr.clients.METSRClient")
 
     def test_canonical_utility_helpers_preserve_conversion_and_visualization_behavior(self):
         from utils.primitives import str_list_mapper_gen
@@ -698,10 +732,10 @@ class ClientAPITests(unittest.TestCase):
         self.assertEqual(METSRClient.list_apis(category="control", topic="ride_hailing"), taxi_controls)
         self.assertEqual(entries["reset"]["category"], "control")
         self.assertEqual(entries["reset"]["topic"], "simulation")
-        self.assertEqual(entries["reset"]["module"], "clients.METSRClient")
+        self.assertEqual(entries["reset"]["module"], "metsr.clients.METSRClient")
         for name in ("render", "start_viz", "stop_viz", "start_offline_viz", "get_trajectory_summary"):
             self.assertEqual(entries[name]["topic"], "visualization", name)
-            self.assertEqual(entries[name]["module"], "utils.visualization.client", name)
+            self.assertEqual(entries[name]["module"], "metsr.utils.visualization.client", name)
             self.assertIs(getattr(METSRClient, name), getattr(visualization_module.VisualizationMixin, name))
         self.assertEqual(METSRClient.list_apis(category="query"),
                          [entry for entry in catalog if entry["category"] == "query"])

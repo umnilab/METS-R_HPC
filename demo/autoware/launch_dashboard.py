@@ -7,12 +7,12 @@ import socket
 import subprocess
 import time
 
-from demo.autoware.run import DEFAULT_CONTAINER, ROS, check_idle
-from demo.scenic_dashboard import main as dashboard
+from metsr.demo.autoware.run import DEFAULT_CONTAINER, ROS, check_idle
+from metsr.demo.scenic_dashboard import main as dashboard
 
 
 BRIDGE = "pcla-aw-bridge"
-EXAMPLE = Path(__file__).resolve().parents[1] / "scenic_dashboard/examples/autoware_town01_lidar.json"
+EXAMPLE = dashboard.ASSETS / "examples/autoware_town01_lidar.json"
 BRIDGE_COMMAND = """
 exec > /tmp/dashboard-bridge.log 2>&1
 host=$(getent ahostsv4 host.docker.internal | head -1 | cut -d' ' -f1)

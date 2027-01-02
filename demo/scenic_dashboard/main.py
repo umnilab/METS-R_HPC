@@ -25,26 +25,24 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webbrowser
 
-_THIS_DIR = Path(__file__).resolve().parent
-_REPO_ROOT = _THIS_DIR.parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
-from scenic_integration.config import (  # noqa: E402
+from metsr import datasets, resources
+from metsr.demo import scenic_dashboard
+from scenic_integration.config import (
     SAFETY_SCENARIOS, SECURITY_SCENARIOS, resolve_test_parameters, validate_test_modes,
 )
-from scenic_integration.demand import demand_budget  # noqa: E402
-from scenic_integration import alpamayo2_edge  # noqa: E402
-from demo.autoware import run as autoware  # noqa: E402
-from scenic_integration.impromptu_vla import (  # noqa: E402
+from scenic_integration.demand import demand_budget
+from scenic_integration import alpamayo2_edge
+from metsr.demo.autoware import run as autoware
+from scenic_integration.impromptu_vla import (
     DEFAULT_SETTINGS as IMPROMPTU_DEFAULTS, validate_settings as validate_impromptu_settings,
 )
-from demo.scenic_dashboard.support.agent_catalog import (  # noqa: E402
+from metsr.demo.scenic_dashboard.support.agent_catalog import (
     camera_compatibility_error, control_profile, pcla_catalog, unsupported_agent_error,
 )
-from utils.dashboard.traffic import TRAFFIC_PATTERNS  # noqa: E402
-from utils.dashboard.v2x import V2X_BACKENDS  # noqa: E402
+from metsr.utils.dashboard.traffic import TRAFFIC_PATTERNS
+from metsr.utils.dashboard.v2x import V2X_BACKENDS
 
+ASSETS = Path(scenic_dashboard.__file__).resolve().parent
 DASHBOARD_PANEL_KEYS = ("live_analysis", "network_traffic", "live_v2x")
 WEATHER_PRESETS = (
     "ClearNoon", "CloudyNoon", "WetNoon", "WetCloudyNoon", "SoftRainNoon",
@@ -54,7 +52,9 @@ WEATHER_PRESETS = (
 
 
 def default_config() -> dict[str, Any]:
-    road = _REPO_ROOT / "data" / "CARLA" / "Town12" / "facility" / "road"
+    road = resources.data_root() / "CARLA/Town12/facility/road"
+    if not road.is_dir():
+        road = datasets.cache_dir() / "carla-town12/CARLA/Town12/facility/road"
     return {
         "scenic": {
             "mobility_demand_rate": 2.0, "traffic_pattern": "uniform",
@@ -97,7 +97,7 @@ def default_config() -> dict[str, Any]:
             # implementation required, regardless of this deprecated flag.
             "require_simu5g": True,
         },
-        "recording": {"enabled": False, "fps": 10.0, "output_dir": ""},
+        "recording": {"enabled": False, "fps": 10.0, "output_dir": "", "metsr_run": False},
         "dashboard": {"live_analysis": True, "network_traffic": True, "live_v2x": False},
         "profiling": {"enabled": False},
         "diagnostics": {"enabled": False, "sample_hz": 5.0},
@@ -227,7 +227,7 @@ def validate_config(raw: dict) -> dict:
                 or scenic["pcla_route"] or scenic["local_commuter_poses"]
                 or scenic["mobility_demand_rate"] or scenic["num_commuters"]
                 or (not (signal_trial or lidar_trial) and (exp["paired"] or exp["rounds"] != 1)) or exp["stop_sign_indices"]
-                or v2x["enabled"] or recording["enabled"] or config["diagnostics"]["enabled"]):
+                or v2x["enabled"] or recording["enabled"] or recording["metsr_run"] or config["diagnostics"]["enabled"]):
             raise ValueError("Autoware requires empty Town01 with a built-in route and no V2X, recording "
                              "or Scenic hazards. Pairing and repeats require a LiDAR or traffic-light trial.")
         if (scenic["timestep"] != 0.05 or conn["carla_port"] != 2000
@@ -265,7 +265,7 @@ def validate_config(raw: dict) -> dict:
         raise ValueError("attack_duration_s must not exceed attack_period_s")
     for group, key in ((scenic, "allow_bubble_spawns"), (exp, "paired"),
                        (v2x, "enabled"), (v2x, "require_simu5g"), (v2x, "continuous"),
-                       (recording, "enabled"), (config["profiling"], "enabled"),
+                       (recording, "enabled"), (recording, "metsr_run"), (config["profiling"], "enabled"),
                        (config["diagnostics"], "enabled"),
                        (config["performance"], "live_visuals"),
                        *((config["dashboard"], key) for key in DASHBOARD_PANEL_KEYS)):
@@ -393,7 +393,7 @@ def validate_config(raw: dict) -> dict:
         raise ValueError("v2x.bridge_dir must be a worker-local path string without NUL characters")
     if v2x["bridge_dir"].strip():
         path = Path(v2x["bridge_dir"]).expanduser()
-        v2x["bridge_dir"] = str((path if path.is_absolute() else _REPO_ROOT / path).resolve())
+        v2x["bridge_dir"] = str(path.resolve())
     command = v2x["managed_command"]
     if (not isinstance(command, list) or len(command) > 128
             or any(not isinstance(part, str) or not part or "\x00" in part or len(part) > 8192 for part in command)):
@@ -409,7 +409,7 @@ def validate_config(raw: dict) -> dict:
         raise ValueError("recording.output_dir must be a path string without NUL characters")
     if output_dir:
         path = Path(output_dir).expanduser()
-        recording["output_dir"] = str((path if path.is_absolute() else _REPO_ROOT / path).resolve())
+        recording["output_dir"] = str(path.resolve())
     for key in ("carla_host", "metsr_host", "viz_stream_host", "viz_url",
                 "opendrive_map", "sumo_map", "metsr_sim_dir", "pcla_dir"):
         value = conn[key]
@@ -428,7 +428,7 @@ def validate_config(raw: dict) -> dict:
             raise ValueError(f"{key} must not contain NUL characters")
         if value:
             path = Path(value).expanduser()
-            group[key] = str((path if path.is_absolute() else _REPO_ROOT / path).resolve())
+            group[key] = str(path.resolve())
     return config
 
 
@@ -510,8 +510,8 @@ class BatchManager:
             try:
                 with (session / "worker.log").open("wb") as log:
                     self._process = subprocess.Popen(
-                        [sys.executable, "-u", str(Path(__file__).resolve()), "--worker", str(config_path)],
-                        cwd=str(_REPO_ROOT), stdin=subprocess.DEVNULL,
+                        [sys.executable, "-u", "-m", "metsr.demo.scenic_dashboard.main", "--worker", str(config_path)],
+                        stdin=subprocess.DEVNULL,
                         stdout=log, stderr=subprocess.STDOUT,
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
@@ -864,7 +864,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json(200, self.manager.status())
             return
         if path in ("/", "/index.html"):
-            target = _THIS_DIR / "index.html"
+            target = ASSETS / "index.html"
         elif path.startswith("/sessions/"):
             root = (self.manager.output_dir / "sessions").resolve()
             try:
@@ -941,9 +941,9 @@ def make_server(manager: BatchManager, port: int = 0) -> ThreadingHTTPServer:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dashboard-port", type=int, default=8897)
-    parser.add_argument("--dashboard-dir", type=Path, default=_REPO_ROOT / "output" / "scenic_dashboard")
+    parser.add_argument("--dashboard-dir", type=Path, default=Path.cwd() / "output" / "scenic_dashboard")
     parser.add_argument("--no-open-browser", action="store_true", help="Print the dashboard URL without opening a tab.")
-    parser.add_argument("--config", type=Path, help="Initial JSON configuration, e.g. a saved session's config.json.")
+    parser.add_argument("--config", type=Path, help="Path to a JSON configuration or a bundled example name.")
     parser.add_argument("--carla-timeout-s", type=float,
                         help="CARLA RPC timeout, including map loads (default: 300 s); overrides --config.")
     for option in ("carla-host", "pcla-dir", "opendrive-map", "sumo-map", "metsr-sim-dir"):
@@ -955,9 +955,9 @@ def main(argv: list[str] | None = None) -> int:
         import traceback
         try:
             config = validate_config(json.loads(args.worker.read_text(encoding="utf-8")))
-            from demo.scenic_dashboard.support.experiment_runner import run_batch
+            from metsr.demo.scenic_dashboard.support.experiment_runner import run_batch
             if config["profiling"]["enabled"]:
-                from utils.dashboard.profiling import run_profiled_batch
+                from metsr.utils.dashboard.profiling import run_profiled_batch
                 return run_profiled_batch(config, args.worker.resolve().parent,
                                           lambda: run_batch(config, args.worker.resolve().parent),
                                           label="Scenic dashboard")
@@ -970,6 +970,10 @@ def main(argv: list[str] | None = None) -> int:
             return 130 if cancelled else 1
     try:
         _number(args.dashboard_port, "dashboard-port", integer=True, maximum=65535)
+        if args.config and not args.config.exists() and args.config.parent == Path("."):
+            example = ASSETS / "examples" / args.config.name
+            if example.is_file():
+                args.config = example
         config = validate_config(json.loads(args.config.read_text(encoding="utf-8")) if args.config else {})
         for key in ("carla_host", "pcla_dir", "opendrive_map", "sumo_map", "metsr_sim_dir"):
             if getattr(args, key) is not None:

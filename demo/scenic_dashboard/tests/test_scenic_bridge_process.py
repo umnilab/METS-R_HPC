@@ -247,9 +247,9 @@ class ManagedBridgeTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 scenic_dashboard.validate_config({'v2x': change})
 
-    def test_relative_bridge_directory_is_resolved_against_repository(self):
+    def test_relative_bridge_directory_is_resolved_against_working_directory(self):
         config = scenic_dashboard.validate_config({'v2x': {'bridge_dir': 'omnetpp_bridge'}})
-        self.assertEqual(Path(config['v2x']['bridge_dir']), scenic_dashboard._REPO_ROOT / 'omnetpp_bridge')
+        self.assertEqual(Path(config['v2x']['bridge_dir']), Path.cwd() / 'omnetpp_bridge')
 
 
 if __name__ == '__main__':

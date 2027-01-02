@@ -1,5 +1,7 @@
 # Scenic traffic scenarios
 
+[Project README](../../../README.md) · [Scenic dashboard](../../../demo/scenic_dashboard/README.md)
+
 The TRACR launchers referenced below are local-only in `demo/tracr_demos/`,
 which is excluded from Git. The shared Scenic runtime remains versioned.
 
@@ -125,10 +127,10 @@ python demo/tracr_demos/demo2.py configs/scenic_config/scenarios/traffic_templat
 ```
 
 Benchmark mode uses a PCLA ego and disables the dashboard and online visualization.
-See [demo2_benchmark.md](../../../demo/tracr_demos/demo2_benchmark.md) for the
-CSV timing definitions and [demo2_analysis.ipynb](../../../demo/tracr_demos/demo2_analysis.ipynb)
-for stacked runtime charts. With a command attack, PCLA inference still runs once
-per tick; the attack replaces its output, so PCLA timing remains measurable.
+Local TRACR setups include `demo2_benchmark.md` for CSV timing definitions and
+`demo2_analysis.ipynb` for stacked runtime charts under `demo/tracr_demos/`.
+With a command attack, PCLA inference still runs once per tick. The attack
+replaces its output, so PCLA timing remains measurable.
 Identical settings/seeds reproduce the sampling inputs, but different controllers
 can take different paths and therefore change the bubble and later traffic placement.
 
@@ -382,7 +384,7 @@ legacy braking takes final precedence. For an arbitrary visual transformation,
 replace the image-editing branch of `perturb_sensor_batch`, keeping frame identity,
 shape/channel conventions and untouched feeds intact.
 
-For world-anchored stop-sign patch trials, [demo4.py](../../../demo/tracr_demos/demo4.py)
+For world-anchored stop-sign patch trials, the local `demo/tracr_demos/demo4.py`
 provides candidate sweeps, paired local demand, reports and a dashboard. Controller
 and attack implementations live in the shared runtime. This preset uses
 `ego_controller="external"` and `security_scenario="stop_sign_patch"`; its

@@ -32,13 +32,12 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(options.nested, {"selected": 7})
         self.assertFalse(hasattr(options, "parent_config"))
 
-    def test_seed_count_mismatch_retains_the_public_exit_contract(self):
+    def test_seed_count_mismatch_raises_a_configuration_error(self):
         with tempfile.TemporaryDirectory() as directory:
             filename = Path(directory) / "invalid.json"
             filename.write_text('{"num_simulations": 2, "random_seeds": [1]}', encoding="utf-8")
-            with patch("builtins.print"), self.assertRaises(SystemExit) as failure:
+            with self.assertRaisesRegex(ValueError, "one seed for each of the 2 simulations"):
                 configuration.read_run_config(filename)
-        self.assertEqual(failure.exception.code, -1)
 
     def test_property_reader_skips_comments_and_preserves_embedded_equals(self):
         with tempfile.TemporaryDirectory() as directory:

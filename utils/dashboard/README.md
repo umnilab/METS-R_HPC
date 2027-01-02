@@ -1,6 +1,9 @@
 # Reusable dashboard components
 
-`utils.dashboard` provides display, measurement, recording, and reporting components
+[Project README](../../README.md) · [Run the package dashboard](../../docs/dashboard.md)
+
+`metsr.utils.dashboard` (also available as `utils.dashboard` in a checkout)
+provides display, measurement, recording, and reporting components
 for application-owned simulation loops. It imports no demo entry points and selects
 no scenario, map, agent, or experiment policy. The public imports are lazy; importing
 them starts no simulator, connection, subprocess, or server and leaves the working
@@ -93,7 +96,7 @@ mode explicitly.
 
 Optional dependencies are needed only when the corresponding feature runs:
 recording uses OpenCV and NumPy, JPEG preview encoding uses Pillow and NumPy, and profiling
-uses the packages in [`requirements-profiling.txt`](requirements-profiling.txt).
+uses the packages in [`requirements-profiling.txt`](../../src/metsr/utils/dashboard/requirements-profiling.txt).
 CARLA and Scenic are required only by integrations that invoke them.
 Preview JPEGs are presentation data; policy inputs and recordings retain their
 source image contract.

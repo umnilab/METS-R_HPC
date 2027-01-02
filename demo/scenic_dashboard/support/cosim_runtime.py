@@ -17,7 +17,7 @@ import re
 import types
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from demo.scenic_dashboard.support import pcla_dashboard, scenic_runtime
+from . import pcla_dashboard, scenic_runtime
 from scenic_integration.external import StopSignControllerRuntime
 from scenic_integration.stop_sign.outcomes import (
     StopSignObservation, observe_stop, stop_event_summary, stop_outcome,
@@ -26,7 +26,7 @@ from scenic_integration.stop_sign import (
     StopSignCandidate, _distance, _horizontal_distance, discover_stop_signs,
     select_candidates, annotate_overhead_target, generate_route_via_stop,
 )
-from utils.cosim_support import (
+from metsr.utils.cosim_support import (
     CarlaSensorPanel, _start_viz_with_port_fallback, image_array_to_png,
 )
 
@@ -866,7 +866,7 @@ def _start_stream(client: Any, args: argparse.Namespace) -> str:
         # rendering together: using only our startup advertises a v9 manifest
         # while its v8 encoder sends chunks the browser must reject. Include
         # the public query/wait methods required by the matching renderer.
-        from utils.visualization.client import VisualizationMixin
+        from metsr.utils.visualization.client import VisualizationMixin
 
         for name in ("start_viz", "render", "query_visualization_vehicles",
                      "wait_for_visualization_client"):

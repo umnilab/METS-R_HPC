@@ -1,5 +1,7 @@
 # METS-R OMNeT++ V2X Bridge
 
+[Project README](../README.md) · [V2X and Kafka in Python](../docs/v2x.md)
+
 This directory contains the packet-level V2X sidecar used by
 `clients.VeinsClient`. It listens for JSON-lines requests on TCP port `9099`,
 applies METS-R mobility updates, advances one selected network backend by the

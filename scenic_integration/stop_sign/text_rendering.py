@@ -5,6 +5,7 @@ infer the sign's orientation, or optimize text against a driving policy.
 """
 
 from functools import lru_cache
+import os
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +21,7 @@ def _font(size):
     # FreeType searches platform font directories for these names. The explicit
     # Windows path also works when its fonts are not in Pillow's search path.
     for name in ("DejaVuSans-Bold.ttf", "Arial.ttf", "LiberationSans-Bold.ttf",
-                 str(Path("C:/Windows/Fonts/arialbd.ttf"))):
+                 str(Path(os.environ.get("WINDIR", "/Windows")) / "Fonts" / "arialbd.ttf")):
         try:
             return ImageFont.truetype(name, size=size)
         except OSError:

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 220" fill="none">
+  <!-- Decorative street grid. The highlighted routes are illustrative. -->
+  <defs>
+    <pattern id="blocks" width="164" height="98" patternUnits="userSpaceOnUse">
+      <path stroke="#245474" stroke-width="1" d="M0 23h164M0 49h164M0 74h164M38 0v49m36-49v98m44-98v49m-82 0v49m105-49v49"/>
+      <path stroke="#326383" stroke-width="2.4" d="M0 0h164v98H0z"/>
+    </pattern>
+    <pattern id="local" width="102" height="68" patternUnits="userSpaceOnUse" patternTransform="rotate(38)">
+      <path stroke="#255978" d="M0 0h102v68H0zM0 22h102M0 46h102M34 0v68M68 0v68"/>
+    </pattern>
+    <linearGradient id="route">
+      <stop stop-color="#248bf6"/><stop offset=".49" stop-color="#4ad8ff"/><stop offset="1" stop-color="#48ffcf"/>
+    </linearGradient>
+    <linearGradient id="fade">
+      <stop stop-color="#0c2746"/><stop offset="1" stop-color="#0c2746" stop-opacity="0"/>
+    </linearGradient>
+    <path id="east" d="M-5 174 166 119Q179 115 190 118L308 154Q319 158 332 154L439 120Q454 115 460 101L478 63Q484 50 498 46L694-17"/>
+    <path id="west" d="M337-19 392 81Q399 93 412 98L544 140Q555 144 567 140L697 98Q711 94 724 98L867 144"/>
+    <path id="south" d="M355 240 416 176Q425 166 441 161L669 88Q686 82 694 69L750-14"/>
+    <path id="river" d="M529 254C508 199 581 182 615 160S634 100 666 76 738 84 786-11"/>
+    <g id="node">
+      <circle r="12" fill="currentColor" opacity=".15"/>
+      <circle r="5.5" stroke="currentColor" stroke-width="3" fill="#103552"/>
+      <circle r="2.5" fill="#fff"/>
+    </g>
+  </defs>
+  <path fill="url(#local)" d="M0 0h840v220H0z"/>
+  <g transform="matrix(1 -.32 .53 .96 168 106)">
+    <path fill="#103451" d="M-200-300H520V440H-200z"/>
+    <path fill="url(#blocks)" d="M-200-300H520V440H-200z"/>
+    <path stroke="#346784" stroke-width="3" d="M-160 0h680M0 185h520M74-220v520M362-200v500"/>
+    <path fill="#175462" d="M165 2h35v45h-35zM366-47h52v44h-52zM80 102h72v38H80zM254 201h38v45h-38z"/>
+  </g>
+  <use href="#river" stroke="#346282" stroke-width="47"/>
+  <use href="#river" stroke="#0a2643" stroke-width="43"/>
+  <g stroke="#5082a1" stroke-width="3">
+    <path d="M85 228 240 80Q252 68 270 67L462 56Q501 54 514 27L538-20M436-10 534 164Q541 176 555 181L709 230M602 230 700 173Q717 164 734 166L855 181"/>
+    <use href="#south"/>
+  </g>
+  <g stroke-linecap="round">
+    <use href="#west" stroke="#f79a56" stroke-width="14" opacity=".10"/>
+    <use href="#west" stroke="#ffc785" stroke-width="2.5"/>
+    <use href="#east" stroke="#37dffb" stroke-width="20" opacity=".09"/>
+    <use href="#east" stroke="#37dffb" stroke-width="9" opacity=".18"/>
+    <use href="#east" stroke="url(#route)" stroke-width="3.5"/>
+    <use href="#east" stroke="#fff" stroke-width="3" stroke-dasharray="6 73 10 156"/>
+    <use href="#west" stroke="#fffcdd" stroke-width="3" stroke-dasharray="5 140 8 96"/>
+    <use href="#south" stroke="#9ac6e0" stroke-width="3" stroke-dasharray="6 42 5 75"/>
+  </g>
+  <g color="#53e8ff">
+    <use href="#node" x="320" y="156"/>
+    <use href="#node" x="456" y="109"/>
+    <use href="#node" x="561" y="26" color="#52fbd8"/>
+    <use href="#node" x="556" y="142" color="#ffc785"/>
+    <use href="#node" x="711" y="96" color="#ffc785"/>
+  </g>
+  <path fill="url(#fade)" d="M0 0h250v220H0z"/>
+</svg>

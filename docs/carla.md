@@ -4,6 +4,105 @@ Use CARLA co-simulation when another simulator should control vehicles
 on selected roads. To experiment with a Town05 road network in METS-R alone,
 use the [first run](installation.md) instead.
 
+## Couple CARLA with a session
+
+Start a CARLA server, and install the `carla` package of the same version
+together with the packages for pictures and videos:
+
+```bash
+python -m pip install -e ".[carla]"
+python -m pip install carla==0.9.15
+```
+
+An adapter then connects CARLA to a normal METS-R session. CARLA takes one
+step for every METS-R tick, so scripts, environments and the dashboard's
+pause and step buttons work as before.
+
+```python
+import metsr
+from metsr.carla import Carla
+
+carla = Carla(cameras=("front", "overhead"), lidar=True, record=["front"])
+with metsr.launch("town05", cosimulator=carla, traffic={"vehicles": 6, "trips_per_hour": 600},
+                  record=1, dashboard=True) as session:
+    session.advance_seconds(60)
+```
+
+| Option of `Carla` | Meaning |
+| --- | --- |
+| `host`, `port`, `traffic_manager_port` | Where CARLA answers. The defaults are `localhost`, 2000 and 8000 |
+| `town` | The CARLA map. By default, it comes from the scenario. Of CARLA's large maps, such as Town12, only the part near a hero vehicle is loaded, so [another program](#let-another-program-keep-the-clock) has to drive them |
+| `roads` | METS-R roads whose vehicles CARLA drives, or `"all"` |
+| `cameras`, `lidar` | Views of the ego vehicle: `front`, `chase` and `overhead`, and a laser scanner seen from above |
+| `record` | Views to keep as H.264 videos in the run directory. This needs [ffmpeg](https://ffmpeg.org/), which `imageio-ffmpeg` brings along |
+| `mirror_all` | Also show the private vehicles that METS-R drives |
+
+The dashboard gets a CARLA panel with the pictures, the speed and controls of
+the ego vehicle, the distances between both simulators, and menus for the
+followed vehicle and the weather. Closing the panel, or the page, changes
+nothing in the run. To choose the ego vehicle in advance, attach the adapter
+yourself with `session.attach_cosimulator(carla, ego=7)`. Private and public
+vehicles have separate numbers. `ego=(7, False)` is taxi or bus 7.
+
+CARLA's Traffic Manager steers the shared vehicles along points of their METS-R
+routes, but it does not change lanes to follow them. A vehicle in a lane that
+does not lead to its next road takes another turn. METS-R then plans the rest
+of the trip again from the road that the vehicle has reached, so its route can
+be longer than planned. The panel and `run.json` count these trips.
+
+### What is compared before the first step
+
+| Check | Fails when |
+| --- | --- |
+| Time step | CARLA's fixed step differs from the METS-R tick |
+| One clock | CARLA runs freely instead of waiting for each step |
+| Map | The roads of the OpenDRIVE file beside the network differ from the server's |
+| Coordinates | Road points of METS-R lie more than 3 m from CARLA's roads, for example because one side uses degrees |
+| Leftover vehicles | CARLA still has vehicles of an earlier run |
+| Ego vehicle | The chosen number belongs to the other kind of vehicle |
+
+A failed check stops the launch with a `CoSimulationError` that lists every
+difference. During the run, both simulators are compared every 0.5 s. A vehicle
+that exists in only one of them for two samples is reported as an event. This
+happens, for example, when another car stands where it should enter CARLA. If
+CARLA stops answering, the run ends as failed. CARLA's own library can also end
+the Python process. The METS-R container is stopped in this case too, and the
+recorded files stay readable up to that moment.
+
+### What a recorded run contains
+
+With `record=`, the run directory gets these files besides the usual ones:
+
+| File | Content |
+| --- | --- |
+| `cosimulation/ego.csv` | Position of the ego vehicle in both simulators and their distance, speed, throttle, brake and steering every 0.5 s |
+| `video/<view>.mp4` | One frame per tick. A replay on the dashboard plays the videos in step with the map |
+| `video/<view>.csv` | Tick, time and CARLA frame number of each video frame |
+| `run.json` | Under `cosimulation`: the checks, the largest distance, and how many vehicles arrived, returned to METS-R, failed or collided with the ego vehicle, and how many trips were planned again. Under `clocks`: which side kept the clock and how CARLA's time relates to it |
+
+### Let another program keep the clock
+
+A program with its own simulation loop, such as Scenic, can stay in charge.
+`metsr.cosim.follow` puts a session behind its METS-R client. Every
+`client.tick()` of that program then also updates the recording, the metrics
+and the dashboard, and only that program can advance the simulation.
+
+```python
+from metsr.carla import CarlaWorld
+from metsr.cosim import follow
+
+vehicles = lambda: {(7, True): ego_actor}  # The CARLA actors of METS-R vehicles.
+with follow(client, "My loop", config="town05", record=1, adapter=CarlaWorld(world, vehicles)) as session:
+    for _ in range(600):
+        world.tick()
+        client.tick()
+```
+
+`CarlaWorld` makes the same comparisons, but controls neither simulator. For a
+simulator other than CARLA, derive an adapter from `metsr.cosim.CoSimulator`.
+
+The older demo below does not use a session. It remains available.
+
 ## Launch the CARLA demo
 
 1. Complete the [Python and Docker setup](installation.md). Install the
@@ -12,18 +111,21 @@ use the [first run](installation.md) instead.
    runs `docker compose up -d` on the [Compose file](https://github.com/umnilab/METS-R_HPC/blob/master/docker/docker-compose.yml).
    It starts the bundled services, including Kafka and PostgreSQL. Check
    for conflicts with existing services on ports 29092 and 5432.
-3. In [the Town05 configuration](https://github.com/umnilab/METS-R_HPC/blob/master/configs/metsr_config/run_cosim_CARLAT5.json),
-   override the inherited `carla_dir` with the path to your CARLA executable
-   on Windows or launch script on Linux. Check `carla_host`, `carla_port`
-   and `carla_map`. The demo attempts to load the selected world on a running
-   CARLA server before starting its own local server.
-4. From the HPC repository root, launch the demo. The trajectory file server
-   uses port 8001. You can change it with `--viz_port`, but leave port 8000
-   to CARLA's Traffic Manager.
+3. Start a Town05 server on `127.0.0.1:2000`, or supply `--carla-dir` with the
+   path to `CarlaUE4.exe` on Windows or `CarlaUE4.sh` on Linux. The demo tries
+   the running server before launching a local server.
+4. Run the installed demo from a writable directory. It uses the bundled
+   Town05 configuration and network. The trajectory file server uses port 8001.
+   Change it with `--viz_port` and leave port 8000 to CARLA's Traffic Manager.
 
 ```bash
-python demo/cosim_example.py -r configs/metsr_config/run_cosim_CARLAT5.json -v
+python -m metsr.demo.cosim_example -v
 ```
+
+For another map, pass `-r path/to/run.json`. Check `carla_host`, `carla_port`,
+`carla_map` and `network_file`. Keep the matching OpenDRIVE file alongside
+the SUMO network or set `xodr_file` relative to the JSON file. Without an
+OpenDRIVE file the demo uses the active CARLA map for road checks.
 
 The demo synchronizes vehicle positions, creates and removes actors, and
 uses the METS-R step size for CARLA. By default it marks all roads for
@@ -38,8 +140,9 @@ library can end the demo without a traceback. The demo's METS-R container is
 stopped in this case too.
 
 When finished, interrupt the demo with **Ctrl+C**. If you started a dedicated
-Compose stack for this experiment, stop it from the HPC root with
-`docker compose -f docker/docker-compose.yml stop`. Leave shared services running.
+Compose stack for this experiment, stop it with
+`python -c "from metsr.utils.util import run_docker_compose; run_docker_compose('stop')"`.
+Leave shared services running.
 
 ## Convert a CARLA map
 
@@ -116,7 +219,9 @@ poses back through `teleport_cosim_vehicle`.
 ## Use Scenic scenarios
 
 For scenario definitions, compatible dependencies and controller setup,
-follow the [Scenic scenario guide](https://github.com/umnilab/METS-R_HPC/blob/master/configs/scenic_config/scenarios/README.md).
-The [Scenic dashboard](https://github.com/umnilab/METS-R_HPC/blob/master/demo/scenic_dashboard/README.md) combines
-experiment orchestration and visualization. The [shared runtime](https://github.com/umnilab/METS-R_HPC/tree/master/scenic_integration)
+follow the [Scenic scenario guide](../configs/scenic_config/scenarios/README.md).
+The [Scenic dashboard](../demo/scenic_dashboard/README.md) combines
+experiment orchestration and visualization. With **Keep each trial as a METS-R run**
+in its **V2X & recording** settings, you can open, compare and export the trials with
+`metsr dashboard` too. The [shared runtime](https://github.com/umnilab/METS-R_HPC/tree/master/scenic_integration)
 contains the simulator adapters used by these workflows.

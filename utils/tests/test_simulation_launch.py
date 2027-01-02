@@ -1,6 +1,6 @@
 """Launcher regression contracts migrated from the legacy utility test suite.
 
-Every container call is mocked. Only the crash guard test starts processes, and
+Every container call is mocked. Only the crash guard tests start processes, and
 those run Python. Tests exercise the owning modules so mocking helper functions
 does not depend on the public util facade internals.
 """
@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from utils import simulation_commands, simulation_handles, simulation_launch, simulation_setup
+from metsr.tests.live import end_tree
 
 
 def _launcher_options(sim_dir):
@@ -55,6 +56,32 @@ class _FakeProcess:
 
 
 class OptimizedLauncherTests(unittest.TestCase):
+    def test_package_and_training_default_to_the_rolling_java25_image(self):
+        from metsr.simulation import TESTED_IMAGE
+
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual(TESTED_IMAGE, "ghcr.io/umnilab/mets-r_sim:java25")
+        self.assertEqual(TESTED_IMAGE, simulation_commands.DEFAULT_METSR_SIM_IMAGE)
+        self.assertIn("ARG SIMULATOR=" + TESTED_IMAGE, (root / "docker/training/Dockerfile").read_text())
+
+    def test_docker_pull_overrides_and_digest_defaults(self):
+        digest = "ghcr.io/umnilab/mets-r_sim@sha256:" + "b" * 64
+        for image, policy, expected in (("sim:local", "never", "never"), (digest, None, "missing"),
+                                        (digest, "always", "always")):
+            with (
+                self.subTest(image=image, policy=policy),
+                tempfile.TemporaryDirectory() as directory,
+                mock.patch.dict(os.environ, {"METSR_DOCKER_IMAGE": image}, clear=True),
+                mock.patch.object(simulation_launch.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "container-id\n")),
+            ):
+                options = _launcher_options(directory)
+                options.docker_pull = policy
+                handles = simulation_launch.run_simulation_in_docker(options)
+                self.assertEqual(handles[0].image, image)
+                self.assertIn("--pull=" + expected, handles[0].command)
+                handles.cleanup()
+
     def test_standalone_container_needs_no_repast_paths(self):
         options = SimpleNamespace(java_executable="/custom/java", jvm_options="-Xmx2G")
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -213,7 +240,7 @@ class OptimizedLauncherTests(unittest.TestCase):
                     with mock.patch.object(simulation_launch.subprocess, "run") as run:
                         with self.assertRaisesRegex(
                             ValueError,
-                            "--pull=always",
+                            "docker_pull",
                         ):
                             simulation_launch.run_simulation_in_docker(options)
                     run.assert_not_called()
@@ -277,18 +304,21 @@ class OptimizedLauncherTests(unittest.TestCase):
 
     def test_crash_guard_stops_containers_only_without_a_cleanup(self):
         program = (
-            "import os, sys\n"
+            "import os, sys, time\n"
             "from utils.simulation_handles import SimulationLaunchGroup, SimulationLaunchHandle\n"
             "handle = SimulationLaunchHandle('docker', [], '.', container_id='sim-1',\n"
             "                                docker_executable=sys.executable)\n"
             "group = SimulationLaunchGroup([handle]).stop_on_crash()\n"
             "if sys.argv[1] == 'cleanup':\n"
             "    group.cleanup(timeout=2)\n"
+            "print('ready', flush=True)\n"
+            "if sys.argv[1] == 'tree':\n"
+            "    time.sleep(60)\n"
             # Like a native abort, this skips finally blocks and exit handlers.
             "os._exit(3)\n"
         )
         environment = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[2]))
-        for ending, expected in (("crash", "sim-1\n"), ("cleanup", "--time 2 sim-1\n")):
+        for ending, expected in (("crash", "sim-1\n"), ("tree", "sim-1\n"), ("cleanup", "--time 2 sim-1\n")):
             with (
                 self.subTest(ending=ending),
                 # Windows keeps the directory of a process that is still ending.
@@ -300,13 +330,59 @@ class OptimizedLauncherTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 calls = Path(directory, "calls")
-                result = subprocess.run([sys.executable, "-c", program, ending],
-                                        cwd=directory, env=environment, timeout=60)
-                self.assertEqual(result.returncode, 3)
+                with subprocess.Popen([sys.executable, "-c", program, ending], cwd=directory,
+                                      env=environment, stdout=subprocess.PIPE) as process:
+                    self.assertEqual(process.stdout.readline().strip(), b"ready")
+                    if ending == "tree":
+                        end_tree(process.pid)
+                    code = process.wait(timeout=30)
+                self.assertTrue(code if ending == "tree" else code == 3, code)
                 deadline = time.monotonic() + 20
                 while not (calls.exists() and calls.stat().st_size) and time.monotonic() < deadline:
                     time.sleep(0.05)
                 self.assertEqual(calls.read_text(encoding="utf-8"), expected)
+
+    def test_crash_guard_stops_processes_only_without_a_cleanup(self):
+        program = (
+            "import os, subprocess, sys, time\n"
+            "from utils.simulation_handles import SimulationLaunchGroup, SimulationLaunchHandle\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+            "                         stdout=subprocess.PIPE)\n"
+            "other = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'],\n"
+            "                         stdout=int(sys.argv[2]))\n"
+            "group = SimulationLaunchGroup([SimulationLaunchHandle('java', [], '.', process=child)]).stop_on_crash()\n"
+            "time.sleep(1)\n"
+            "if sys.argv[1] == 'cleanup':\n"
+            "    group.cleanup(timeout=5)\n"
+            "print(child.pid, flush=True)\n"
+            "os._exit(3)\n"
+        )
+        environment = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[2]))
+        for ending in ("crash", "cleanup"):
+            with self.subTest(ending=ending):
+                started = time.monotonic()
+                result = subprocess.run([sys.executable, "-c", program, ending, "1"], capture_output=True,
+                                        text=True, env=environment, timeout=60)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                # The output ends with the other child, which the guard must leave alone.
+                self.assertGreater(time.monotonic() - started, 4)
+                deadline = time.monotonic() + 20
+                while self._is_running(int(result.stdout)) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(self._is_running(int(result.stdout)))
+
+    @staticmethod
+    def _is_running(pid):
+        if os.name == "nt":
+            reply = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+            return str(pid) in reply.stdout
+        try:
+            os.kill(pid, 0)
+            return "\nState:\tZ" not in Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+        except ProcessLookupError:
+            return False
+        except OSError:  # No /proc, or the process has just ended.
+            return True
 
     def test_windows_shell_args_preserve_legacy_option_paths(self):
         with mock.patch.object(simulation_commands.platform, "system", return_value="Windows"):
@@ -414,6 +490,20 @@ class OptimizedLauncherTests(unittest.TestCase):
                         ):
                             simulation_launch.run_simulation_in_docker(options)
                     run.assert_not_called()
+
+    def test_standalone_jfr_ignores_the_java_8_unlock_flag(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {}, clear=True):
+            options = _launcher_options(directory)
+            options.enable_jfr = options.jfr_unlock_commercial_features = True
+            options.simulator_jar = str(Path(directory) / "mets-r.jar")
+            for container in (False, True):
+                with self.subTest(container=container):
+                    command, _ = simulation_commands._build_batch_java_command(
+                        options, 0, directory, container=container
+                    )
+                    self.assertNotIn("-XX:+UnlockCommercialFeatures", command)
+                    self.assertIn("-XX:StartFlightRecording=filename=profiles/metsr_0.jfr,dumponexit=true", command)
+                    self.assertEqual(command[-1], "/opt/metsr/mets-r.jar" if container else options.simulator_jar)
 
     def test_jfr_option_formats_preserve_fragments_and_recording_controls(self):
         formats = (

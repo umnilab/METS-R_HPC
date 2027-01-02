@@ -1,8 +1,8 @@
 """Run a small CARLA Town 05 BSM exchange through the OMNeT++ bridge.
 
-This example assumes METS-R and the OMNeT++ bridge are already listening on the
-configured host/ports. It does not start METS-R, SUMO, a Python sidecar, or a
-local range fallback. By default, the script uses METSRClient to query at least
+Start the OMNeT++ bridge separately. Use --vehicle_source town05_seed to
+send messages for four fixed vehicles without a simulator. By default, the
+script uses METSRClient on an existing METS-R server to query at least
 four active METS-R vehicles, treats their coordinates as CARLA Town 05 vehicle
 states, sends one broadcast Basic Safety Message per vehicle, and prints a
 per-receiver table of communication records returned by the bridge.
@@ -11,19 +11,12 @@ per-receiver table of communication records returned by the bridge.
 import argparse
 import csv
 import math
-import os
 import random
 import sys
 
-
-_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
-_REPO_ROOT = os.path.dirname(_THIS_DIR)
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
-os.chdir(_REPO_ROOT)
-
-from clients.VeinsClient import VeinsClient, build_mobility_records
-from utils.configuration import config_value, read_run_config
+from metsr import resources
+from metsr.clients.VeinsClient import VeinsClient, build_mobility_records
+from metsr.utils.configuration import config_value, read_run_config
 
 
 TOWN05_VEHICLES = [
@@ -80,7 +73,7 @@ def get_arguments(argv):
     parser.add_argument(
         "-r",
         "--run_config",
-        default="configs/metsr_config/run_v2x_veins_Template.json",
+        default=str(resources.config_dir() / "run_v2x_veins_Template.json"),
         help="Run config containing veins_host/veins_port.",
     )
     parser.add_argument(
@@ -240,10 +233,10 @@ def metsr_port_from_config(config):
 
 def connect_metsr_client(args, config):
     try:
-        from clients.METSRClient import METSRClient
+        from metsr.clients.METSRClient import METSRClient
     except ModuleNotFoundError as exc:
         raise RuntimeError(
-            "METS-R vehicle source requires clients.METSRClient and its websocket dependency. "
+            "METS-R vehicle source requires metsr.clients.METSRClient and its websocket dependency. "
             "Install project requirements, or use --vehicle_source town05_seed for an offline static demo."
         ) from exc
 

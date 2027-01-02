@@ -34,7 +34,7 @@ import warnings
 MODEL_REPOSITORY = "aaaaaap/ImpromptuVLAModel"
 MODEL_REVISION = "33aa6f34af6eb2ed81d8148c7dfc32c81471caa4"
 MODEL_SUBFOLDER = "3B_AD_finetune"
-WEIGHTS_DIR = Path(__file__).resolve().parents[2] / "pretrained_weight"
+WEIGHTS_DIR = Path.cwd() / "pretrained_weight"
 DEFAULT_MODEL_NAME = "impromptu-vla-3b"
 DEFAULT_MAX_IMAGE_PIXELS = 262144
 MAX_REQUEST_BYTES = 16 * 1024 * 1024

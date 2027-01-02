@@ -144,7 +144,7 @@ class AutowareTests(unittest.TestCase):
                             ("scenic", {"mobility_demand_rate": 1}), ("scenic", {"initial_pose": [1, 2, 3]}),
                             ("connection", {"carla_port": 2100}), ("experiment", {"paired": True}),
                             ("experiment", {"rounds": 2}), ("v2x", {"enabled": True}),
-                            ("recording", {"enabled": True})):
+                            ("recording", {"enabled": True}), ("recording", {"metsr_run": True})):
             raw = {**self.raw, name: {**self.raw.get(name, {}), **value}}
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Autoware"):
                 validate_config(raw)

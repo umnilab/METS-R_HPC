@@ -1,0 +1,13 @@
+include data/Data.properties.Template data/log4j.properties data/NOTICE.md
+recursive-include data/Empty *
+recursive-include data/Synthetic *
+include data/CARLA/Town05/facility/road/Town05.net.xml data/CARLA/Town05/facility/road/Town05.geojson
+include configs/metsr_config/*.json
+include configs/scenic_config/scenarios/traffic_template.scenic
+include docker/docker-compose.yml docker/postgres/Dockerfile docker/postgres/create_table.sql
+include utils/dashboard/tracr.css
+include demo/scenic_dashboard/index.html demo/scenic_dashboard/examples/*.json demo/scenic_dashboard/support/agent_benchmarks.json
+recursive-include src/metsr/dashboard/static *
+prune src/metsr/tests
+prune tests
+global-exclude *.pyc __pycache__ *.snet

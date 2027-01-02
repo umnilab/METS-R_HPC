@@ -2,7 +2,12 @@ simulation_*/
 *.pyc
 *.pyc
 *.egg-info/
+/.venv/
+/build/
+/dist/
 output/*
+/tutorials/output/
+/tutorials/**/.ipynb_checkpoints/
 *.log
 /data/IN
 /data/UA
@@ -11,7 +16,8 @@ output/*
 /eval
 /plant_viz
 /configs/scenic_config/presentations
-/tests
+/tests/*
+!/tests/test_kafka_startup.py
 /pretrained
 /pretrained_weight/*
 !/pretrained_weight/.gitkeep

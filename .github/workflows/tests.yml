@@ -1,0 +1,165 @@
+# What runs where, and which checks need a machine of your own: docs/development.md
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    name: Build and check the distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install build
+      - run: python -m build
+      - name: Look for missing, private and generated files
+        run: python -m unittest -v metsr.tests.test_distribution
+        env:
+          METSR_DIST: ${{ github.workspace }}/dist
+          PYTHONPATH: src
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+  offline:
+    name: Offline tests, Python ${{ matrix.python }} on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.12"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Install only the core and use it outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/core"
+          core="$RUNNER_TEMP/core/bin"
+          if [[ ! -d "$core" ]]; then
+            core="$RUNNER_TEMP/core/Scripts"
+          fi
+          "$core/python" -m pip install dist/*.whl
+          "$core/python" -m pip check
+          cd "$RUNNER_TEMP"
+          "$core/metsr" check
+          "$core/metsr" list scenarios
+          "$core/metsr" run town05 --seconds 1 --save town05.json
+      - name: Install every extra, with PyTorch for the CPU and FFmpeg for the video tests
+        run: |
+          python -m pip install "$(ls dist/*.whl)[full]" imageio-ffmpeg --extra-index-url https://download.pytorch.org/whl/cpu
+          python -m pip check
+      - name: Run installed demos outside the checkout
+        run: |
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/demo/test_installed_demos.py" -v
+      - name: Test the package in the checkout, with the browser of the runner
+        run: python -m unittest discover -s src/metsr/tests -t src
+        env:
+          PYTHONPATH: src
+
+  original:
+    name: Original client, query, control and launch tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -e . --no-deps
+      - run: |
+          for suite in clients/tests models/tests utils/tests utils/dashboard/tests omnetpp_bridge/tests; do
+            echo "== $suite"
+            python -m unittest discover -s "$suite"
+          done
+          python -m unittest discover -s tests -p test_kafka_startup.py
+
+  simulator:
+    name: Live tests with Docker, ${{ matrix.group }}
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: sessions and dashboard
+            modules: test_live_session test_live_dashboard.BuiltInMapTest test_live_dashboard.ImportedMapTest test_live_dashboard.EqualTraceTest
+          - group: acceptance journeys
+            modules: test_live_journeys
+          - group: tasks
+            modules: test_live_tasks.SignalTest test_live_tasks.DispatchTest test_live_tasks.ChargingTest test_live_tasks.RebalancingTest
+          - group: training
+            modules: test_live_training.OneWorkerTest test_live_training.WorkerFaultTest test_live_training.BenchmarkLiveTest
+          - group: Kafka and connected controllers
+            modules: test_live_telemetry test_live_connected
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: python -m pip install "$(ls dist/*.whl)[full]" --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Check the default published simulator
+        if: matrix.group == 'sessions and dashboard'
+        run: python tutorials/quickstart.py
+      - name: Check out the simulator used for the reference tests
+        uses: actions/checkout@v4
+        with:
+          repository: umnilab/METS-R_SIM
+          ref: e1cd51439399de1344a0c1d901a2b1ecd34cc807
+          path: build/simulator
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: build/simulator/**/pom.xml
+      - name: Build the local simulator
+        working-directory: build/simulator
+        run: |
+          sh ./mvnw -B -ntp verify
+          docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t metsr-sim:e1cd514 .
+      - name: Run ${{ matrix.modules }}
+        run: python -m unittest -v $(printf 'metsr.tests.%s ' ${{ matrix.modules }})
+        env:
+          METSR_LIVE_TESTS: "1"
+          METSR_DOCKER_IMAGE: metsr-sim:e1cd514
+          METSR_DOCKER_PULL: never
+          PYTHONPATH: src

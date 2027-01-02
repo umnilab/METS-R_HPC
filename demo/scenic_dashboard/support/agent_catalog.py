@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from scenic_integration.agent_contracts import control_profile as control_profile
-from utils.dashboard.registry import agent_catalog, unavailable_assets
+from metsr.utils.dashboard.registry import agent_catalog, unavailable_assets
 
 
 _BENCHMARK_PATH = Path(__file__).with_name("agent_benchmarks.json")
@@ -165,9 +165,6 @@ def registry_root(pcla_dir: str | Path | None) -> Path | None:
     supplied = str(pcla_dir or "").strip() or os.environ.get("PCLA_HOME", "").strip()
     if supplied:
         return Path(supplied).expanduser()
-    for candidate in (Path("/mnt/d/git/PCLA"), Path("D:/git/PCLA")):
-        if (candidate / "agents.json").is_file() or (candidate / "PCLA.py").is_file():
-            return candidate
     return None
 
 

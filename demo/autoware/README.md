@@ -1,5 +1,7 @@
 # Autoware on CARLA Town01
 
+[Project README](../../README.md) · [Application demos](../README.md)
+
 Run a [paired LiDAR experiment](../scenic_dashboard/README.md#paired-autoware-lidar-test) or [traffic-light experiment](../scenic_dashboard/README.md#paired-autoware-signal-test) from the Scenic dashboard. The dashboard and standalone CLI also support single drives without perturbations. Both use PCLA's Tesla sensor kit, route interpolation, agent configuration and traffic-light bridge. A ROS service client verifies startup. The external Zenoh CARLA bridge owns the simulation clock and vehicle commands. Run only one trial at a time.
 
 ## What changes
@@ -22,11 +24,15 @@ containers stopped. The [Compose file](compose.yaml) mounts the launch scripts
 and [local runtime](#local-runtime-and-container-recovery) read-only from
 `demo/autoware/`. You can clean up simulation output independently. If a
 mounted file is missing, the launcher names it before it starts CARLA.
-In PowerShell at the repository root, run
+Install [METS-R](../../docs/installation.md) in the same Python environment
+as the CARLA client. The installed launcher includes the dashboard and
+Town01 example. The provisioned containers still need their original host
+mounts. For the local runtime below, set `PYTHONPATH` from the repository
+root in PowerShell. Skip this line if those libraries are already installed.
 
 ```powershell
 $env:PYTHONPATH=(Resolve-Path demo/autoware/runtime/libs).Path
-C:/Python312/python.exe -B -m demo.autoware.launch_dashboard --carla-root G:/CARLA_0.9.16 --pcla-dir D:/Git/PCLA
+C:/Python312/python.exe -B -m metsr.demo.autoware.launch_dashboard --carla-root G:/CARLA_0.9.16 --pcla-dir D:/Git/PCLA
 ```
 
 The launcher opens a fresh offscreen Town01 world, starts the two containers,
@@ -82,7 +88,7 @@ package and omit the local `PYTHONPATH` override.
 
 ```powershell
 $env:PYTHONPATH=(Resolve-Path demo/autoware/runtime/libs).Path
-C:/Python312/python.exe -B demo/scenic_dashboard/main.py --pcla-dir D:/Git/PCLA --config demo/scenic_dashboard/examples/autoware_town01_lidar.json
+C:/Python312/python.exe -B -m metsr.demo.scenic_dashboard.main --pcla-dir D:/Git/PCLA --config autoware_town01_lidar.json
 ```
 
 For a single drive with the natural signal cycle, use `autoware_town01.json`
@@ -98,8 +104,8 @@ Use a new output directory per run. Leave both services running between trials t
 ```powershell
 $env:PYTHONPATH=(Resolve-Path demo/autoware/runtime/libs).Path
 C:/Python312/python.exe -B -m unittest discover -s demo/autoware
-C:/Python312/python.exe -B -u demo/autoware/run.py --pcla-root D:/Git/PCLA --route right --output output/aw-right
-C:/Python312/python.exe -B -u demo/autoware/run.py --pcla-root D:/Git/PCLA --route straight --output output/aw-straight
+C:/Python312/python.exe -B -u -m metsr.demo.autoware.run --pcla-root D:/Git/PCLA --route right --output output/aw-right
+C:/Python312/python.exe -B -u -m metsr.demo.autoware.run --pcla-root D:/Git/PCLA --route straight --output output/aw-straight
 ```
 
 Each trial saves its request, ROS startup events, and observed CARLA frames. Completed runs also save a summary. Check `startup.log` before interpreting a stationary run. The ROS launcher prints the directory containing Autoware, Zenoh and relay logs. Stop both services with `docker stop -t 6 pcla-aw-test-ros pcla-aw-bridge` when done. Return CARLA to asynchronous mode before using it without a tick owner.
@@ -138,7 +144,7 @@ docker network inspect pcla-aw-test
 # Only if the network is missing, run docker network create pcla-aw-test
 docker compose -f demo/autoware/compose.yaml create --pull never
 $env:PYTHONPATH=(Resolve-Path demo/autoware/runtime/libs).Path
-C:/Python312/python.exe -B -c "from demo.autoware.launch_dashboard import check_stack; check_stack()"
+C:/Python312/python.exe -B -c "from metsr.demo.autoware.launch_dashboard import check_stack; check_stack()"
 ```
 
 The stopped originals on this machine are `pcla-aw-test-ros-before-move` and

@@ -23,6 +23,11 @@ class StartupDiagnosticTests(unittest.TestCase):
         self.run = docker.start()
         self.addCleanup(docker.stop)
 
+    def test_log_tail_reads_only_the_last_bytes(self):
+        tail = b"x" * diagnostics.LOG_TAIL_BYTES
+        self.startup.write_bytes(b"discarded prefix\n" + tail)
+        self.assertEqual(diagnostics._log_tail(self.startup), tail.decode())
+
     def test_saved_jvm_exception_survives_container_removal(self):
         self.startup.write_text(
             'Exception in thread "main" java.lang.ExceptionInInitializerError\n'
@@ -42,6 +47,8 @@ class StartupDiagnosticTests(unittest.TestCase):
         error = diagnostics.read_fatal_simulator_error(self.folder)
         self.assertIn("exited with code 137 (out of memory)", error)
         self.assertIn("Loading roads", error)
+        self.assertEqual([call.kwargs["timeout"] for call in self.run.call_args_list],
+                         [diagnostics.DOCKER_PROBE_TIMEOUT_S] * 2)
 
     def test_slow_start_and_unavailable_docker_are_not_fatal(self):
         self.startup.write_text("Building subcontexts\n")
@@ -50,7 +57,7 @@ class StartupDiagnosticTests(unittest.TestCase):
         self.run.assert_called_once()
         self.run.return_value = subprocess.CompletedProcess([], 1, "", "permission denied")
         self.assertIsNone(diagnostics.read_fatal_simulator_error(self.folder))
-        self.run.side_effect = subprocess.TimeoutExpired("docker", 2)
+        self.run.side_effect = subprocess.TimeoutExpired("docker", diagnostics.DOCKER_PROBE_TIMEOUT_S)
         self.assertIsNone(diagnostics.read_fatal_simulator_error(self.folder))
 
     def test_invalid_or_missing_id_never_probes_docker(self):

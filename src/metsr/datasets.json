@@ -1,0 +1,285 @@
+{
+ "schema": 1,
+ "repository": "https://github.com/umnilab/METS-R_HPC",
+ "revision": "ca431fad26c09836eef68e0a0b2e1fa9efb66796",
+ "base_url": "https://raw.githubusercontent.com/umnilab/METS-R_HPC/ca431fad26c09836eef68e0a0b2e1fa9efb66796/data/",
+ "datasets": {
+  "carla-towns": {
+   "description": "SUMO and GeoJSON networks for CARLA Town01 to Town07 and Town10",
+   "version": "ca431fa.2",
+   "attribution": "CARLA town maps, Copyright Computer Vision Center (CVC), Universitat Autonoma de Barcelona. Converted to SUMO and GeoJSON by UMNILAB.",
+   "license": "CC-BY-4.0",
+   "redistribution": "Allowed with attribution",
+   "files": [
+    {
+     "path": "CARLA/Town01/facility/road/Town01.geojson",
+     "bytes": 275142,
+     "sha256": "22b94f83386e1bfc92db4a0598135c6ee4d300e3eed6044d97c98302653acd38"
+    },
+    {
+     "path": "CARLA/Town01/facility/road/Town01.net.xml",
+     "bytes": 485941,
+     "sha256": "9dc66254b74146d403c01b7ac11983b4db39841d275261799fd019dc3d79bb90"
+    },
+    {
+     "path": "CARLA/Town02/facility/road/Town02.geojson",
+     "bytes": 164892,
+     "sha256": "09a59cd4a4caed5342f7e1616b998f5d6039cff2394225e505789c24bb6829a0"
+    },
+    {
+     "path": "CARLA/Town02/facility/road/Town02.net.xml",
+     "bytes": 300008,
+     "sha256": "bc09e0d27cdf70c743aeb52b1b1f8ea4aba8b2f965b17305c319751286fc64ad"
+    },
+    {
+     "path": "CARLA/Town03/facility/road/Town03.geojson",
+     "bytes": 660628,
+     "sha256": "bb637ce5f6383535a2be384aab30b76686804e17b2860bc6e127990fb93f378b"
+    },
+    {
+     "path": "CARLA/Town03/facility/road/Town03.net.xml",
+     "bytes": 1847551,
+     "sha256": "0faaf1edfb5b68deb01452f5752b67a8ecf2dfe318a870ed1c1af93ec99af645"
+    },
+    {
+     "path": "CARLA/Town04/facility/road/Town04.geojson",
+     "bytes": 878859,
+     "sha256": "998f2522b3813292c1ffd095664d80e4d0245603352d318035f208e3f586fdb1"
+    },
+    {
+     "path": "CARLA/Town04/facility/road/Town04.net.xml",
+     "bytes": 2264779,
+     "sha256": "20a0a473752bf3ba85cdf63be0d83bd765e97bdf8f7284c1be3111ad4a55f2b6"
+    },
+    {
+     "path": "CARLA/Town05/facility/road/Town05.geojson",
+     "bytes": 620000,
+     "sha256": "8f84d5cca2b4b6b4c755ae01f6fd7ff23e43e700fedf7e46986071658861f84d"
+    },
+    {
+     "path": "CARLA/Town05/facility/road/Town05.net.xml",
+     "bytes": 1986050,
+     "sha256": "be660df2cf77eacbf93ad91197bb4196b6d517873f81d756fb6760e65c740fed"
+    },
+    {
+     "path": "CARLA/Town06/facility/road/Town06.geojson",
+     "bytes": 406434,
+     "sha256": "e4c2e0b568df61262e200fa05fdd860c3a5936f9cbd494df6c45d016d8bf03b6"
+    },
+    {
+     "path": "CARLA/Town06/facility/road/Town06.net.xml",
+     "bytes": 1729205,
+     "sha256": "7ed486b19482e811cb04c84fde60fb855464c58dcfec37bd30c60459d102cddb"
+    },
+    {
+     "path": "CARLA/Town07/facility/road/Town07.geojson",
+     "bytes": 361316,
+     "sha256": "875dd7047f507becaf00de0efdfa7a190fa4d47c85c9576e20671bae94972267"
+    },
+    {
+     "path": "CARLA/Town07/facility/road/Town07.net.xml",
+     "bytes": 917579,
+     "sha256": "3c34d91eb71246135a669863b31a6f0f9d41cf0e57f4fbda7cdfe783c7cffdc2"
+    },
+    {
+     "path": "CARLA/Town10/facility/road/Town10.geojson",
+     "bytes": 141782,
+     "sha256": "5f523350dd4a79e3920661768d88606417148c754089859d3e08c7c67b96a589"
+    },
+    {
+     "path": "CARLA/Town10/facility/road/Town10.net.xml",
+     "bytes": 610743,
+     "sha256": "2bc957ae929ac28b95d8faa010125be6b8813bb95551da46f66187e1c999a506"
+    }
+   ]
+  },
+  "carla-town12": {
+   "description": "SUMO and GeoJSON networks for CARLA Town12",
+   "version": "ca431fa",
+   "attribution": "CARLA town maps, Copyright Computer Vision Center (CVC), Universitat Autonoma de Barcelona. Converted to SUMO and GeoJSON by UMNILAB.",
+   "license": "CC-BY-4.0",
+   "redistribution": "Allowed with attribution",
+   "files": [
+    {
+     "path": "CARLA/Town12/facility/road/Town12.geojson",
+     "bytes": 49730764,
+     "sha256": "3fa5179054779578bb79268594bd995ddcfa0f33db8ce883913039c1c2a59c0f"
+    },
+    {
+     "path": "CARLA/Town12/facility/road/Town12.net.xml",
+     "bytes": 50307768,
+     "sha256": "724a79c82b821a7cf0637bb1cef6cb2130f89995689ccc2a40b58df194e9c7ce"
+    }
+   ]
+  },
+  "nyc": {
+   "description": "New York City network, taxi zones, charging stations, bus routes and one day of ride-hailing demand",
+   "version": "ca431fa",
+   "attribution": "UMNILAB, prepared from public New York City data",
+   "license": "CC-BY-4.0",
+   "redistribution": "Published by UMNILAB in METS-R_HPC. Check the original data sources before you redistribute it elsewhere.",
+   "files": [
+    {
+     "path": "NYC/candidate_routes.ser",
+     "bytes": 27960288,
+     "sha256": "9489a1ed6fc8705acc5e4e33919aaf3680c3798f5c5c1e8e4dc85f495e92d152"
+    },
+    {
+     "path": "NYC/demand/request/scenario2/demand_2019-04-25.json",
+     "bytes": 232982,
+     "sha256": "da043ad97ec662ac8151840082973b0f5ba62a6218d20630f568a1f5379fd44b"
+    },
+    {
+     "path": "NYC/demand/share/scenario2/demand_2019-04-25.json",
+     "bytes": 257214,
+     "sha256": "4c1b31deef0a3a0c9a2a6a352f9c813f73e32e7b1a42307ef7941346ed4d65bf"
+    },
+    {
+     "path": "NYC/demand/wait/scenario2/demand_2019-04-25.csv",
+     "bytes": 750,
+     "sha256": "ca77b14cc5631580cc2a6313babeb3baf3b20fa7986399791478c34f68d48a9b"
+    },
+    {
+     "path": "NYC/facility/charging_station/L_0_120000.cpg",
+     "bytes": 5,
+     "sha256": "3ad3031f5503a4404af825262ee8232cc04d4ea6683d42c5dd0a2f2a27ac9824"
+    },
+    {
+     "path": "NYC/facility/charging_station/L_0_120000.csv",
+     "bytes": 4262,
+     "sha256": "2de2260490e6c3cb3cafdfd811760ae123d0a566d1d1040625dbe87bafa07071"
+    },
+    {
+     "path": "NYC/facility/charging_station/L_0_120000.dbf",
+     "bytes": 108036,
+     "sha256": "374a8ca76c36df814d2f7c47d39c1299d0c983fad978c8c1a3cd41454ad6d49d"
+    },
+    {
+     "path": "NYC/facility/charging_station/L_0_120000.prj",
+     "bytes": 145,
+     "sha256": "a02a27b1d1982c8516d83398e85a3c8b1aef1713c13ef4d84d7bde17430c07c4"
+    },
+    {
+     "path": "NYC/facility/charging_station/L_0_120000.sbn",
+     "bytes": 2892,
+     "sha256": "202122a985e3ac2e68ddcbb488952341a2dd51c691662666ce4152519cdbdc4a"
+    },
+    {
+     "path": "NYC/facility/charging_station/L_0_120000.sbx",
+     "bytes": 324,
+     "sha256": "35c38e0a042e2c4700c4b0e531c6c8380e4e02f0660fd3705df42d7ccc405c12"
+    },
+    {
+     "path": "NYC/facility/charging_station/L_0_120000.shp",
+     "bytes": 7324,
+     "sha256": "6bec487f45826c2332fd6c66dda58849343cfacb5b544d86808f1c4c719607e7"
+    },
+    {
+     "path": "NYC/facility/charging_station/L_0_120000.shx",
+     "bytes": 2164,
+     "sha256": "69d741202145fbdf7009144510e066323a070a1d03c8d0923d3a34c9d8a9ae7d"
+    },
+    {
+     "path": "NYC/facility/charging_station/Real.cpg",
+     "bytes": 10,
+     "sha256": "09fc313075748ce8ead962229ed89c919d5a9ff71974ee725a0b48bb87d975a2"
+    },
+    {
+     "path": "NYC/facility/charging_station/Real.csv",
+     "bytes": 4016,
+     "sha256": "87d1795fae6e89a9c590cc99a9683e65c164e89951d4aa1de46611a35122d44f"
+    },
+    {
+     "path": "NYC/facility/charging_station/Real.dbf",
+     "bytes": 110584,
+     "sha256": "1326ce8c4adb2ccfea0f5d0696aadabc2fedda4044a1dcd75bcb618dea6219c6"
+    },
+    {
+     "path": "NYC/facility/charging_station/Real.prj",
+     "bytes": 145,
+     "sha256": "a02a27b1d1982c8516d83398e85a3c8b1aef1713c13ef4d84d7bde17430c07c4"
+    },
+    {
+     "path": "NYC/facility/charging_station/Real.shp",
+     "bytes": 1548780,
+     "sha256": "2389fbd17ff01181e4a882677a79985a7a83be247bdfdbfed0557a928641523b"
+    },
+    {
+     "path": "NYC/facility/charging_station/Real.shx",
+     "bytes": 2164,
+     "sha256": "902ab13af07430ce62577217a3cf0e3e9ea4347b5068992d7f68d7bc284a137d"
+    },
+    {
+     "path": "NYC/facility/road/nyc.json",
+     "bytes": 7870848,
+     "sha256": "0deaa4bd5eac2a00e2383d0f98a3cf1084197c357b866ca6eb1ee9bca7400223"
+    },
+    {
+     "path": "NYC/facility/road/nyc.net.xml",
+     "bytes": 85832407,
+     "sha256": "4d7db9022354c6795b462e4922a16ea502ecef3a89bdfe9ce09cbccf0812b1a1"
+    },
+    {
+     "path": "NYC/facility/zone/zone_centroid.cpg",
+     "bytes": 5,
+     "sha256": "3ad3031f5503a4404af825262ee8232cc04d4ea6683d42c5dd0a2f2a27ac9824"
+    },
+    {
+     "path": "NYC/facility/zone/zone_centroid.csv",
+     "bytes": 4219,
+     "sha256": "928a162f5e302f8bc7cdabbc9e4692ac0e76241308e435451d65b11f40e96619"
+    },
+    {
+     "path": "NYC/facility/zone/zone_centroid.dbf",
+     "bytes": 153768,
+     "sha256": "19636cf6cfa181fdc72a87de90c4954eb1bec063fdd828193450140ec06e6182"
+    },
+    {
+     "path": "NYC/facility/zone/zone_centroid.prj",
+     "bytes": 134,
+     "sha256": "f7cf6db01a1eea3be29b599642a1e8f108a596f7f4fa45d9b17787204003b0e3"
+    },
+    {
+     "path": "NYC/facility/zone/zone_centroid.shp",
+     "bytes": 7324,
+     "sha256": "86a9d22ef37abaffcf8954d40a2b1d4c52d9dccc775f0c0d2633bbedd9f130c8"
+    },
+    {
+     "path": "NYC/facility/zone/zone_centroid.shx",
+     "bytes": 2164,
+     "sha256": "c3f2542f98e120e5be514c98f53473ec2c97f536c0f2326a1036e998ed28a4d1"
+    },
+    {
+     "path": "NYC/operation/bus_planning/blank.json",
+     "bytes": 50,
+     "sha256": "05bdc3615ccce691fdb2640c2f014e6bddac4ea0c3b0ac49ae089ef780fd350f"
+    },
+    {
+     "path": "NYC/operation/bus_planning/bus_routes1.json",
+     "bytes": 2044,
+     "sha256": "c1068d5e59f16fccacf0a5911b15d8ec03565c8023eda63aea44555bf976de9e"
+    },
+    {
+     "path": "NYC/operation/bus_planning/bus_routes2.json",
+     "bytes": 2847,
+     "sha256": "5a26abc39087903637c9fdb3335bbbbeb1049b31bcd825582e444f85a029bcc5"
+    },
+    {
+     "path": "NYC/operation/bus_planning/bus_routes3.json",
+     "bytes": 2889,
+     "sha256": "8ee2db9a4755ab0316a7b256069905c25edc568ed5b04cc36446c581d7ce7d1e"
+    },
+    {
+     "path": "NYC/operation/bus_planning/bus_routes4.json",
+     "bytes": 2889,
+     "sha256": "8ee2db9a4755ab0316a7b256069905c25edc568ed5b04cc36446c581d7ce7d1e"
+    },
+    {
+     "path": "NYC/operation/bus_planning/bus_routes5.json",
+     "bytes": 2889,
+     "sha256": "8ee2db9a4755ab0316a7b256069905c25edc568ed5b04cc36446c581d7ce7d1e"
+    }
+   ]
+  }
+ }
+}

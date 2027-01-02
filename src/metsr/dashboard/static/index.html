@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="metsr-token" content="__TOKEN__">
+  <title>METS-R dashboard</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="grid-icon" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+  <symbol id="flask" viewBox="0 0 24 24"><path d="M8 3h8M10 3v6L4 19q-1 2 1 2h14q2 0 1-2L14 9V3M8 13h8"/></symbol>
+  <symbol id="map" viewBox="0 0 24 24"><path d="m2 6 7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6 3V6"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="archive" viewBox="0 0 24 24"><path d="M3 4h18v5H3zM5 9v11h14V9M10 13h4"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 1 0 0 6m0-11v5h-5"/></symbol>
+  <symbol id="compare" viewBox="0 0 24 24"><path d="M3 4h7v16H3zM14 4h7v16h-7z"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="play-icon" viewBox="0 0 24 24"><path d="m6 4 14 8-14 8z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+</svg>
+<a class="skip" href="#main-start">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="#runs" aria-label="METS-R dashboard"><img src="/static/logo.png" alt="METS-R"></a>
+  <nav aria-label="Main">
+    <a href="#runs"><svg aria-hidden="true"><use href="#grid-icon"/></svg>Runs</a>
+    <a href="#new"><svg aria-hidden="true"><use href="#flask"/></svg>New experiment</a>
+    <a href="#maps"><svg aria-hidden="true"><use href="#map"/></svg>Maps</a>
+  </nav>
+  <div class="server">
+    <span id="connection" role="status"></span>
+    <span id="connected" hidden>Connected</span>
+    <span id="version"></span>
+  </div>
+</div></header>
+<main id="main-start" tabindex="-1">
+
+  <section id="view-runs" hidden>
+    <div class="overview">
+      <h1>Simulation runs</h1>
+      <p>Monitor live traffic, replay recordings and compare results.</p>
+      <a class="button" href="#new"><svg aria-hidden="true"><use href="#plus"/></svg>New experiment</a>
+    </div>
+    <section class="card" aria-labelledby="open-title">
+      <div class="head">
+        <h2 id="open-title"><svg aria-hidden="true"><use href="#pulse"/></svg>Open runs <span class="count" id="open-count"></span></h2>
+      </div>
+      <div id="open-runs"></div>
+      <p id="open-empty" class="empty" hidden>Start an experiment or open a recording below to see it here.</p>
+    </section>
+    <section class="card" aria-labelledby="recorded-title">
+      <div class="head">
+        <h2 id="recorded-title"><svg aria-hidden="true"><use href="#archive"/></svg>Recorded runs <span class="count" id="recorded-count"></span></h2>
+        <div class="actions">
+          <label class="search" hidden><svg aria-hidden="true"><use href="#search"/></svg>
+            <input type="search" id="search-runs" placeholder="Search runs" aria-label="Search recordings by run, scenario, seed or status">
+          </label>
+          <button type="button" id="compare-selected" disabled><svg aria-hidden="true"><use href="#compare"/></svg>Compare selected<span id="selected-count"></span></button>
+          <button type="button" id="reload-recorded"><svg aria-hidden="true"><use href="#refresh"/></svg>Refresh</button>
+        </div>
+      </div>
+      <div id="recorded-runs"></div>
+      <p id="no-results" class="empty" role="status" hidden>No recordings match your search.</p>
+      <div id="recorded-empty" class="empty" hidden>
+        <strong>No recordings yet</strong>
+        <p>Set a recording interval in a new experiment to save results here.</p>
+      </div>
+    </section>
+  </section>
+
+  <section id="view-new" hidden>
+    <h1>New experiment</h1>
+    <p class="intro">Choose a scenario or load a configuration, then adjust the simulation settings.</p>
+    <form id="experiment" novalidate>
+      <div class="columns">
+        <fieldset>
+          <legend>Scenario</legend>
+          <label>Scenario or map <select name="config"></select></label>
+          <p class="hint" id="scenario-text"></p>
+          <label>Load configuration <input type="file" name="file" accept=".json,application/json"></label>
+          <p class="hint">A JSON file from this page or configs/metsr_config replaces the scenario above.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Decisions</legend>
+          <label>Task <select name="task"></select></label>
+          <p class="hint" id="task-text"></p>
+          <label>Policy <select name="policy"></select></label>
+          <p class="hint" id="policy-text"></p>
+        </fieldset>
+        <fieldset>
+          <legend>Time and output</legend>
+          <div class="pair">
+            <label>Seed <input name="seed" type="number" min="0" step="1" value="42" required></label>
+            <label>Horizon (s) <input name="horizon_s" type="number" min="0" step="any" value="600" required></label>
+            <label>Time step (s) <input name="sim_step_size" type="number" min="0" step="any"></label>
+            <label>Record every (s) <input name="record_s" type="number" min="0" step="any" value="1"></label>
+          </div>
+          <p class="hint">Leave “Record every” blank to turn off recording.</p>
+          <p class="hint">Output folder<br><span id="output-dir"></span></p>
+        </fieldset>
+        <fieldset id="demand">
+          <legend>Demand and fleet</legend>
+          <div class="pair">
+            <label>Private trips per hour <input name="trips_per_hour" type="number" min="0" step="any"></label>
+            <label>Vehicles at the start <input name="vehicles" type="number" min="0" step="1"></label>
+            <label data-needs="ride_hailing">Ride requests per hour <input name="requests_per_hour" type="number" min="0" step="any"></label>
+            <label data-needs="ride_hailing">Taxis <input name="taxis" type="number" min="0" step="1"></label>
+            <label data-needs="buses">Electric taxis in the data <input name="num_etaxi" type="number" min="0" step="1"></label>
+            <label data-needs="buses">Electric buses in the data <input name="num_ebus" type="number" min="0" step="1"></label>
+            <label data-needs="buses">Ride demand factor <input name="rh_demand_factor" type="number" min="0" step="any"></label>
+          </div>
+          <p class="hint" id="demand-text"></p>
+        </fieldset>
+        <fieldset id="radio-form">
+          <legend>Vehicle radio</legend>
+          <label>Backend <select name="v2x_backend"></select></label>
+          <p class="hint" id="radio-text"></p>
+          <div class="pair" id="radio-options" hidden>
+            <label>Range (m) <input name="v2x_radius_m" type="number" min="1" step="any" value="300"></label>
+            <label>Vehicles with a radio (%) <input name="v2x_penetration" type="number" min="0" max="100" step="any" value="100"></label>
+            <label data-radio="free">Exchange every (s) <input name="v2x_interval_s" type="number" min="0" step="any" placeholder="0.1 or one tick"></label>
+            <label data-radio="free">Vehicles at most <input name="v2x_max_vehicles" type="number" min="2" step="1" value="8"></label>
+            <label data-radio="free">Links per exchange at most <input name="v2x_max_pairs" type="number" min="1" step="1" value="56"></label>
+          </div>
+          <label class="check"><input type="checkbox" name="v2x_external"> Use a radio bridge that is already running</label>
+          <div class="pair" id="radio-bridge" hidden>
+            <label>Bridge host <input name="v2x_host" value="localhost" required></label>
+            <label>Bridge port <input name="v2x_port" type="number" min="1" max="65535" step="1" value="9099" required></label>
+          </div>
+        </fieldset>
+        <fieldset id="telemetry-form">
+          <legend>Kafka telemetry</legend>
+          <label>Broker <select name="telemetry_broker"></select></label>
+          <p class="hint" id="telemetry-text"></p>
+          <div class="pair" id="telemetry-options" hidden>
+            <label id="telemetry-servers">Broker address <input name="telemetry_servers" value="localhost:29092" required></label>
+            <label>Vehicles send <select name="telemetry_sensor">
+              <option value="cv2x">Safety messages (C-V2X)</option><option value="dsrc">Safety messages (DSRC)</option>
+              <option value="mobile_device">Time and energy per road</option><option value="">What the scenario sets</option>
+            </select></label>
+            <label>If the broker fails <select name="telemetry_on_failure">
+              <option value="continue">Go on and report the gap</option><option value="stop">Stop the run</option>
+            </select></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Resources</legend>
+          <div class="pair">
+            <label>Run with <select name="backend">
+              <option value="docker">Docker</option><option value="java">Local Java</option><option value="apptainer">Apptainer</option>
+            </select></label>
+            <label>CPUs <input name="docker_cpus" type="number" min="0.1" step="any" placeholder="no limit"></label>
+            <label>Memory <input name="docker_memory" placeholder="no limit, for example 4g"></label>
+            <label>Simulator threads <input name="n_threads" type="number" min="1" step="1"></label>
+          </div>
+          <details><summary>Other settings</summary>
+            <label>JSON object <textarea name="other" rows="4" spellcheck="false" placeholder='{"demand_diffusion": false}'></textarea></label>
+          </details>
+        </fieldset>
+      </div>
+      <p id="form-error" class="message bad" role="alert" hidden></p>
+      <div class="actions">
+        <button class="primary" type="submit"><svg aria-hidden="true"><use href="#play-icon"/></svg>Start experiment</button>
+        <button type="button" id="show-python"><svg aria-hidden="true"><use href="#code"/></svg>Show as Python</button>
+        <button type="button" id="save-json"><svg aria-hidden="true"><use href="#download"/></svg>Download as JSON</button>
+      </div>
+      <pre id="python" tabindex="0" hidden></pre>
+    </form>
+    <details class="card"><summary>Attach to a running simulator</summary>
+      <form id="attach" novalidate>
+        <div class="pair">
+          <label>Host <input name="host" value="localhost"></label>
+          <label>Port <input name="port" type="number" min="1" max="65535" value="4000"></label>
+          <label>Time step (s) <input name="step_size" type="number" min="0" step="any" placeholder="unknown"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="interactive"> Let this page advance and reset it</label>
+        <p class="hint">A simulator accepts one client at a time. It keeps running when you detach.</p>
+        <p id="attach-error" class="message bad" role="alert" hidden></p>
+        <button type="submit">Attach</button>
+      </form>
+    </details>
+  </section>
+
+  <section id="view-maps" hidden>
+    <h1>Maps</h1>
+    <p class="intro">Preview a road network or import a map for your experiments.</p>
+    <div class="map-layout">
+      <div id="map-list"></div>
+      <form id="map-import" class="card" novalidate>
+        <h2>Import a map</h2>
+        <div class="pair">
+          <label>Map package, GeoJSON or SUMO network <input type="file" name="file" accept=".zip,.geojson,.json,.xml" required></label>
+          <label>SUMO network for a GeoJSON file <input type="file" name="network" accept=".xml"></label>
+          <label>Name <input name="name" placeholder="from the file name"></label>
+          <label>Road ID property <input name="id_field" placeholder="id"></label>
+          <label>Center (longitude, latitude) <input name="center" placeholder="show the whole map"></label>
+          <label>Zoom (0 to 24) <input name="zoom" type="number" min="0" max="24" step="any" placeholder="show the whole map"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="replace"> Replace this version if it exists</label>
+        <p class="hint">A map without a SUMO network can be shown but not simulated.</p>
+        <p id="map-error" class="message bad" role="alert" hidden></p>
+        <button class="primary" type="submit">Import</button>
+      </form>
+    </div>
+    <div id="map-preview" hidden><h2></h2><iframe title="Map preview"></iframe></div>
+  </section>
+
+  <section id="view-run" hidden>
+    <div class="head">
+      <div><h1 id="run-title"></h1><p id="run-facts" class="hint"></p></div>
+      <p id="run-state" class="status" role="status"></p>
+    </div>
+    <p id="run-error" class="message bad" role="alert" hidden></p>
+    <div id="controls" class="controls" role="group" aria-label="Simulation clock">
+      <button type="button" data-action="pause"><svg aria-hidden="true"><use href="#pause"/></svg>Pause</button>
+      <button type="button" data-action="resume"><svg aria-hidden="true"><use href="#play-icon"/></svg>Resume</button>
+      <span class="joined"><button type="button" data-action="step">Step</button>
+        <label>by <input id="step-ticks" type="number" min="1" step="1" value="1"> ticks</label></span>
+      <label>Speed <select id="speed">
+        <option value="">as fast as possible</option><option value="1">1× real time</option><option value="2">2×</option>
+        <option value="5">5×</option><option value="10">10×</option><option value="50">50×</option>
+      </select></label>
+      <button type="button" data-action="reset"><svg aria-hidden="true"><use href="#refresh"/></svg>Reset</button>
+      <button type="button" data-action="stop"><svg aria-hidden="true"><use href="#stop"/></svg>Stop</button>
+      <button type="button" data-action="detach">Detach</button>
+      <span id="command-status" role="status"></span>
+    </div>
+    <div class="playback" id="playback" hidden>
+      <button type="button" id="play">Pause</button>
+      <span id="playback-time"></span>
+      <span class="hint">Click a chart to jump to that moment.</span>
+    </div>
+    <div class="run">
+      <details class="panel map-panel" data-panel="map" open>
+        <summary><svg aria-hidden="true"><use href="#map"/></svg>Map</summary>
+        <div id="map-holder"></div>
+        <div id="video-holder"></div>
+      </details>
+      <div class="panels" id="panels"></div>
+    </div>
+  </section>
+
+  <section id="view-compare" hidden>
+    <div class="head"><h1>Compare runs</h1><div class="actions" id="compare-downloads"></div></div>
+    <div id="comparison"></div>
+  </section>
+
+</main>
+<script src="/static/charts.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/radio.js"></script>
+</body>
+</html>

@@ -1,5 +1,7 @@
 # Simulator compatibility checks
 
+[Project README](../../README.md) · [Test guide](../../docs/development.md) · [Package validation](../../docs/validation.md)
+
 Run offline checks from the repository root after installing `requirements.txt`:
 
 ```bash
@@ -9,11 +11,11 @@ python -m unittest discover -s utils/tests
 python -m unittest discover -s demo/scenic_dashboard/tests
 ```
 
-The live check is opt-in and requires Docker with host networking enabled:
+The live check uses the [local simulator image](../../docs/installation.md#build-the-local-simulator) and requires Docker with host networking enabled.
 
 ```bash
 python clients/tests/smoke_latest_sim.py
-python clients/tests/smoke_latest_sim.py --image ghcr.io/umnilab/mets-r_sim:java25 --report output/latest_sim_validation.json
+python clients/tests/smoke_latest_sim.py --image metsr-sim:e1cd514 --report output/latest_sim_validation.json
 ```
 
 It uses the ordinary run-directory and Docker launch code, a free local port,
@@ -30,7 +32,12 @@ charger selection and errors for unavailable or invalid types. The test
 also decodes a complete v9 visualization frame and checks the recorded
 trajectory chunks and manifest.
 
-## December 29, 2026 verification
+## Historical simulator checks
+
+These dated checks refer to specific simulator images. For the current package,
+see the [validation report](../../docs/validation.md). Record new package results there.
+
+### December 29, 2026 verification
 
 The Java 25 image for [SIM `d9e6ed7`](https://github.com/umnilab/METS-R_SIM/commit/d9e6ed792050053b84c4ba7764fed43a26efacdf)
 passed the Town05 quick start and the live check through tick 85. Four
@@ -41,7 +48,7 @@ offline suites above had **689 passes and 39 skips**.
 The verified image is
 `ghcr.io/umnilab/mets-r_sim@sha256:1c7809667660cb7fdae9c28abf044ac0e34c98bd05f9308846b1795041ae04ee`.
 
-## December 27, 2026 verification
+### December 27, 2026 verification
 
 Code was compared against upstream commit
 [`80bffa2`](https://github.com/umnilab/METS-R_SIM/commit/80bffa2d93958c68fc6d9fa3ecf0a849a59d4418),
@@ -58,7 +65,7 @@ The live check **passed** against `ghcr.io/umnilab/mets-r_sim:java25`, digest:
 sha256:40d1afdba11dca18161bbbb098017092e2676673250542df7e17e4525ab20f83
 ```
 
-## December 26, 2026 verification
+### December 26, 2026 verification
 
 Code was compared against upstream commit
 [`26fee49`](https://github.com/umnilab/METS-R_SIM/commit/26fee491e94b0ec4ce270ea17536fdde527ff0f5).
@@ -71,7 +78,7 @@ The live check **passed** against `ghcr.io/umnilab/mets-r_sim:java25`, digest:
 sha256:d0c81124ca2d917ed8575d4594775fa125d13e02fb16f1225e3939328bc3ceec
 ```
 
-## December 3, 2026 verification
+### December 3, 2026 verification
 
 Code was compared against upstream commit
 [`87df1ad`](https://github.com/umnilab/METS-R_SIM/commit/87df1ad2bdb48c907c0e5d9945a5307f52f6863b).

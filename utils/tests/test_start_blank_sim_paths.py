@@ -21,10 +21,8 @@ class StartBlankSimPathTests(unittest.TestCase):
         cases = {
             "Town05": "run_cosim_CARLAT5.json",
             "Town06": "run_cosim_CARLAT6.json",
-            "Purdue": "run_cosim_CARLAPurdue.json",
-            "West Lafayette": "run_cosim_CARLAPurdue.json",
-            "DuckieTown": "run_cosim_CARLADuckieTown.json",
-            "DukieTown": "run_cosim_CARLADuckieTown.json",
+            "Town10": "run_cosim_CARLAT10.json",
+            "Town12": "run_cosim_CARLAT12.json",
         }
         for town, filename in cases.items():
             with self.subTest(town=town):
@@ -34,6 +32,10 @@ class StartBlankSimPathTests(unittest.TestCase):
                 self.assertIn("random_seeds", config)
                 self.assertIn("num_simulations", config)
                 self.assertNotIn("parent_config", config)
+
+    def test_custom_maps_need_an_explicit_config(self):
+        with self.assertRaisesRegex(ValueError, "--config"):
+            start_blank_sim.config_for_town("custom")
 
     def test_absolute_script_path_does_not_need_cwd(self):
         script_path = Path(start_blank_sim.__file__).resolve()
@@ -64,11 +66,11 @@ class StartBlankSimPathTests(unittest.TestCase):
         with (
             mock.patch.object(Path, "cwd", side_effect=FileNotFoundError),
             mock.patch.object(os, "chdir") as chdir,
-            mock.patch.dict(os.environ, {"PWD": str(start_blank_sim._REPO_ROOT)}),
+            mock.patch.dict(os.environ, {"PWD": str(Path(__file__).resolve().parents[2])}),
         ):
             with self.assertRaisesRegex(
                 start_blank_sim.WorkingDirectoryUnavailable,
-                "cd to the existing METS-R_HPC repository",
+                "Change to a writable folder",
             ):
                 start_blank_sim.script_directory("start_blank_sim.py")
             chdir.assert_not_called()
@@ -84,7 +86,7 @@ class StartBlankSimPathTests(unittest.TestCase):
             ExitStack() as patches,
             mock.patch.object(sys, "argv", ["start_blank_sim.py", "--town", "Town12"]),
             mock.patch.object(Path, "cwd", side_effect=FileNotFoundError),
-            mock.patch.dict(sys.modules, {"utils.util": fake_util}),
+            mock.patch.dict(sys.modules, {"metsr.utils.util": fake_util}),
         ):
             effects = [
                 patches.enter_context(mock.patch.object(start_blank_sim, name))
@@ -161,7 +163,7 @@ class StartBlankSimPathTests(unittest.TestCase):
                         {"__name__": "__main__", "__file__": script_file},
                     )
                 self.assertIn("current working directory is unavailable", str(raised.exception))
-                self.assertIn("python utils/start_blank_sim.py", str(raised.exception))
+                self.assertIn("python -m metsr.utils.start_blank_sim", str(raised.exception))
                 connect.assert_not_called()
                 run.assert_not_called()
                 popen.assert_not_called()

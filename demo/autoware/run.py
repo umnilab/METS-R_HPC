@@ -11,8 +11,9 @@ import time
 import urllib.error
 import urllib.request
 
+from metsr.demo import autoware
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(autoware.__file__).resolve().parent
 DEFAULT_CONTAINER = "pcla-aw-test-ros"
 ROUTES = ("right", "straight")
 DRIVE_SECONDS = 90
@@ -184,11 +185,11 @@ def run_trial(pcla_root, route_name, container, output, *, host="127.0.0.1",
             raise
         checkpoint()
         if signal_plan:
-            from demo.autoware.signals import ScenarioSignal, assess_signal
+            from metsr.demo.autoware.signals import ScenarioSignal, assess_signal
             signal = ScenarioSignal(light, carla.TrafficLightState, signal_plan)
             signal.advance(None)
         if lidar_plan:
-            from demo.autoware.lidar import RoofLidar, assess_lidar
+            from metsr.demo.autoware.lidar import RoofLidar, assess_lidar
             lidar = RoofLidar(carla, sensors, ego, lidar_plan)
         agent._start_traffic_light_bridge()
         sn = world.wait_for_tick(10)

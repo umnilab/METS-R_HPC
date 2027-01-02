@@ -23,7 +23,7 @@ from PIL import Image
 logger = logging.getLogger(__name__)
 MODEL_ID = "nvidia/Alpamayo2-Edge"
 MODEL_REVISION = "f8951d095de3589b3face1dec3f4394c8ecedb38"
-DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "pretrained_weight" / "Alpamayo2-Edge"
+DEFAULT_MODEL_PATH = Path.cwd() / "pretrained_weight" / "Alpamayo2-Edge"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 TRAJECTORY_SAMPLE_COUNTS = (1, 6)
 # Simulated capture times in microseconds, relative to the first front frame.

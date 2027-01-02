@@ -1,44 +1,5 @@
-"""Query APIs for charging stations."""
+"""Checkout alias of metsr.models.query_APIs.query_charging_stations. New code should import from metsr."""
+import _metsr_checkout
+from metsr.models.query_APIs.query_charging_stations import *  # noqa: F401,F403
 
-from models._api_utils import _query_by_id
-
-
-class QueryChargingStationsMixin:
-    """Query APIs for charging stations."""
-
-    def query_chargingStation(self, id = None):
-        """Query the status and capacity of one or more charging stations.
-
-        Without ``id`` returns the full station index::
-
-            {'chargingStationIds': [...], 'messageType': 'chargingStation'}
-
-        With ``id`` each matched station produces::
-
-            {
-              'chargingStationId': <int>   internal station ID,
-              'level2ChargerCount': <int>  total number of L2 charger ports,
-              'level3ChargerCount': <int>  total number of fast charger ports,
-              'level2Price':       <float> current L2 price per kWh,
-              'level3Price':       <float> current L3 price per kWh,
-              'busChargerCount':   <int>   bus-dedicated charger ports,
-              'availableLevel2ChargerCount': <int> available L2 ports,
-              'availableLevel3ChargerCount': <int> available L3 ports,
-              'x':                 <float> station x coordinate (network CRS),
-              'y':                 <float> station y coordinate (network CRS),
-              'z':                 <float> elevation
-            }
-
-        Notes
-        -----
-        Charger type codes used internally by the server:
-          ``ChargingStation.L2 = 0``  (AC Level-2),
-          ``ChargingStation.L3 = 1``  (DC fast charging),
-          ``ChargingStation.BUS = 2`` (depot charger for electric buses).
-
-        Parameters
-        ----------
-        id : int | list[int] | None
-            Charging station ID(s) to query. Pass ``None`` to get the full list.
-        """
-        return _query_by_id(self, "chargingStation", id)
+_metsr_checkout.alias(__name__, "metsr.models.query_APIs.query_charging_stations")

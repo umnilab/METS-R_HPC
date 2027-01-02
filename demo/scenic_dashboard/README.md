@@ -1,15 +1,25 @@
 # METS-R Scenic co-simulation integration
 
+[Project README](../../README.md) · [Application demos](../README.md) · [Scenic quick start](#quick-start) · [Package dashboard](../../docs/dashboard.md)
+
 A dashboard for Town12 experiments combining METS-R traffic simulation, Scenic
 scenarios, CARLA visualization, and PCLA agents or CARLA autopilot.
 For an Autoware drive or paired LiDAR and traffic-light tests, follow the [Town01 setup](#autoware-on-town01).
 
 ## Quick start
 
-Run the commands below from the repository root using your existing PCLA
-environment, with the [METSR2 branch of the Scenic fork](https://github.com/Kv139/Scenic/tree/METSR2)
-and the Python CARLA package matching your server installed. The dashboard's simulation runtime is included in
-[`support/`](support/); no local-only demo scripts are required.
+Install the [METS-R package](../../docs/installation.md) in your PCLA environment
+with the [METSR2 branch of the Scenic fork](https://github.com/Kv139/Scenic/tree/METSR2)
+and the Python CARLA client matching your server. Use `--pcla-dir` or `PCLA_HOME`
+to point to PCLA. Run `python -m metsr.demo.scenic_dashboard.main` to inspect
+the configuration page before connecting any simulators.
+
+For a wheel installation, run `python -m metsr datasets download carla-town12`
+to get the SUMO network. Supply the matching `Town12.xodr` from CARLA using
+`--opendrive-map /path/to/Town12.xodr` or the **Connections** panel. A checkout
+with the map pair in `data/CARLA/Town12/facility/road` already
+has both files. The installed dashboard accepts a saved JSON path or a bundled
+example name such as `--config scenic_collection.json`.
 
 1. Start CARLA with Town12 installed. Loading Town12 before starting an experiment
    allows the dashboard to reuse the world when it has no leftover actors.
@@ -17,14 +27,14 @@ and the Python CARLA package matching your server installed. The dashboard's sim
 
    ```bash
    conda activate PCLA
-   python utils/start_blank_sim.py --config configs/metsr_config/run_cosim_CARLAT12_20hz.json --port 4000
+   python -m metsr.utils.start_blank_sim --config run_cosim_CARLAT12_20hz.json --port 4000
    ```
 
 3. Start the dashboard in another terminal:
 
    ```bash
    conda activate PCLA
-   python demo/scenic_dashboard/main.py --pcla-dir /mnt/d/git/PCLA --carla-timeout-s 300
+   python -m metsr.demo.scenic_dashboard.main --pcla-dir /mnt/d/git/PCLA --carla-timeout-s 300
    ```
 
 4. Open <http://127.0.0.1:8897/>. Check **Connections**, choose the experiment,
@@ -35,6 +45,16 @@ Replace `/mnt/d/git/PCLA` with your PCLA checkout. If CARLA runs on Windows and
 the dashboard runs in WSL, add `--carla-host 192.168.176.1` when that is your
 Windows host address. The default CARLA port is 2000; METS-R uses 4000 with a
 0.05-second timestep.
+
+To compare trials with other METS-R experiments, check **Keep each trial as a
+METS-R run** in **V2X & recording** (`"recording": {"metsr_run": true}` in a saved
+configuration). Each trial then also writes a run below
+`<session>/metsr/`, with metrics every simulated second, events, the ego
+vehicle's position in both simulators, and the outcome. Before the trial starts,
+the clocks, maps and coordinates of CARLA and METS-R are compared, and a
+mismatch stops it. Open the runs with `metsr dashboard --output <session>/metsr`
+or `metsr replay <run>`. Scenic keeps the clock, and this page works as before.
+The setting is off by default.
 
 Use `--no-open-browser` to open the URL yourself, `--dashboard-port 8898` to
 choose another port, or `--config path/to/config.json` to load saved settings.
@@ -49,12 +69,6 @@ results continue. Recording and V2X collection still run when explicitly enabled
 Basic status and cancellation remain available; the browser polls status every
 five seconds, and the worker reports startup, trial boundaries, and completion.
 The equivalent saved setting is `"performance": {"live_visuals": false}`.
-
-If **Start** fails with `No module named 'demo.tracr_demos'`, the checkout has
-an older worker from the dashboard migration. That directory is excluded from
-Git. Update the checkout, including `support/cosim_runtime.py`,
-`support/pcla_dashboard.py`, and `support/scenic_runtime.py`, then restart the
-dashboard. This is a repository dependency issue, not a missing pip package.
 
 If initialization reports `Failed to generate a multi-road trajectory ... from
 mapped segment ...` after upgrading METS-R, an older Scenic router may still
@@ -99,7 +113,7 @@ managed stack, follow these steps.
    to load the new worker and configuration.
 
    ```bash
-   python demo/scenic_dashboard/main.py --pcla-dir /mnt/d/Git/PCLA --config demo/scenic_dashboard/examples/autoware_town01_lidar.json
+   python -m metsr.demo.scenic_dashboard.main --pcla-dir /mnt/d/Git/PCLA --config autoware_town01_lidar.json
    ```
 
 3. Choose **Autoware (Town01)** under **Ego controller**. Select **Signalized
@@ -204,8 +218,9 @@ excludes Scenic background traffic, V2X, video recording and congestion scoring.
 
 ## Dashboard controls
 
-To measure full-map residency and native CARLA streaming/hybrid-physics costs,
-see the separate [Town12 capacity benchmark](../tracr_demos/benchmark_town12.md).
+See [Town12 performance](#town12-performance) for guidance on streaming and
+hybrid physics. The separate capacity benchmark in `demo/tracr_demos/benchmark_town12.md`
+is available only in local TRACR setups.
 
 Entry points and browser assets live in this directory. Reusable dashboard
 components and profiling requirements live in
@@ -535,14 +550,14 @@ changing only the client timestep does not reconfigure the METS-R server. These
 presets use port 4001. A matching METS-R configuration is included:
 
 ```bash
-python utils/start_blank_sim.py --config configs/metsr_config/run_cosim_CARLAT12_20hz.json --port 4001
+python -m metsr.utils.start_blank_sim --config run_cosim_CARLAT12_20hz.json --port 4001
 ```
 
 Set the CARLA host, PCLA path, and any model endpoint for your environment, then
 load a preset through the dashboard, for example:
 
 ```bash
-python demo/scenic_dashboard/main.py --config demo/scenic_dashboard/examples/pcla_baseline_minddrive_3b.json --pcla-dir /path/to/PCLA
+python -m metsr.demo.scenic_dashboard.main --config pcla_baseline_minddrive_3b.json --pcla-dir /path/to/PCLA
 ```
 
 Use the attack-free baseline to separate a native driving failure from a camera
@@ -557,7 +572,7 @@ pytest-profiling/cProfile integration. Install the optional dependency in the
 same Python environment as the worker, then restart Scenic dashboard:
 
 ```bash
-python -m pip install -r utils/dashboard/requirements-profiling.txt
+python -m pip install -r src/metsr/utils/dashboard/requirements-profiling.txt
 ```
 
 Enable the profiling checkbox in **Run & traffic**, or set
@@ -674,7 +689,7 @@ zero can select a lower, distant lane on Town12 and spawn the vehicle into the
 road surface. Custom poses, safety encounters, and other vehicles keep their
 normal spawn path. Genuine CARLA spawn rejection still fails the trial.
 
-The default map pair is:
+The checkout provides these default map paths.
 
 ```text
 data/CARLA/Town12/facility/road/Town12.xodr
@@ -744,7 +759,7 @@ New configurations allow 300 seconds for CARLA RPCs, including loading Town12.
 Saved configurations retain their timeout. To explicitly override it at launch:
 
 ```bash
-python demo/scenic_dashboard/main.py --pcla-dir /mnt/d/git/PCLA --carla-timeout-s 300
+python -m metsr.demo.scenic_dashboard.main --pcla-dir /mnt/d/git/PCLA --carla-timeout-s 300
 ```
 
 Restart the dashboard and refresh its browser page to pick up changed defaults.
@@ -764,10 +779,10 @@ editable in the dashboard before starting:
 
 ```bash
 # Collection: native CARLA autopilot, no visual attack, Simu5G NR Uu enabled.
-python demo/scenic_dashboard/main.py --config demo/scenic_dashboard/examples/scenic_collection.json
+python -m metsr.demo.scenic_dashboard.main --config scenic_collection.json
 
 # CHAI: tfv6_visiononly, paired baseline/stop-sign-patch trials, video enabled.
-python demo/scenic_dashboard/main.py --config demo/scenic_dashboard/examples/pcla_chai.json --pcla-dir /path/to/PCLA
+python -m metsr.demo.scenic_dashboard.main --config pcla_chai.json --pcla-dir /path/to/PCLA
 ```
 
 The CHAI configuration uses a separate blue attack board with "GOAT" text on
@@ -937,7 +952,7 @@ trace beyond the bounded live log.
 For a presentation starting with manual sends, use:
 
 ```bash
-python demo/scenic_dashboard/main.py --config demo/scenic_dashboard/examples/scenic_v2x_live.json
+python -m metsr.demo.scenic_dashboard.main --config scenic_v2x_live.json
 ```
 
 Start the matching sidecar first when using external mode. This preset uses CARLA autopilot, no attack, and
@@ -1063,7 +1078,7 @@ Scenic's `render=False` disables its preview but does not disable CARLA's Unreal
 renderer. A small co-simulation bubble also does not configure Town12's tile
 streaming or actor activity distances. Inspect the saved settings and sensor
 inventory before attributing tick cost to rendering. Use the dedicated-server
-comparisons in [benchmark_town12.md](../tracr_demos/benchmark_town12.md) to separate camera,
+comparisons in the optional local `demo/tracr_demos/benchmark_town12.md` to separate camera,
 rendering, and streaming cost. Offscreen rendering preserves camera output;
 `no_rendering_mode` returns empty GPU sensor data and is unsuitable for visual
 agents or recordings. [CARLA rendering options](https://carla.readthedocs.io/en/0.9.15/adv_rendering_options/)
@@ -1321,12 +1336,12 @@ separate terminal at the repository root with the PCLA environment active.
 Adjust the PCLA path and add `--carla-host` to the dashboard command if needed.
 
 ```bash
-python utils/start_blank_sim.py --config configs/metsr_config/run_cosim_CARLAT12_20hz.json --port 4001
+python -m metsr.utils.start_blank_sim --config run_cosim_CARLAT12_20hz.json --port 4001
 ```
 
 ```bash
-python demo/scenic_dashboard/main.py --pcla-dir /mnt/d/Git/PCLA \
-  --config demo/scenic_dashboard/examples/pcla_baseline_alpamayo2_edge.json
+python -m metsr.demo.scenic_dashboard.main --pcla-dir /mnt/d/Git/PCLA \
+  --config pcla_baseline_alpamayo2_edge.json
 ```
 
 Open the dashboard, check **Connections & GPU**, and select **Start**. The
@@ -1614,7 +1629,7 @@ Keep that server running, then launch Scenic dashboard from the existing PCLA en
 
 ```bash
 conda activate PCLA
-python demo/scenic_dashboard/main.py --pcla-dir /path/to/PCLA --config demo/scenic_dashboard/examples/pcla_impromptu.json
+python -m metsr.demo.scenic_dashboard.main --pcla-dir /path/to/PCLA --config pcla_impromptu.json
 ```
 
 For a clean 20-second Town12 approach, use
@@ -1983,7 +1998,7 @@ analysis snapshot. The results CSV is downloadable from the dashboard. Use
 To reopen a saved configuration for a new batch:
 
 ```bash
-python demo/scenic_dashboard/main.py --config output/scenic_dashboard/sessions/<id>/config.json
+python -m metsr.demo.scenic_dashboard.main --config output/scenic_dashboard/sessions/<id>/config.json
 ```
 
 Offline launcher/API/parameter tests do not require a live simulator:
@@ -2012,7 +2027,7 @@ that directory. For the WSL checkout on the Windows C: drive:
 
 ```bash
 cd /mnt/c/Users/ALei/Documents/GitHub/METS-R_HPC
-python utils/start_blank_sim.py --town Town12
+python -m metsr.utils.start_blank_sim --town Town12
 ```
 
 `File exists: .../METS-R_HPC/output` while creating a batch means an existing
@@ -2027,7 +2042,7 @@ WSL terminal with a separate output directory:
 
 ```bash
 cd /mnt/c/Users/ALei/Documents/GitHub/METS-R_HPC
-python demo/scenic_dashboard/main.py --dashboard-dir "$HOME/metsr-output/scenic"
+python -m metsr.demo.scenic_dashboard.main --dashboard-dir "$HOME/metsr-output/scenic"
 ```
 
 The launcher prints the chosen saved-batch directory. `--dashboard-dir` affects
