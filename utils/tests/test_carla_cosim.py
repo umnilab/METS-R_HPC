@@ -71,6 +71,26 @@ class CarlaCosimTests(unittest.TestCase):
         self.assertEqual([record["roadId"] for record in refused], ["b"])
         self.assertIn("road has vehicles", self.printed())
 
+    def test_only_successful_claims_trigger_a_vehicle_check_once(self):
+        from metsr.models.control_APIs.control_cosim import ControlCosimMixin
+
+        client = ControlCosimMixin()
+        reply = {"messageType": "setCoSimRoad", "status": "partial",
+                 "data": [{"roadId": "A", "status": "error"}, {"roadId": "B", "status": "error"}]}
+        client.send_receive_msg = Mock(return_value=reply)
+        client.query_cosim_vehicle = Mock(return_value={"data": [
+            dict(vehicleId=5, isPrivate=True), dict(vehicleId=5, isPrivate=False, segmentId="cont/B/C")]})
+        state = self.cosim.CarlaCosimState(active_vehicles={5: Mock()}, id_spaces={5: True})
+        self.assertEqual(self.cosim._road_takeovers(client, state), set())
+        client.set_cosim_road(["A", "B"])
+        self.assertEqual(self.cosim._road_takeovers(client, state), set())
+        client.query_cosim_vehicle.assert_not_called()
+        reply["data"][1]["status"] = "ok"
+        client.set_cosim_road(["A", "B"])
+        self.assertEqual(self.cosim._road_takeovers(client, state), {(5, False)})
+        self.assertEqual(self.cosim._road_takeovers(client, state), set())
+        client.query_cosim_vehicle.assert_called_once()
+
     def test_only_retryable_queue_entries_are_sent_again(self):
         client = Mock()
         client.query_cosim_entering_vehicle_queue.return_value = {"tick": 20, "data": [

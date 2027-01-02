@@ -22,6 +22,27 @@ _AUTOPILOT_PORTS = {}
 
 
 @dataclass
+class _ClearingVehicle:
+      """Last CARLA attitude and distance driven since the front changed owners."""
+      x: float
+      y: float
+      length: float
+      pitch: float
+      roll: float
+      travelled: float = 0.0
+
+      def advance(self, x, y):
+            self.travelled += math.hypot(x - self.x, y - self.y)
+            self.x, self.y = x, y
+            if self.travelled >= self.length:
+                  return None
+            # The native pose carries height and yaw, but no pitch or roll.
+            t = self.travelled / self.length
+            left = 1.0 - t * t * (3.0 - 2.0 * t)
+            return self.pitch * left, self.roll * left
+
+
+@dataclass
 class CarlaCosimState:
       # These stores are keyed by visible vehicle ID. If a private and a public
       # vehicle share an ID, the later one uses (ID, isPrivate); see _vehicle_key.
@@ -44,6 +65,9 @@ class CarlaCosimState:
       id_spaces: dict = field(default_factory=dict)
       # Queued vehicles which do not fit any lane of their origin road.
       refused_entries: set = field(default_factory=set)
+      release_generation: int = 0
+      # The initial road configuration precedes the first coupled step.
+      takeover_generation: int | None = None
 
 
 def _vehicle_key(state, veh_id, private_veh):
@@ -340,14 +364,13 @@ def spawn_carla_vehicle(
       autopilot=True,
       ignore_lights_percentage=100,
       verbose=False,
+      *,
+      handoff=False,
 ):
       rotation, yaw = get_carla_rotation(vehicle_state)
-      location = metsr_to_carla_location(
-            world,
-            vehicle_state["x"],
-            vehicle_state["y"],
-            z=vehicle_state.get("z", 0.0),
-      )
+      z = vehicle_state.get("z")
+      has_height = z is not None and math.isfinite(z)
+      location = metsr_to_carla_location(world, vehicle_state["x"], vehicle_state["y"], z=z if has_height else 0.0)
       blueprint_id = private_blueprint if private_veh else public_blueprint
       blueprint = world.get_blueprint_library().find(blueprint_id)
       geometry = _BLUEPRINT_GEOMETRY.get(blueprint_id)
@@ -367,7 +390,11 @@ def spawn_carla_vehicle(
 
       actual = VehicleGeometry.from_actor(actor)
       _BLUEPRINT_GEOMETRY[blueprint_id] = actual
-      if actual != geometry:
+      # CARLA can reject a spawn in contact with the road. Use normal clearance
+      # for the overlap check, then restore the native front before physics runs.
+      if handoff and has_height:
+            location.z = z
+      if actual != geometry or (handoff and has_height):
             actor.set_transform(carla_transform_from_front(location, rotation, actual))
       if verbose and vehicle_state.get("vehicleLength") and abs(
                   actual.length - float(vehicle_state["vehicleLength"])) > 0.05:
@@ -426,16 +453,19 @@ def _forget_vehicle(state, veh_id):
       state.id_spaces.pop(veh_id, None)
 
 
-def update_carla_vehicle_from_metsr(world, actor, vehicle_state):
+def update_carla_vehicle_from_metsr(world, actor, vehicle_state, *, tilt=None):
       if actor is None:
             return False
       rotation, _ = get_carla_rotation(vehicle_state)
-      location = metsr_to_carla_location(
-            world,
-            vehicle_state["x"],
-            vehicle_state["y"],
-            z=vehicle_state.get("z", 0.0),
-      )
+      if tilt is not None:
+            rotation.pitch, rotation.roll = tilt
+      x, y, z = vehicle_state["x"], vehicle_state["y"], vehicle_state.get("z")
+      if (tilt is not None or vehicle_state.get("controlMode") == "native") and z is not None and math.isfinite(z):
+            # The returned front already has a base elevation. Spawn clearance
+            # would lift a passive actor by half a metre at the handoff.
+            location = metsr_to_carla_location(world, x, y, z=z, snap=False)
+      else:
+            location = metsr_to_carla_location(world, x, y, z=z or 0.0)
       actor.set_transform(carla_transform_from_front(
             location, rotation, VehicleGeometry.from_actor(actor)))
       return True
@@ -626,6 +656,7 @@ def _teleport_record(response):
 
 def _release_to_native(state, key, identity, actor, loc, vehicle_state):
       """Retain a passive mirror until the rear clears, even on short roads."""
+      rotation = actor.get_transform().rotation
       _set_autopilot(actor, False)
       actor.set_target_velocity(carla.Vector3D())
       actor.set_simulate_physics(False)
@@ -634,7 +665,38 @@ def _release_to_native(state, key, identity, actor, loc, vehicle_state):
       state.boundary_vehicles[identity] = actor
       length = max(VehicleGeometry.from_actor(actor).length,
                    float(vehicle_state.get("vehicleLength") or 0.0))
-      state.clearing[identity] = (loc.x, -loc.y, length)
+      state.clearing[identity] = _ClearingVehicle(loc.x, -loc.y, length, rotation.pitch, rotation.roll)
+
+
+def _sync_road_releases(metsr, state, transform_coords):
+      """Stop actors transferred by releaseCoSimRoad before the next physics step."""
+      generation = getattr(metsr, "_cosim_release_generation", 0)
+      if generation == state.release_generation:
+            return []
+      if not state.active_vehicles:
+            state.release_generation = generation
+            return []
+
+      keys = list(state.active_vehicles)
+      identities = [key if isinstance(key, tuple) else (key, state.id_spaces.get(key, True)) for key in keys]
+      poses = metsr.query_vehicle(
+            id=[number for number, _ in identities],
+            private_veh=[private for _, private in identities],
+            transform_coords=transform_coords,
+      ).get("data", [])
+      if len(poses) != len(keys):
+            raise RuntimeError("Incomplete vehicle response after a road release")
+      released = []
+      for key, identity, pose in zip(keys, identities, poses):
+            if pose.get("status", "ok") == "ok" and pose.get("controlMode") == "native":
+                  actor = state.active_vehicles[key]
+                  if not actor.is_alive:
+                        destroy_tracked_carla_vehicle(state, key)
+                        continue
+                  _release_to_native(state, key, identity, actor, carla_front_location(actor), pose)
+                  released.append(_transition_result(identity[0], "RELEASED_TO_METS_R", pose))
+      state.release_generation = generation
+      return released
 
 
 def _sync_projected_segment(metsr, state, key, veh_id, private_veh, vehicle_state, record):
@@ -788,26 +850,29 @@ def sync_carla_boundary_vehicles(
       mirrored_states = []
       for key, vehicle_state in zip(keys, vehicle_states):
             veh_id, private_veh = key
-            if vehicle_state.get("status", "ok") != "ok" \
-                        or vehicle_state.get("onRoad") is False or vehicle_state.get("controlMode") == "cosim":
+            controlled = vehicle_state.get("controlMode") == "cosim"
+            actor = state.boundary_vehicles.get(key)
+            if (vehicle_state.get("status", "ok") != "ok" or vehicle_state.get("onRoad") is False
+                        or (controlled and (key not in state.clearing or actor is None or not actor.is_alive))):
                   state.clearing.pop(key, None)
                   vehicles_by_key.pop(key)
                   destroy_carla_actor(state.boundary_vehicles.pop(key, None))
                   continue
+            tilt = None
             if key in state.clearing:
-                  x, y, remaining = state.clearing[key]
-                  nx, ny = vehicle_state["x"], vehicle_state["y"]
-                  remaining -= math.hypot(nx - x, ny - y)
-                  if remaining > 0:
-                        state.clearing[key] = (nx, ny, remaining)
-                  else:
+                  tilt = state.clearing[key].advance(vehicle_state["x"], vehicle_state["y"])
+                  if controlled:
+                        # Align the mirror with the final native pose before restoring physics.
+                        update_carla_vehicle_from_metsr(world, actor, vehicle_state, tilt=tilt or (0.0, 0.0))
+                        vehicles_by_key.pop(key)
+                        continue
+                  if tilt is None:
                         state.clearing.pop(key)
                         if key not in regular:
                               vehicles_by_key.pop(key)
                               destroy_carla_actor(state.boundary_vehicles.pop(key, None))
                               continue
             mirrored_states.append(vehicle_state)
-            actor = state.boundary_vehicles.get(key)
             if actor is None and private_veh:
                   display_key = _vehicle_key(state, veh_id, True)
                   actor = state.display_vehicles.pop(display_key, None)
@@ -815,7 +880,7 @@ def sync_carla_boundary_vehicles(
                         _forget_vehicle(state, display_key)
             if actor is not None:
                   try:
-                        update_carla_vehicle_from_metsr(world, actor, vehicle_state)
+                        update_carla_vehicle_from_metsr(world, actor, vehicle_state, tilt=tilt)
                   except RuntimeError:
                         destroy_carla_actor(actor)
                         state.boundary_vehicles.pop(key, None)
@@ -899,11 +964,20 @@ def _query_cosim_vehicles(metsr, transform_coords, verbose):
       return vehicles, poses.get("data", [])
 
 
-def _spawn_active_vehicle(world, traffic_manager, state, key, vehicle, pose, verbose):
+def _spawn_active_vehicle(world, traffic_manager, state, key, vehicle, pose, verbose, *, handoff=False):
       if key in state.display_vehicles:
             destroy_tracked_carla_vehicle(state, key)
       veh_id, private = vehicle.get("vehicleId"), vehicle.get("isPrivate")
-      actor = spawn_carla_vehicle(world, traffic_manager, veh_id, private, pose, verbose=verbose)
+      identity = (veh_id, private)
+      actor = state.boundary_vehicles.pop(identity, None)
+      clearing = state.clearing.pop(identity, None)
+      if clearing is not None and actor is not None and actor.is_alive:
+            actor.set_simulate_physics(True)
+            actor.set_target_velocity(carla_velocity_vector(pose["speed"], metsr_bearing_to_carla_yaw(pose["bearing"])))
+            resume_carla_vehicle(actor)
+      else:
+            destroy_carla_actor(actor)
+            actor = spawn_carla_vehicle(world, traffic_manager, veh_id, private, pose, verbose=verbose, handoff=handoff)
       if actor is None:
             return None
 
@@ -914,6 +988,22 @@ def _spawn_active_vehicle(world, traffic_manager, state, key, vehicle, pose, ver
       state.dest_roads[key] = route[-1] if route else None
       state.entered[key] = False
       return {"vehID": veh_id, "STATUS": "SPAWNED"}
+
+
+def _road_takeovers(metsr, state):
+      """Identify newly controlled vehicles before admitting ordinary queued departures."""
+      generation = getattr(metsr, "_cosim_takeover_generation", 0)
+      if state.takeover_generation is None or generation == state.takeover_generation:
+            state.takeover_generation = generation
+            return set()
+      # Include incident connectors and vehicles whose passive mirrors have expired.
+      new = set()
+      for vehicle in metsr.query_cosim_vehicle()["data"]:
+            identity = vehicle["vehicleId"], vehicle["isPrivate"]
+            if _vehicle_key(state, *identity) not in state.active_vehicles:
+                  new.add(identity)
+      state.takeover_generation = generation
+      return new
 
 
 def _sync_display_vehicles(metsr, world, traffic_manager, state, batch_size, transform_coords, verbose):
@@ -979,16 +1069,8 @@ def step_carla_metsr_cosim(
       ``vehicle_states`` retain their existing post-METS-R-tick semantics.
       """
       state = state or CarlaCosimState()
-      boundary_result = sync_carla_boundary_vehicles(
-            metsr,
-            world,
-            traffic_manager,
-            state,
-            transform_coords=transform_coords,
-            display_all=display_all,
-            verbose=verbose,
-      )
-      world.tick()
+      results = _sync_road_releases(metsr, state, transform_coords)
+      takeovers = _road_takeovers(metsr, state)
 
       if release_ready_queue:
             release_ready_cosim_vehicles_from_queue(
@@ -1005,13 +1087,24 @@ def step_carla_metsr_cosim(
             release_ready_cosim_vehicles_from_queue(
                   metsr, verbose=verbose, refused=state.refused_entries)
 
+      # Sample native traffic at the end of this step. Otherwise a passive mirror
+      # trails its car by one frame and has to cover two steps when reclaimed.
+      boundary_result = sync_carla_boundary_vehicles(
+            metsr, world, traffic_manager, state, transform_coords=transform_coords,
+            display_all=display_all, verbose=verbose,
+      )
       cosim_vehicles, vehicle_states = _query_cosim_vehicles(metsr, transform_coords, verbose)
-      results = []
+      if takeovers:
+            for vehicle, pose in zip(cosim_vehicles, vehicle_states):
+                  identity = vehicle["vehicleId"], vehicle["isPrivate"]
+                  # A stopped car holds its exact pose through the first frame.
+                  if identity in takeovers and pose.get("state", 0) > 0 and pose["speed"] > 0:
+                        key = _vehicle_key(state, *identity)
+                        _spawn_active_vehicle(world, traffic_manager, state, key, vehicle, pose, verbose, handoff=True)
+      world.tick()
+
       for vehicle, pose in zip(cosim_vehicles, vehicle_states):
             veh_id, private = vehicle.get("vehicleId"), vehicle.get("isPrivate")
-            # Retire the native mirror before an externally owned actor takes over.
-            state.clearing.pop((veh_id, private), None)
-            destroy_carla_actor(state.boundary_vehicles.pop((veh_id, private), None))
             key = _vehicle_key(state, veh_id, private)
             if key in state.active_vehicles:
                   if vehicle.get("segmentIds") is not None:
@@ -1023,7 +1116,8 @@ def step_carla_metsr_cosim(
                         verbose=verbose, cosim_vehicle=vehicle, key=key,
                   ))
             elif pose.get("state", 0) > 0:
-                  spawned = _spawn_active_vehicle(world, traffic_manager, state, key, vehicle, pose, verbose)
+                  spawned = _spawn_active_vehicle(world, traffic_manager, state, key, vehicle, pose, verbose,
+                                                  handoff=(veh_id, private) in takeovers)
                   if spawned is not None:
                         results.append(spawned)
 

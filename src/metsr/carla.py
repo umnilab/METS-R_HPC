@@ -196,6 +196,10 @@ class Carla(CarlaWorld):
 
     def _claim_roads(self):
         client = self._session.client
+        try:
+            self._smooth_handoff = client.query_capabilities().get("smoothCoSimHandoff") is True
+        except NotImplementedError:  # Older servers have no capabilities query.
+            self._smooth_handoff = False
         every = client.query_road()["roadIds"]
         self._shared = list(every) if self.roads == "all" else list(self.roads)
         unknown = set(self._shared) - set(every)
@@ -269,13 +273,14 @@ class Carla(CarlaWorld):
 
     def facts(self):
         return [("CARLA version", self.version), ("Roads that CARLA controls", len(self._shared)), *super().facts(), ("Trips that ended in CARLA", self._counts["arrived"]),
+                ("Smooth handoff to METS-R", "Supported" if self._smooth_handoff else "Not advertised"),
                 ("Handed back to METS-R", self._counts["returned"]), ("Trips planned again after another turn", self._counts["replanned"]),
                 ("Collisions of the ego vehicle", self._counts["collisions"])]
 
     def outcome(self):
         return {"version": self.version, "town": self.town, "shared_roads": len(self._shared), "arrived_vehicles": self._counts["arrived"],
                 "returned_vehicles": self._counts["returned"], "failed_vehicles": self._counts["failed"], "replanned_trips": self._counts["replanned"],
-                "ego_collisions": self._counts["collisions"]}
+                "ego_collisions": self._counts["collisions"], "smooth_cosim_handoff": self._smooth_handoff}
 
     # Steps
     # -----
@@ -347,7 +352,9 @@ class Carla(CarlaWorld):
 
     def _stop_sensors(self):
         """Stop to listen and return the sensors that still exist. This works without the server."""
-        sensors, self._sensors = [sensor for sensor, _ in self._sensors.values() if sensor.is_alive], {}
+        # A sensor attached on the final tick can already be listening before
+        # the next world snapshot reports it as alive.
+        sensors, self._sensors = [sensor for sensor, _ in self._sensors.values() if sensor.is_alive or sensor.is_listening], {}
         for sensor in sensors:
             sensor.stop()
         return sensors

@@ -186,6 +186,53 @@ uses the assigned route and front position to select the road or connector.
 An `UNMATCHED` update keeps CARLA in control. If it persists, check the
 assigned route and map pair. A native release ends CARLA pose writes.
 
+### Return to native driving without a position jump
+
+The `Carla` adapter checks `smoothCoSimHandoff` when it claims roads. Look for
+**Smooth handoff to METS-R** on the dashboard or `cosimulation.smooth_cosim_handoff`
+in a recorded run's `run.json`. If the simulator does not advertise support,
+the vehicle may snap to its projected position. To check directly, use
+`session.query_capabilities().get("smoothCoSimHandoff", False)`.
+
+On a supporting METS-R SIM build, the last CARLA front position, heading and speed
+are the first native pose. The lane projection determines lane membership,
+vehicle order and the remaining distance. The front follows a smooth curve
+back to the native path as the vehicle drives. A stopped vehicle holds its
+pose, including while waiting at the end of a lane. CARLA can take control
+again there. If native driving continues, the merge can span the next segment.
+
+The same behavior applies to a route crossing, an explicit handoff and
+`release_cosim_road`. The simulator uses the lane-change duration, lateral
+speed, vehicle length and incoming speed to set the merge distance. The
+simulator measures gaps along the assigned lane. The correction does not
+reserve another lane, so a vehicle released far off-center can briefly
+overlap a vehicle in the adjacent lane.
+
+When changing road ownership during a run, call `session.release_cosim_road`
+and `session.set_cosim_road` through the session driving CARLA. After a
+successful release, the adapter checks which vehicles returned to METS-R
+before the next CARLA tick. It disables physics on those actors and mirrors
+their native poses until the rear clears the boundary. Each coupled step
+advances METS-R first and places the mirrors at the new native positions
+before advancing CARLA. Both worlds still advance exactly once.
+
+If CARLA reclaims a moving vehicle during that interval, the same actor
+resumes from the last native pose and velocity and moves on the first CARLA
+frame. A stopped vehicle holds its pose through that frame. If the mirror
+has already cleared, the bridge creates a new actor with normal spawn
+clearance and restores the native front bumper's elevation, when available,
+before physics runs. Road changes sent through a separate connection bypass
+the adapter's ownership notifications.
+
+The pinned `metsr-sim:e1cd514` image predates this support. To use a local
+simulator build tagged `metsr-sim:smooth-handoff`, set these variables in
+the PowerShell session that starts the experiment.
+
+```powershell
+$env:METSR_DOCKER_IMAGE = "metsr-sim:smooth-handoff"
+$env:METSR_DOCKER_PULL = "never"
+```
+
 ## Distinguish controlled vehicles from nearby traffic
 
 Use the connected client to inspect externally controlled vehicles and

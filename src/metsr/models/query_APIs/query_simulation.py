@@ -24,6 +24,8 @@ class QuerySimulationMixin:
         The result includes synchronization, recording and V2X flags.
         The value ``taxiPickupLocation="roadEntry"`` means riders board at
         the start of the designated road.
+        With ``smoothCoSimHandoff=True``, released vehicles keep their last
+        observed pose and merge onto the native path as they move.
         The client caches this response until reconnect, reset or load.
         Set ``refresh=True`` to query the simulator again immediately.
         """
@@ -38,6 +40,8 @@ class QuerySimulationMixin:
         )
         if not isinstance(response, dict):
             raise RuntimeError("METS-R SIM returned no capabilities response")
+        if response.get("errorCode") == "UNKNOWN_MESSAGE_TYPE":
+            raise NotImplementedError("This METS-R SIM does not support the capabilities query")
         if response.get("messageType") != "capabilities":
             raise RuntimeError(
                 "Expected capabilities, received "

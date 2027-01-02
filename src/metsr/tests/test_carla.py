@@ -76,6 +76,22 @@ class ConnectionTest(FakeCase):
                 self.launch("town05", cosimulator=Carla(cameras=(), roads=["E00_01"]))
         self.assertEqual((world.settings.synchronous_mode, world.settings.fixed_delta_seconds), (False, None))
 
+    def test_smooth_handoff_support_is_reported_for_the_connected_simulator(self):
+        with fake_carla():
+            from metsr.utils import carla_util
+            self.simulators()
+            for capabilities, expected in (({"smoothCoSimHandoff": True}, True), ({"smoothCoSimHandoff": False}, False), ({}, False)):
+                adapter = Carla(cameras=(), roads=["E00_01"])
+                with (
+                    self.subTest(capabilities=capabilities),
+                    mock.patch.object(METSRClient, "query_capabilities", return_value=capabilities),
+                    mock.patch.object(carla_util, "configure_metsr_cosim_roads", return_value=[]),
+                    mock.patch.object(adapter, "compare_map", return_value=(None, "")),
+                ):
+                    with self.launch("town05", cosimulator=adapter, record=1) as session:
+                        self.assertEqual(dict(adapter.facts())["Smooth handoff to METS-R"], "Supported" if expected else "Not advertised")
+                    self.assertIs(self.manifest(session)["cosimulation"]["smooth_cosim_handoff"], expected)
+
     def test_one_traffic_manager_drives_every_vehicle(self):
         """A call without a port would start a second one on port 8000."""
         for port, extra in ((8100, (8100,)), (8000, ())):

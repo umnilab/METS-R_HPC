@@ -12,6 +12,11 @@ from metsr.utils.primitives import _as_list, _is_sequence
 class ControlCosimMixin:
     """Control APIs for cosim."""
 
+    # Road ownership changes can also transfer vehicles on incident connectors.
+    # Let the bridge check ownership once before CARLA advances.
+    _cosim_release_generation = 0
+    _cosim_takeover_generation = 0
+
     # set the road for co-simulation
     def set_cosim_road(self, roadID, *, pos_ref="frontBumper"):
         """Hand one or more roads from native simulation to co-simulation.
@@ -34,6 +39,8 @@ class ControlCosimMixin:
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "setCoSimRoad", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
+        if any(row.get("status") == "ok" for row in res.get("data", [])):
+            self._cosim_takeover_generation += 1
         return res
 
     # release the road for co-simulation
@@ -57,6 +64,8 @@ class ControlCosimMixin:
         res = self.send_receive_msg(msg, ignore_heartbeats=True)
         assert res["messageType"] == "releaseCoSimRoad", res["messageType"]
         assert res["status"] in {"ok", "partial"}, res["status"]
+        if any(row.get("status") == "ok" for row in res.get("data", [])):
+            self._cosim_release_generation += 1
         return res
 
     def enter_road_from_queue(self, vehID = None, roadID = None, private_veh = None,

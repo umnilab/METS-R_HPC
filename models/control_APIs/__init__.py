@@ -1,3 +1,5 @@
 """Checkout alias of metsr.models.control_APIs. New code should import from metsr."""
-import _metsr_checkout  # noqa: F401
+import _metsr_checkout
 from metsr.models.control_APIs import *  # noqa: F401,F403
+
+_metsr_checkout.alias(__name__, "metsr.models.control_APIs")

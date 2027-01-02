@@ -23,6 +23,67 @@ ADDRESS = os.environ.get("METSR_CARLA")
 TRAFFIC = {"vehicles": 6, "trips_per_hour": 1200}
 
 
+class HandoffTest(LiveCase):
+    """Supply front-bumper samples directly so the native path can be tested without a CARLA server."""
+
+    def front(self, session):
+        return session.query_vehicle(17, private_veh=True, transform_coords=True)["data"][0]
+
+    def release(self, session, x, y, bearing=90, z=0):
+        if not session.query_capabilities().get("smoothCoSimHandoff"):
+            self.skipTest("This simulator predates smooth co-simulation handoffs")
+        self.assertEqual(session.set_cosim_road("W_in")["data"][0]["status"], "ok")
+        added = session.initialize_cosim_vehicle(17, -80, -4.8, 90, speed=7, segment_id="W_in",
+                                                 destination_road_id="E_out", transform_coords=True)
+        self.assertEqual(added["data"][0]["status"], "ok", added)
+        result = session.teleport_cosim_vehicle(17, x, y, bearing, z=z, speed=7, private_veh=True,
+                                                transform_coords=True, segment_resolution="routeProjection")
+        self.assertEqual(result["data"][0]["status"], "ok", result)
+        before = self.front(session)
+        self.assertEqual(before["controlMode"], "cosim")
+        self.assertEqual(session.release_cosim_road("W_in")["data"][0]["status"], "ok")
+        after = self.front(session)
+        self.assertEqual(after["controlMode"], "native")
+        for key in ("x", "y", "z", "bearing", "speed", "distanceToSegmentEnd"):
+            self.assertAlmostEqual(after[key], before[key], places=5, msg=key)
+        return after
+
+    def test_release_preserves_the_pose_and_converges_as_the_car_moves(self):
+        with self.launch("intersection", seed=2) as session:
+            # Lane 0 runs east at y = -4.8 m. The last sample is one metre off center.
+            after = self.release(session, -80, -3.8, bearing=86, z=0.2)
+            offsets = []
+            for _ in range(10):
+                session.tick()
+                current = self.front(session)
+                self.assertGreater(current["x"], after["x"])
+                offsets.append(current["y"] + 4.8)
+            self.assertGreater(offsets[0], 0.5)
+            self.assertLess(offsets[0], 1)
+            self.assertTrue(all(-1e-5 <= b <= a + 1e-5 for a, b in zip(offsets, offsets[1:])), offsets)
+            self.assertAlmostEqual(offsets[-1], 0, places=5)
+            self.assertAlmostEqual(current["bearing"], 90, places=5)
+
+    def test_carla_can_reclaim_a_car_waiting_at_the_lane_end_mid_merge(self):
+        with self.launch("intersection", seed=2) as session:
+            # W_in has a red light. Release 3 m before the stop line and 0.3 m off center.
+            start = self.release(session, -13.4, -4.5)
+            self.assertAlmostEqual(start["distanceToSegmentEnd"], 3, places=5)
+            for _ in range(10):
+                session.tick()
+                waiting = self.front(session)
+                if waiting["laneIndex"] == -1:
+                    break
+            self.assertEqual((waiting["segmentId"], waiting["laneIndex"], waiting["speed"]), ("W_in", -1, 0))
+            self.assertGreater(waiting["y"] + 4.8, 0.05)
+            result = session.set_cosim_road("W_in")
+            self.assertEqual(result["data"][0]["status"], "ok", result)
+            taken = self.front(session)
+            self.assertEqual(taken["controlMode"], "cosim")
+            for key in ("x", "y", "z", "bearing", "speed"):
+                self.assertAlmostEqual(taken[key], waiting[key], places=5, msg=key)
+
+
 @unittest.skipUnless(ADDRESS and importlib.util.find_spec("carla"), "METSR_CARLA does not name a CARLA server, or the carla package is missing")
 class CarlaTest(LiveCase):
     def setUp(self):
@@ -48,6 +109,8 @@ class CarlaTest(LiveCase):
         video = bool(os.environ.get("METSR_FFMPEG"))
         carla = self.adapter(cameras=("front",), lidar=True, record=("front", "lidar") if video else ())
         with self.launch("town05", seed=3, cosimulator=carla, traffic=TRAFFIC, record=1) as session:
+            smooth = session.query_capabilities().get("smoothCoSimHandoff") is True
+            self.assertEqual(dict(carla.facts())["Smooth handoff to METS-R"], "Supported" if smooth else "Not advertised")
             self.assertEqual({item["name"]: item["ok"] for item in session.cosimulator.checks},
                              {"time step": True, "one clock": True, "map": True, "coordinates": True, "no leftover vehicles": True})
             world, moments, driven = carla._world, [], 0
@@ -73,6 +136,7 @@ class CarlaTest(LiveCase):
         self.assertEqual(self.left_behind(), ([], False))
         manifest = self.manifest(session)
         found = manifest["cosimulation"]
+        self.assertIs(found["smooth_cosim_handoff"], smooth)
         self.assertEqual((manifest["status"], found["steps"], found["town"], found["unmatched_vehicles"], found["failed_vehicles"]), ("completed", 150, "Town05", 0, 0))
         with open(session.run_dir / "cosimulation" / "ego.csv", newline="", encoding="utf-8") as stream:
             rows = [row for row in csv.DictReader(stream)]
@@ -84,6 +148,115 @@ class CarlaTest(LiveCase):
                 self.assertLess(moved, 0.5 * max(speeds) + 1.0, "the recorded speed explains the distance between two samples")
         if video:
             self.check_video(session, manifest, 150)
+
+    def approach_signal(self, session, adapter, distance, speed):
+        """Drive 30 cm off center toward Town05 signal 1722 on the -22 to -23 route."""
+        a, b = session.query_centerline("-22", lane_index=0, transform_coords=True)["data"][0]["centerline"][-2:]
+        length = math.dist(a[:2], b[:2])
+        ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+        added = session.initialize_cosim_vehicle(
+            42, b[0] - distance * ux - 0.3 * uy, b[1] - distance * uy + 0.3 * ux, math.degrees(math.atan2(ux, uy)) % 360,
+            speed=speed, segment_id="-22", destination_road_id="-24", transform_coords=True)
+        self.assertEqual(added["data"][0]["status"], "ok", added)
+        session.tick()
+        actor = adapter.vehicles()[42, True]
+        actor.set_autopilot(False, adapter.traffic_manager_port)
+        actor.apply_control(self.carla.VehicleControl(throttle=0.27))
+        return actor, b, ux, uy
+
+    def test_moving_takeover_advances_on_the_first_frame_with_or_without_a_mirror(self):
+        from metsr.utils.carla_util import carla_observation
+
+        adapter = self.adapter(roads=["-22"], cameras=())
+        with self.launch("town05", seed=3, cosimulator=adapter) as session:
+            if not session.query_capabilities().get("smoothCoSimHandoff"):
+                self.skipTest("This simulator predates smooth co-simulation handoffs")
+
+            def front():
+                return session.query_vehicle(42, private_veh=True, transform_coords=True)["data"][0]
+
+            actor, *_ = self.approach_signal(session, adapter, distance=39, speed=6)
+            session.tick(8)
+            for native_ticks in (1, 2, 17):
+                with self.subTest(native_ticks=native_ticks):
+                    old_id = actor.id
+                    self.assertEqual(session.release_cosim_road("-22")["data"][0]["status"], "ok")
+                    session.tick(native_ticks)
+                    start = front()
+                    self.assertEqual(start["controlMode"], "native")
+                    self.assertGreater(start["speed"], 1)
+                    if native_ticks < 17:
+                        mirror = carla_observation(actor)
+                        self.assertLess(math.dist([start[k] for k in "xyz"], [mirror[k] for k in "xyz"]), 0.001)
+                    self.assertEqual(session.set_cosim_road("-22")["data"][0]["status"], "ok")
+                    frame = adapter._world.get_snapshot().frame
+                    session.tick()
+                    self.assertEqual(adapter._world.get_snapshot().frame, frame + 1)
+                    actor = adapter.vehicles()[42, True]
+                    self.assertEqual(actor.id == old_id, native_ticks < 17)
+                    observed, end = carla_observation(actor), front()
+                    self.assertEqual(end["controlMode"], "cosim")
+                    self.assertLess(math.dist([end[k] for k in "xyz"], [observed[k] for k in "xyz"]), 0.001)
+                    self.assertAlmostEqual(end["speed"], observed["speed"], places=3)
+                    distance = math.hypot(end["x"] - start["x"], end["y"] - start["y"])
+                    self.assertAlmostEqual(distance, (start["speed"] + end["speed"]) * session.step_size / 2, delta=0.06)
+                    self.assertLess(abs(end["z"] - start["z"]), 0.05)
+                    actor.set_autopilot(False, adapter.traffic_manager_port)
+                    actor.apply_control(self.carla.VehicleControl(throttle=0.27))
+                    session.tick(2)
+                    self.assertLess(abs(front()["z"] - start["z"]), 0.05)
+        self.assertEqual(self.left_behind(), ([], False))
+
+    def test_reclaim_the_same_actor_at_a_town05_red_light(self):
+        from metsr.utils.carla_util import carla_observation
+
+        adapter = self.adapter(roads=["-22"], cameras=())
+        with self.launch("town05", seed=3, cosimulator=adapter) as session:
+            if not session.query_capabilities().get("smoothCoSimHandoff"):
+                self.skipTest("This simulator predates smooth co-simulation handoffs")
+
+            def front():
+                return session.query_vehicle(42, private_veh=True, transform_coords=True)["data"][0]
+
+            def same_pose(a, b):
+                self.assertLess(math.dist([a[k] for k in "xyz"], [b[k] for k in "xyz"]), 0.001)
+                self.assertAlmostEqual(math.remainder(a["bearing"] - b["bearing"], 360), 0, places=3)
+                self.assertAlmostEqual(a["speed"], b["speed"], places=3)
+
+            actor, b, ux, uy = self.approach_signal(session, adapter, distance=11, speed=7)
+            for _ in range(35):
+                session.tick()
+                if front()["distanceToSegmentEnd"] < 3.35:
+                    break
+            sent = carla_observation(actor)
+            self.assertGreater(sent["speed"], 0)
+            self.assertEqual(session.release_cosim_road("-22")["data"][0]["status"], "ok")
+            pose = front()
+            self.assertEqual(pose["controlMode"], "native")
+            same_pose(pose, sent)
+            for _ in range(30):
+                session.tick()
+                self.assertNotIn((42, True), adapter.vehicles())
+                pose = front()
+                mirror = carla_observation(actor)
+                self.assertLess(math.dist([pose[k] for k in "xyz"], [mirror[k] for k in "xyz"]), 0.001)
+                if pose["laneIndex"] == -1:
+                    break
+            self.assertEqual((pose["segmentId"], pose["laneIndex"], pose["speed"]), ("-22", -1, 0))
+            self.assertGreater((pose["y"] - b[1]) * ux - (pose["x"] - b[0]) * uy, 0.05)
+            reply = session.set_cosim_road("-22")
+            self.assertEqual(reply["data"][0]["status"], "ok", reply)
+            same_pose(front(), pose)
+            session.tick()
+            self.assertEqual(adapter.vehicles()[42, True].id, actor.id)
+            same_pose(carla_observation(actor), pose)
+            same_pose(front(), pose)
+            session.tick()
+            resumed = front()
+            self.assertEqual(resumed["controlMode"], "cosim")
+            self.assertLess(math.dist([resumed[k] for k in "xyz"], [pose[k] for k in "xyz"]), 0.05)
+            self.assertEqual(adapter.outcome()["returned_vehicles"], 1)
+        self.assertEqual(self.left_behind(), ([], False))
 
     def check_video(self, session, manifest, ticks, names=("front.mp4", "lidar.mp4")):
         import subprocess

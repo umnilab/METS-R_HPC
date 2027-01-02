@@ -1,5 +1,6 @@
 """Current simulator API contracts without transport or simulator dependencies."""
 
+import importlib
 import threading
 import unittest
 from unittest.mock import Mock
@@ -35,6 +36,12 @@ class Client(ControlBusMixin, ControlCosimMixin, ControlSimulationMixin,
 class CurrentApiTests(unittest.TestCase):
     def setUp(self):
         self.client = Client()
+
+    def test_checkout_api_packages_and_their_mixins_share_module_identity(self):
+        for package, child in (("control_APIs", "control_bus"), ("query_APIs", "query_routing")):
+            for path in (f"models.{package}", f"models.{package}.{child}"):
+                with self.subTest(path=path):
+                    self.assertIs(importlib.import_module(path), importlib.import_module("metsr." + path))
 
     def test_bus_route_sends_inclusive_segment_paths_to_native_endpoint(self):
         self.client.send_receive_msg.return_value = {
