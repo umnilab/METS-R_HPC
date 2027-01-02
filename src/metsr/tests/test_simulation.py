@@ -33,7 +33,8 @@ class FakeCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
-        self.folder = Path(folder.name)
+        # Windows may give us a short temp path while map and dataset inputs use full paths.
+        self.folder = Path(folder.name).resolve()
         home = mock.patch.dict("os.environ", METSR_HOME=str(self.folder / "home"))  # Keeps maps and data of the user out of it.
         home.start()
         self.addCleanup(home.stop)
