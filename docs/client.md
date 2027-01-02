@@ -157,7 +157,7 @@ approach. Adding individual road times can therefore give a different total.
 
 Use `client.query_capabilities()["taxiPickupLocation"]` to inspect the pickup rule.
 The client caches this read-only response until reconnect, reset or load. Pass `refresh=True`
-to request it again. The [local simulator](installation.md#build-the-local-simulator)
+to request it again. The [published simulator](installation.md#choose-a-simulator-image)
 reports `"roadEntry"`.
 
 - A taxi boards the rider at the start of the pickup road and drives it

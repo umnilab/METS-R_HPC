@@ -2,9 +2,17 @@
 
 Work paused at [C18](metsr-package-roadmap.md#c18-additional-transportation-tasks) on 31 December 2026. Five environments are available, including three of the eight proposed for C18. The [remaining environments, C19 and C20](metsr-package-roadmap.md#future-work) are future work.
 
+## Published simulator check on 2 January 2027
+
+On Windows with Python 3.11.4, `python tutorials/quickstart.py` at HPC commit
+`cafb605` pulled `ghcr.io/umnilab/mets-r_sim:java25` from
+[METS-R SIM `fe26eb2`](https://github.com/umnilab/METS-R_SIM/commit/fe26eb25734f4987c6f4d17c5d60743ef1d7fcad).
+The run completed with 25 vehicles at 60 seconds and produced an HTML report.
+The recorded image was `ghcr.io/umnilab/mets-r_sim@sha256:c1e1e39466c499ccb5077cfdea808fbbdb9912cdbae0aef1c9d7212952300757`.
+
 ## Simulator update on 1 January 2027
 
-The package, original launchers and training container use
+The reference checks used
 [`metsr-sim:e1cd514`](installation.md#build-the-local-simulator), built from
 [METS-R SIM `e1cd514`](https://github.com/umnilab/METS-R_SIM/commit/e1cd51439399de1344a0c1d901a2b1ecd34cc807)
 with Java 25. The Windows checks used Python 3.11.4 and Docker Desktop 29.9.3.

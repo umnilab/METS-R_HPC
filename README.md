@@ -10,7 +10,7 @@ controllers on the same demand.
 
 Install METS-R 2.0 from this checkout with Git, Python 3.10 or newer and Docker.
 On Docker Desktop, use Linux containers, enable **Settings → Resources → Network → Enable host networking**
-and restart Docker. Building the local simulator image requires JDK 25.
+and restart Docker.
 
 ```bash
 git clone https://github.com/umnilab/METS-R_HPC.git
@@ -36,10 +36,10 @@ Look for a Docker server version and `ready` in the `core` row. The core package
 Optional features can show as missing. See [installation and troubleshooting](docs/installation.md)
 for other backends, wheel installation and dependencies.
 
-**Build the local simulator once** before starting a run. The package, original clients
-and training container use `metsr-sim:e1cd514` from [METS-R SIM](https://github.com/umnilab/METS-R_SIM/commit/e1cd51439399de1344a0c1d901a2b1ecd34cc807).
-Follow the [build instructions](docs/installation.md#build-the-local-simulator).
-If you already built the image, check it with `docker image inspect metsr-sim:e1cd514`.
+By default, Docker pulls the latest published METS-R SIM image
+(`ghcr.io/umnilab/mets-r_sim:java25`) on each launch. No local simulator build or JDK
+installation is required. See [simulator image options](docs/installation.md#choose-a-simulator-image)
+to run offline or reuse a specific version.
 
 ## Run your first simulation
 

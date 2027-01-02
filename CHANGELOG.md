@@ -41,9 +41,10 @@ and the [roadmap](docs/metsr-package-roadmap.md#future-work) for deferred work.
 
 ### Changed
 
-- The package, original clients and training container use a [local build of METS-R SIM
-  `e1cd514`](docs/installation.md#build-the-local-simulator). Taxis pick up riders at road entrances
-  and report dead-end recovery time. Buses serve intermediate stops at road entrances.
+- The package, original clients and training container default to the
+  [published Java 25 simulator image](docs/installation.md#choose-a-simulator-image).
+- Taxis pick up riders at road entrances and report dead-end recovery time.
+  Buses serve intermediate stops at road entrances.
   Learning tasks count requests marked `notServable` separately from abandoned requests.
 - The [CARLA maps](docs/maps.md#bundled-maps) are Town01 through Town07, Town10 and Town12.
   The legacy co-simulation demo and live visualization tutorial default to Town05.

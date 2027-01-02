@@ -143,9 +143,11 @@ METSR_LIVE_TESTS=1 python -m unittest metsr.tests.test_live_session metsr.tests.
 They start the simulator with Docker. `METSR_DOCKER_IMAGE` selects another image. `METSR_TEST_BACKEND=apptainer`, or
 `METSR_TEST_BACKEND=java` with `METSR_SIMULATOR_JAR`, run the session, task and training tests without Docker. These two need `psutil`.
 
-`test_live_session.ReferenceTest` repeats a stored five-minute run on the
-[local simulator](installation.md#build-the-local-simulator). The final counts, metrics, field names,
-packet order and recorded positions must match [reference.json](../src/metsr/tests/fixtures/reference.json)
+To reproduce the stored five-minute run in `test_live_session.ReferenceTest`,
+[build the reference image](installation.md#build-the-local-simulator) and set
+`METSR_DOCKER_IMAGE=metsr-sim:e1cd514` and `METSR_DOCKER_PULL=never`.
+The final counts, metrics, field names, packet order and recorded positions
+must match [reference.json](../src/metsr/tests/fixtures/reference.json)
 exactly on every platform. Only measured computing times may differ.
 
 `python -m metsr.tests.speed session workers` measures time and memory.
@@ -184,9 +186,10 @@ Record test results in [validation](validation.md) and future work in the
 
 1. Set the Python package version in `src/metsr/_version.py` and check that the [changelog](../CHANGELOG.md)
    and [wheel installation example](installation.md#install-from-a-wheel) use the same version.
-2. For a new simulator, build it from its exact commit and update the local tag in
-   [simulation_commands.py](../src/metsr/utils/simulation_commands.py), the [training Dockerfile](../docker/training/Dockerfile)
-   and [CI](../.github/workflows/tests.yml). Update the source commit in CI and the installation guide.
+2. When updating the reference simulator, build it from its exact commit. Update the commit and
+   local tag in [CI](../.github/workflows/tests.yml) and the [reference build instructions](installation.md#build-the-local-simulator).
+   Keep the [launcher](../src/metsr/utils/simulation_commands.py) and [training Dockerfile](../docker/training/Dockerfile)
+   on the published Java 25 tag.
    Run every live test. After checking any behavioral differences, renew the reference with
    `METSR_UPDATE_REFERENCE=1` and `test_live_session.ReferenceTest`, then repeat without that variable.
    Repeat the [learning results](reinforcement-learning.md#repeat-these-results)

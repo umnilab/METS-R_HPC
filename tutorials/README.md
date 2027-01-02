@@ -54,8 +54,8 @@ metsr list scenarios
 python tutorials/quickstart.py
 ```
 
-Before launching, [build the local simulator image](../docs/installation.md#build-the-local-simulator) once. Open [quickstart.py](quickstart.py)
-and follow the steps from launch to replay.
+Docker pulls the [published simulator image](../docs/installation.md#choose-a-simulator-image)
+automatically. Open [quickstart.py](quickstart.py) and follow the steps from launch to replay.
 
 1. `metsr.launch("four-zone", ...)` starts a small network. It starts empty, so the example
    adds 10 vehicles and generates private trips at a rate of 600 per hour. The seed

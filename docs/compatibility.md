@@ -9,7 +9,7 @@ The [validation report](validation.md) records build digests, commands and test 
 | --- | --- | --- |
 | Python | 3.10.6, 3.10.18, 3.11.4 and 3.12.12 on Windows, 3.10.22 and 3.12.16 on Linux | 3.13 and newer |
 | Operating system | Windows 11 with Docker Desktop 29, Debian 13 in containers | macOS, native Linux desktops |
-| METS-R SIM | [Local Java 25 build of `e1cd514`](installation.md#build-the-local-simulator) | Other builds for this version |
+| METS-R SIM | [Published Java 25 image at `fe26eb2`](validation.md#published-simulator-check-on-2-january-2027) for the quickstart, [local `e1cd514` build](installation.md#build-the-local-simulator) for reference tests | Full test suite on `fe26eb2` |
 | Launch | Docker with host networking. Apptainer 1.6.1, and Java 25 without either, in a Debian 13 container. | A real cluster, Singularity |
 | Browser | Chrome 159 on Windows, Chromium 156 on Linux | Firefox, Safari |
 | Gymnasium | 1.3.0 and 1.4.0 | Below 1.3 |
@@ -84,8 +84,8 @@ CARLA, Scenic, OMNeT++ (free for academic use only), Veins, INET, Simu5G, the Ka
 
 ## Known limits
 
-- **No Internet access** is needed after installation and the local simulator build. Maps have a plain background,
-  because the street map of the hosted viewer needs a Mapbox account.
+- **For offline Docker runs**, [cache the image and set `docker_pull="never"`](installation.md#choose-a-simulator-image).
+  Maps have a plain background because the street map of the hosted viewer needs a Mapbox account.
 - **`sim5g_pc5`** delivers about a third of the messages at 300 m in our test, because it models LTE device-to-device links.
 - **Ctrl+C** can hit the moment at which a run with `traffic=` asks for new trips. The run then ends with a `TypeError`, and `run.json`
   says `failed` instead of `interrupted`. The simulator is stopped and the files can be read. In a notebook, start a new session.

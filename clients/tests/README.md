@@ -11,12 +11,14 @@ python -m unittest discover -s utils/tests
 python -m unittest discover -s demo/scenic_dashboard/tests
 ```
 
-The live check uses the [local simulator image](../../docs/installation.md#build-the-local-simulator) and requires Docker with host networking enabled.
+The live check pulls the [published simulator image](../../docs/installation.md#choose-a-simulator-image)
+and requires Docker with host networking enabled.
 
 ```bash
 python clients/tests/smoke_latest_sim.py
-python clients/tests/smoke_latest_sim.py --image metsr-sim:e1cd514 --report output/latest_sim_validation.json
 ```
+
+To check a local build, set `METSR_DOCKER_PULL=never` and pass its tag with `--image`.
 
 It uses the ordinary run-directory and Docker launch code, a free local port,
 read-only input mounts, and an owned container. No existing simulator, CARLA,

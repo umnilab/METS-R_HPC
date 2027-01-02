@@ -224,14 +224,10 @@ clearance and restores the native front bumper's elevation, when available,
 before physics runs. Road changes sent through a separate connection bypass
 the adapter's ownership notifications.
 
-The pinned `metsr-sim:e1cd514` image predates this support. To use a local
-simulator build tagged `metsr-sim:smooth-handoff`, set these variables in
-the PowerShell session that starts the experiment.
-
-```powershell
-$env:METSR_DOCKER_IMAGE = "metsr-sim:smooth-handoff"
-$env:METSR_DOCKER_PULL = "never"
-```
+The [default Java 25 image](installation.md#choose-a-simulator-image) supports smooth
+handoffs. The `metsr-sim:e1cd514` reference image predates this feature. If you set
+`METSR_DOCKER_IMAGE` and `METSR_DOCKER_PULL` for the reference tests, unset both
+before starting a CARLA experiment to use the default image.
 
 ## Distinguish controlled vehicles from nearby traffic
 

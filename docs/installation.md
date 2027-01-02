@@ -7,14 +7,15 @@
 Follow the [checkout and installation steps](../README.md#install) for Git, Python 3.10 or
 newer and Docker. Use Docker Engine on Linux or Docker Desktop with Linux containers and
 host networking enabled on Windows or macOS. The client reaches the simulator on `localhost`.
-For Java or Apptainer, see [other backends](#add-optional-features).
+For Java or Apptainer, see [other backends](#use-java-or-apptainer).
 
 The editable install (`python -m pip install -e .`) makes `import metsr` available in any
 folder in that Python environment. Changes in the checkout take effect without reinstalling
 the package. Rerun the install command when dependencies change.
 
-The default Docker launcher uses the local image `metsr-sim:e1cd514` with
-`--pull=never`. The package, the original client and training use the same simulator.
+Docker pulls the latest published METS-R SIM image from GitHub Container Registry
+on each launch. The image includes Java, so you can run the simulator without
+installing a JDK or building METS-R SIM locally.
 
 On Linux (including WSL), run Python as the user who owns the checkout.
 The Java 25 image defaults to `10001:10001`. The launcher passes your non-root
@@ -22,12 +23,37 @@ UID and GID to Docker so the simulator can write logs and results in the run
 directory even with permissions set to `0755`. An explicit `--user` or `-u`
 in `docker_args` or `METSR_DOCKER_ARGS` takes precedence.
 
-## Build the local simulator
+## Check the first run
 
-Build [METS-R SIM `e1cd514`](https://github.com/umnilab/METS-R_SIM/commit/e1cd51439399de1344a0c1d901a2b1ecd34cc807)
-once per Docker host. This revision includes [road-entry pickups, dead-end recovery
-and bus stops](client.md#taxi-requests-and-bus-stops). Use a JDK 25 installation
-for Maven. The finished image includes its own Java runtime.
+`docker version` should report both a client and a server. Run `metsr check` and
+confirm the `core` row says `ready`. The core includes the dashboard even if
+the optional `dashboard` row says `missing`.
+
+Run `python tutorials/quickstart.py` from the repository root. Follow
+[Record and replay traffic](../tutorials/README.md#record-and-replay-traffic)
+to verify the recording, open its report and replay it in the browser.
+You can [repeat the experiment from the terminal or browser](../tutorials/README.md#repeat-the-experiment-from-the-terminal-or-browser)
+using the same seed and traffic settings.
+
+## Choose a simulator image
+
+The package and original clients use `ghcr.io/umnilab/mets-r_sim:java25` with
+`--pull=always` by default. The [training container](reinforcement-learning.md#repeat-these-results)
+uses the same tag when you build it.
+
+- **To run offline**, pull the image once while online with
+  `docker pull ghcr.io/umnilab/mets-r_sim:java25`. Then pass `docker_pull="never"`
+  to `metsr.launch` or set `METSR_DOCKER_PULL=never` before starting Python.
+- **To repeat a run with the same simulator**, copy the full image name and digest
+  from `software.simulator_image` in `run.json`. Pass it to `metsr.launch` as
+  `docker_image` or set `METSR_DOCKER_IMAGE`. For a digest, the default pull policy
+  is `missing`, so Docker reuses a local copy when available.
+
+### Build the local simulator
+
+This step is optional. To reproduce the [reference tests](development.md#check-a-real-simulator),
+build [METS-R SIM `e1cd514`](https://github.com/umnilab/METS-R_SIM/commit/e1cd51439399de1344a0c1d901a2b1ecd34cc807)
+with JDK 25.
 
 If you already have this revision checked out in METS-R_SIM, run just the Maven and
 Docker build commands in that checkout. Otherwise start in a fresh directory.
@@ -41,36 +67,26 @@ git switch --detach e1cd51439399de1344a0c1d901a2b1ecd34cc807
 docker build -t metsr-sim:e1cd514 .
 ```
 
-Back in the HPC Python environment, check the simulator with a small run.
+Back in the HPC Python environment, select the local image explicitly.
 
 ```python
 import metsr
 
-with metsr.launch("four-zone", seed=42) as sim:
+with metsr.launch("four-zone", seed=42, docker_image="metsr-sim:e1cd514", docker_pull="never") as sim:
     print(sim.query_capabilities()["taxiPickupLocation"])  # roadEntry
 ```
 
-If you tagged the same build differently, pass `docker_image="your-tag"` and
-`docker_pull="never"` to `metsr.launch`, or set `METSR_DOCKER_IMAGE` and
-`METSR_DOCKER_PULL=never` before starting Python. For the training container,
-pass `--build-arg SIMULATOR=your-tag` to its Docker build.
+To use this image across scripts or tests, set `METSR_DOCKER_IMAGE=metsr-sim:e1cd514`
+and `METSR_DOCKER_PULL=never` before starting Python. To use this local image in
+the training container, replace `--pull` in the [training build command](reinforcement-learning.md#repeat-these-results)
+with `--build-arg SIMULATOR=metsr-sim:e1cd514`.
+
+### Use Java or Apptainer
 
 For a Java launch, set `METSR_SIMULATOR_JAR` to the absolute path of
 `METS_R/target/mets-r.jar` in the verified simulator checkout. Keep its `lib` directory.
-For Apptainer, provide a SIF built from the same image via `METSR_APPCONTAINER_IMAGE`
-or place `metsr-sim-e1cd514.sif` in the directory where you start Python.
-
-## Check the first run
-
-`docker version` should report both a client and a server. Run `metsr check` and
-confirm the `core` row says `ready`. The core includes the dashboard even if
-the optional `dashboard` row says `missing`.
-
-Run `python tutorials/quickstart.py` from the repository root. Follow
-[Record and replay traffic](../tutorials/README.md#record-and-replay-traffic)
-to verify the recording, open its report and replay it in the browser.
-You can [repeat the experiment from the terminal or browser](../tutorials/README.md#repeat-the-experiment-from-the-terminal-or-browser)
-using the same seed and traffic settings.
+Apptainer uses `docker://ghcr.io/umnilab/mets-r_sim:java25` by default.
+To use a local SIF, set `METSR_APPCONTAINER_IMAGE` to its path.
 
 ## Add optional features
 
@@ -156,7 +172,8 @@ to change the network or number of simulations.
 | `metsr` is missing or Python cannot import `metsr` | Activate the [project environment](../README.md#install). Run `python -m pip install -e .` from the repository root, then `python -m metsr check`. |
 | Python cannot import `clients` or `utils` | Start in the repository root and select the kernel with the project dependencies. `import metsr` works from every folder. |
 | Something optional is missing | Run `metsr check`. Every line that says `missing` has the command to install it. |
-| Docker reports `No such image` | [Build the local image](#build-the-local-simulator) and check `docker image inspect metsr-sim:e1cd514` in the same Docker context. |
+| Docker cannot pull the simulator | Run `docker pull ghcr.io/umnilab/mets-r_sim:java25` to check access to GitHub Container Registry. Check any [image and pull settings](#choose-a-simulator-image) you changed. |
+| Docker reports `No such image` with `docker_pull="never"` | Run `docker image inspect <image>` in the same Docker context. Pull the missing image while online or select an existing local tag. |
 | Docker starts but METS-R reports `Permission denied` writing logs or trajectories | Check that your account can write to `output/`. Remove any stale Docker user override and run `prepare_sim_dirs(config)` again to create a fresh directory. |
 | `Docker cannot read its run directory` | Docker Desktop for Windows cannot read folders more than 16 levels below the drive. Pass a shorter `output_dir=` or `--output`. |
 | `The simulator did not start` | The message has the last lines of the simulator's log and names the run directory. Everything that was started has been stopped again. |

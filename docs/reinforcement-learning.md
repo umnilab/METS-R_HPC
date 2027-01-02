@@ -403,12 +403,12 @@ Training uses seeds below 1,000,000. `evaluate` and `benchmark` start at 1,000,0
 On Windows and macOS, run training inside one Linux container. Requests from the host to Docker's virtual machine
 are slow. Training ran more than twice as fast in the container on our machine.
 
-Build the [local simulator](installation.md#build-the-local-simulator) first. The commands below
-use the current simulator. The December measurements used an earlier revision, so expect
+The training container includes the [published simulator](installation.md#choose-a-simulator-image).
+Use `--pull` when building it to get the latest Java 25 image. The December measurements used an earlier revision, so expect
 different pickup times, energy use and rewards. Rerun every policy on the same image for comparison.
 
 ```bash
-docker build -t metsr-train docker/training
+docker build --pull -t metsr-train docker/training
 docker run --rm --init --shm-size 1g -v "$PWD:/repo" metsr-train \
     python tutorials/train_policy.py TrafficSignal-v0 --runs 3 --backend java
 ```
