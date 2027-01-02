@@ -37,6 +37,12 @@ class ConfigCase(FakeCase):
 
 
 class LayerTest(ConfigCase):
+    def test_carla_executable_is_an_explicit_override(self):
+        config = resolve_config("town05")
+        self.assertNotIn("carla_dir", config.settings)
+        executable = str(self.folder / "CarlaUE4.exe")
+        self.assertEqual(config.updated(carla_dir=executable)["carla_dir"], executable)
+
     def test_later_layers_win_and_say_where_a_value_is_from(self):
         self.write("base/parent.json", {"num_etaxi": 5, "rh_demand_factor": 0.5, "sim_step_size": 0.3, "random_seeds": [9]})
         child = self.write("child.json", {"parent_config": "base/parent.json", "demand_factor": 0.7, "n_threads": 3})

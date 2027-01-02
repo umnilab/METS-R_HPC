@@ -44,7 +44,7 @@ _LAUNCH_SETTINGS = {
     "v2x", "verbose", "zone_file", "charging_station_file", "jvm_options", "jvm_extra_options",
     "docker_image", "docker_cpus", "docker_memory", "docker_cpuset_cpus", "docker_args",
     "docker_cli_args", "docker_executable", "docker_network", "docker_pull", "container_cpus",
-    "container_memory", "java_executable", "simulator_jar", "appcontainer_image",
+    "container_memory", "java_executable", "simulator_jar", "carla_dir", "appcontainer_image",
     "appcontainer_args", "appcontainer_executable", "enable_jfr", "jfr_options",
     "kafka_bootstrap_servers", "kafka_topics", "websocket_max_size", "startup_ready_timeout",
     "facilities", "map", "traffic", "experiment",

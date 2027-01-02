@@ -4,12 +4,15 @@
     METSR_DIST=dist python -m unittest metsr.tests.test_distribution
 """
 
+import json
 import os
 from pathlib import Path
 import re
 import tarfile
 import unittest
 import zipfile
+
+from metsr import resources
 
 FOLDER = os.environ.get("METSR_DIST")
 NEEDED = {
@@ -68,6 +71,15 @@ class DistributionTest(unittest.TestCase):
                 self.assertIn(inside if folder else f"src/metsr/{inside}", self.files["source"])
         self.assertTrue(any(name.endswith("licenses/LICENSE") for name in self.files["wheel"]))
         self.assertTrue(any(name.endswith("licenses/data/NOTICE.md") for name in self.files["wheel"]))
+
+    def test_run_configs_match_the_checkout(self):
+        """An exported script can load its scenario from the wheel while the dashboard uses the checkout."""
+        for path in resources.config_dir().glob("*.json"):
+            settings = json.loads(path.read_text(encoding="utf-8"))
+            for kind, files in self.files.items():
+                with self.subTest(kind=kind, config=path.name):
+                    prefix = "metsr/" if kind == "wheel" else ""
+                    self.assertEqual(json.loads(files[f"{prefix}configs/metsr_config/{path.name}"]), settings)
 
     def test_nothing_private_or_generated_is_there(self):
         for kind, files in self.files.items():
